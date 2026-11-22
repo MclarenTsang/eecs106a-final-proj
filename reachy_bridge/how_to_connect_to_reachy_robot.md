@@ -1,0 +1,67 @@
+# Reachy Mini setup
+
+We connected the Reachy Mini to Sam’s Mac over Wi-Fi using
+the Reachy Mini Control desktop app (you need the most updated version to the applestore app won't work)
+
+## How we connected
+
+1. Turned on Reachy Mini.
+2. Open the Desktop App and Connect to Hugging Face when prompted
+3. Created a Hugging Face account
+4. Downloaded and opened the Reachy Mini Control desktop app.
+   During setup, we saw a message about outdated software that
+   directed us to use the desktop app.
+5. Connected Reachy to the workspace Wi-Fi.
+6. Connected the laptop to the same Wi-Fi.
+7. Selected Reachy in the app and connected to it.
+
+## What we verified
+
+- The app detected Reachy over Wi-Fi.
+- The robot’s status showed “Ready.”
+- The live camera preview worked on the laptop.
+
+At that point, the app displayed these versions:
+
+- Reachy Mini Control: v0.9.38
+- Robot daemon: v1.3.0
+
+These are the versions we observed during setup.
+
+## Project code setup
+
+Our project code lives in this team repository.
+Reachy’s Coding Lab application is optional.
+
+The Mac has Python 3.11.0 installed. To prepare the bridge
+environment, run these commands from the repository root:
+
+    python3.11 -m venv .venv
+    source .venv/bin/activate
+    python -m pip install --upgrade pip
+    python -m pip install -r reachy_bridge/requirements.txt
+
+Check the imports with:
+
+    python -c "import cv2; import numpy; from reachy_mini import ReachyMini; print('Imports worked!')"
+
+Each time a new terminal is opened, activate the environment:
+
+    source .venv/bin/activate
+
+## Current status and next steps
+
+The camera works through the desktop app. Camera access from
+our Python code and the connection to ROS still need testing.
+
+The current bridge.py waits for a ROS client to connect before
+it starts sending camera frames.
+
+Next steps:
+
+1. Verify the Python installation and imports.
+2. Test receiving Reachy’s camera images in Python.
+3. Connect the bridge to the ROS side.
+4. Use the images to detect TurtleBot and obstacles.
+
+Keep Wi-Fi passwords and device addresses in the team chat.
