@@ -1,0 +1,72 @@
+# Reachy Mini as the TurtleBot's external eye
+
+EECS C106A, Fall 2026, final project.
+
+A Reachy Mini sits at the edge of a floor arena and is the TurtleBot's navigation system. Its camera
+finds the robot and the boxes and turns to follow the robot. The TurtleBot adds odometry and LiDAR,
+plans a path around the boxes and drives it.
+
+![A simulated run: a box is dropped into the path and the robot replans](docs/img/sim_replan.png)
+
+## Read first
+
+| Doc | What it is |
+|---|---|
+| [docs/plan.pdf](docs/plan.pdf) | The three-page plan: requirements, task split, timeline. |
+| [SPEC.md](SPEC.md) | The long version. |
+| [docs/setup.md](docs/setup.md) | Install, build, test. |
+| [docs/interfaces.md](docs/interfaces.md) | Topics and frames. The contract between workstreams. |
+| [docs/simulator.md](docs/simulator.md) | How to use the simulator. |
+
+## Try it in two minutes (no ROS needed)
+
+```bash
+pip install numpy matplotlib pytest
+pytest                                                    # 61 tests
+python tools/run_sim.py --scenario replan --plot run.png  # whole loop, saves a picture
+```
+
+## Run it in ROS 2 Humble
+
+```bash
+colcon build --symlink-install && source install/setup.bash
+ros2 launch eye_bringup sim.launch.py scenario:=replan
+```
+
+This starts the simulator, EKF, planner and controller. The robot drives to the scenario's goal.
+
+## How it fits together
+
+```
+camera -> perception -> EKF -> costmap -> A* -> controller -> wheels
+                         ^        ^                  ^
+                     odometry   LiDAR              LiDAR (slow down, stop)
+head tracker -> Reachy's head (keeps the robot in view)
+```
+
+Each package keeps its maths in plain Python files (numpy only, tested with pytest) and wraps them in
+a thin ROS node. **The simulator publishes the same topics as the hardware**, so every node runs
+unchanged against either.
+
+## Layout and status
+
+| Folder | Workstream | Owner | Status |
+|---|---|---|---|
+| `src/eye_sim` | E · Simulator | Mclaren | Working. Five scenarios. |
+| `src/eye_control` | E · Control | Mclaren | Working: pure pursuit, feedback linearization, LiDAR stop. |
+| `src/eye_estimation` | C · Estimation, head tracking | open | Working baseline EKF and head tracker. No delay compensation yet. |
+| `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. No LiDAR layer yet. |
+| `src/eye_perception` | B · Perception | open | Tag geometry done and tested. Detection and the node are skeletons. |
+| `reachy_bridge` | A · Hardware, integration | Sam (suggested) | Skeleton. Not yet run on the robot. |
+| `src/eye_bringup` | A | Sam (suggested) | `sim.launch.py` works. `robot.launch.py` is untested. |
+| `tools/run_sim.py` | E | Mclaren | The whole loop with no ROS. |
+
+Search for `TODO(B)`, `TODO(C)`, `TODO(D)` to find where your workstream starts.
+
+Nothing here has run on the real robots yet.
+
+## Rules
+
+- Do not change a topic in [docs/interfaces.md](docs/interfaces.md) without telling the team.
+- Run `pytest` before you push.
+- No passwords, IP addresses or other secrets in the repo.

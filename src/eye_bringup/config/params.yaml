@@ -1,0 +1,25 @@
+# One place for the numbers both launch files share. Lengths in metres.
+
+ekf_node:
+  ros__parameters:
+    k_d: 0.03                 # odometry noise, std per sqrt(metre). TODO(C) fit to a real log.
+    k_th: 0.05
+
+planner_node:
+  ros__parameters:
+    robot_radius: 0.105       # TurtleBot3 Burger. TODO(A) confirm the model at Sam's.
+    margin: 0.075             # extra keep-out on top of the radius
+
+controller_node:
+  ros__parameters:
+    controller: pure_pursuit  # or feedback_lin
+    v_cruise: 0.18
+    use_lidar: true
+    stop_distance: 0.20       # LiDAR range straight ahead at which the robot stops
+    slow_distance: 0.50       # ...and at which it starts to slow down
+
+head_tracker_node:
+  ros__parameters:
+    base_facing: 1.5708       # direction Reachy's base faces in W (rad)
+    deadband_deg: 15.0
+    pan_limit_deg: 155.0

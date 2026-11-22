@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<!--
+  EECS C106A Fall 2026 final project plan
+  Mclaren design profile · based on 03-timeline-plan.html · self-contained · print to PDF
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reachy Mini as the TurtleBot's external eye — project plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* ═══════════════════════════════════════════════════════════════════
+   MCLAREN DESIGN SYSTEM
+   Havre oat paper · Slavic blue · IBM Plex throughout.
+   Do not edit per-template. See MCLAREN-DESIGN-PROFILE.md.
+   ═══════════════════════════════════════════════════════════════════ */
+:root{
+  --paper:#f8f4e9;      /* page — oat */
+  --fill:#f0ead8;       /* table heads, subtle blocks */
+  --ink:#26231a;        /* headlines, strong rules */
+  --ink-2:#4c4738;      /* body copy */
+  --muted:#8a8271;      /* labels, captions, metadata */
+  --hair:#ded5bf;       /* hairline rules */
+  --rule:#26231a;       /* structural rules */
+  --accent:#26467f;     /* SLAVIC BLUE — the Mclaren color */
+  --accent-lt:#41639e;  /* secondary marks. Use rarely */
+
+  /* restrained semantics — text colour only, never fills */
+  --good:#3f5f45;
+  --warn:#8a5a1c;
+  --bad:#8b3a2a;
+
+  --display:"IBM Plex Sans","Helvetica Neue",Arial,sans-serif;
+  --sans:"IBM Plex Sans","Helvetica Neue",Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+
+*{box-sizing:border-box;}
+html{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+body{margin:0;background:#c4c1b6;color:var(--ink);font:400 10pt/1.45 var(--sans);}
+
+.sheet{
+  width:8.5in;min-height:11in;margin:24px auto;padding:0.55in 0.7in 0.5in;
+  background:var(--paper);box-shadow:0 2px 4px rgba(0,0,0,.10),0 18px 44px rgba(0,0,0,.18);
+}
+
+/* ── MASTHEAD ────────────────────────────────────────────────── */
+.mast{border-top:3px solid var(--rule);}
+.mast .strip{
+  display:flex;justify-content:space-between;align-items:baseline;gap:20px;
+  padding:7px 0 6px;border-bottom:1px solid var(--hair);
+}
+.kicker{font:600 8.5pt/1 var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--accent);}
+.docid{font:400 8.5pt/1 var(--mono);letter-spacing:.11em;text-transform:uppercase;color:var(--muted);white-space:nowrap;}
+
+h1{
+  font-family:var(--display);font-size:32pt;font-weight:700;line-height:1.03;
+  letter-spacing:-.032em;margin:14px 0 10px;max-width:20ch;color:var(--ink);
+}
+h1.compact{font-size:25pt;letter-spacing:-.028em;margin:12px 0 8px;max-width:26ch;}
+.standfirst{font:400 12.5pt/1.46 var(--sans);color:var(--ink-2);max-width:60ch;margin:0 0 16px;}
+.standfirst.tight{font-size:11.5pt;margin-bottom:13px;}
+
+.metabar{
+  display:grid;grid-auto-flow:column;grid-auto-columns:1fr;
+  border-top:1px solid var(--rule);border-bottom:2px solid var(--rule);
+}
+.metabar div{padding:7px 12px;border-right:1px solid var(--hair);}
+.metabar div:first-child{padding-left:0;}
+.metabar div:last-child{border-right:0;}
+.metabar dt{font:500 7.5pt/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:4px;}
+.metabar dd{margin:0;font:500 9.5pt/1.2 var(--sans);color:var(--ink);}
+.metabar dd.hot{color:var(--accent);}
+.metabar dd.good{color:var(--good);}
+.metabar dd.warn{color:var(--warn);}
+.metabar dd.bad{color:var(--bad);}
+
+/* ── HEADINGS & TEXT ─────────────────────────────────────────── */
+h2{
+  display:flex;align-items:baseline;gap:10px;
+  font:600 12.5pt/1.2 var(--sans);letter-spacing:-.012em;color:var(--ink);
+  margin:22px 0 10px;padding-top:9px;border-top:1px solid var(--hair);
+}
+h2 .n{
+  font:600 8pt/1 var(--mono);letter-spacing:.08em;color:var(--accent);
+  border:1px solid var(--accent);padding:3px 5px;position:relative;top:-1px;flex:none;
+}
+h3{font:600 10pt/1.3 var(--sans);margin:15px 0 6px;color:var(--ink);}
+h4{font:600 7.5pt/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px;}
+p{margin:0 0 9px;color:var(--ink-2);max-width:88ch;}
+p strong{color:var(--ink);font-weight:600;}
+.lead{font-size:10.5pt;}
+a{color:var(--accent);text-decoration:none;border-bottom:1px solid var(--accent-lt);}
+em{font-style:italic;}
+code{font:500 9pt var(--mono);background:var(--fill);padding:1px 4px;}
+.mark{color:var(--accent);font-weight:600;}
+.dim{color:var(--muted);}
+.good{color:var(--good);} .warn{color:var(--warn);} .bad{color:var(--bad);}
+
+ul,ol.plain{margin:0 0 10px;padding-left:1.05em;}
+ul li,ol.plain li{margin-bottom:4px;color:var(--ink-2);}
+ul li::marker{color:var(--accent);}
+ul.tight li{margin-bottom:1px;}
+
+hr.div{border:0;height:1px;background:var(--hair);margin:18px 0;}
+
+/* ── DATA CELLS ──────────────────────────────────────────────── */
+.cells{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;
+  border-bottom:1px solid var(--rule);margin:0 0 18px;}
+.cells.spaced{border-top:1px solid var(--rule);margin:16px 0;}
+.cells .c{padding:9px 12px 10px;border-right:1px solid var(--hair);}
+.cells .c:first-child{padding-left:0;}
+.cells .c:last-child{border-right:0;}
+.cells .k{font:500 7.5pt/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:7px;}
+.cells .v{font-family:var(--display);font-size:22pt;font-weight:600;line-height:1;letter-spacing:-.03em;color:var(--ink);}
+.cells .v.hot{color:var(--accent);}
+.cells .d{font:400 8pt/1.3 var(--sans);color:var(--muted);margin-top:5px;}
+.cells .d.up{color:var(--good);} .cells .d.down{color:var(--bad);}
+
+/* ── TABLES ──────────────────────────────────────────────────── */
+table{width:100%;border-collapse:collapse;font-size:9pt;margin:12px 0;break-inside:avoid;}
+thead th{
+  text-align:left;font:600 7.5pt/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+  color:var(--ink);background:var(--fill);padding:6px 10px;
+  border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);
+}
+tbody td{padding:6px 10px;border-bottom:1px solid var(--hair);color:var(--ink-2);vertical-align:top;}
+tbody td:first-child{color:var(--ink);font-weight:500;}
+tbody tr:last-child td{border-bottom:1px solid var(--rule);}
+td.mono,th.mono{font:500 9pt var(--mono);text-align:right;white-space:nowrap;}
+th.mono{font-weight:600;font-size:7.5pt;}
+td.l,th.l{text-align:left;}
+tbody tr.total td{background:var(--fill);font-weight:600;color:var(--ink);}
+
+/* ── FLAG ────────────────────────────────────────────────────── */
+.flag{border-left:3px solid var(--accent);padding:9px 0 9px 13px;margin:14px 0;break-inside:avoid;}
+.flag .h{font:600 7.5pt/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin-bottom:5px;}
+.flag p{margin:0;color:var(--ink);}
+.flag p + p{margin-top:6px;}
+.flag.warn{border-left-color:var(--warn);} .flag.warn .h{color:var(--warn);}
+.flag.bad{border-left-color:var(--bad);}  .flag.bad .h{color:var(--bad);}
+.flag.quiet{border-left-color:var(--hair);} .flag.quiet .h{color:var(--muted);}
+
+/* ── QUOTE ───────────────────────────────────────────────────── */
+blockquote{margin:18px 0;padding:13px 0;border-top:2px solid var(--rule);
+  border-bottom:1px solid var(--hair);break-inside:avoid;}
+blockquote p{font-family:var(--display);font-size:17pt;font-weight:600;line-height:1.22;
+  letter-spacing:-.03em;color:var(--ink);margin:0;max-width:38ch;}
+blockquote cite{display:block;margin-top:8px;font:500 7.5pt/1 var(--mono);letter-spacing:.15em;
+  text-transform:uppercase;color:var(--muted);font-style:normal;}
+
+/* ── STEPS ───────────────────────────────────────────────────── */
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:12px 0;}
+ol.steps li{counter-increment:s;display:grid;grid-template-columns:26px 1fr;gap:3px 11px;
+  padding:8px 0;border-bottom:1px solid var(--hair);break-inside:avoid;}
+ol.steps li:first-child{border-top:1px solid var(--hair);}
+ol.steps li::before{content:counter(s,decimal-leading-zero);font:600 8pt/1.6 var(--mono);
+  letter-spacing:.06em;color:var(--accent);}
+ol.steps li b{font:600 9.5pt/1.4 var(--sans);color:var(--ink);}
+ol.steps li span{grid-column:2;color:var(--ink-2);font-size:9pt;line-height:1.42;}
+ol.steps li span + span{margin-top:3px;}
+
+/* ── KEY / VALUE LIST ────────────────────────────────────────── */
+dl.kv{margin:12px 0;}
+dl.kv > div{display:grid;grid-template-columns:1.35in 1fr;gap:14px;
+  padding:6px 0;border-top:1px solid var(--hair);break-inside:avoid;}
+dl.kv > div:last-child{border-bottom:1px solid var(--hair);}
+dl.kv dt{font:500 8pt/1.5 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--accent);}
+dl.kv dd{margin:0;color:var(--ink-2);font-size:9.5pt;}
+dl.kv dd b{color:var(--ink);font-weight:600;}
+
+/* ── DEFINITIONS GRID ────────────────────────────────────────── */
+.defs{display:grid;grid-template-columns:1fr 1fr;gap:0;
+  border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);margin:12px 0;}
+.defs > div{padding:9px 14px 10px 0;border-bottom:1px solid var(--hair);break-inside:avoid;}
+.defs > div:nth-child(odd){border-right:1px solid var(--hair);padding-right:14px;}
+.defs > div:nth-child(even){padding-left:14px;}
+.defs > div:nth-last-child(-n+2){border-bottom:0;}
+.defs dt{font:600 9.5pt/1.3 var(--sans);color:var(--accent);margin-bottom:3px;}
+.defs dd{margin:0;font-size:9pt;line-height:1.42;color:var(--ink-2);}
+
+/* ── TAKEAWAYS ───────────────────────────────────────────────── */
+.takeaways{border-top:2px solid var(--rule);border-bottom:2px solid var(--rule);
+  padding:11px 0 12px;margin:16px 0;break-inside:avoid;}
+.takeaways h4{margin:0 0 8px;color:var(--accent);}
+.takeaways ol{counter-reset:t;list-style:none;padding:0;margin:0;}
+.takeaways ol li{counter-increment:t;display:grid;grid-template-columns:24px 1fr;gap:10px;
+  margin-bottom:6px;color:var(--ink);font-size:9.5pt;line-height:1.45;}
+.takeaways ol li:last-child{margin-bottom:0;}
+.takeaways ol li::before{content:counter(t,decimal-leading-zero);
+  font:600 8pt/1.55 var(--mono);color:var(--accent);letter-spacing:.06em;}
+
+/* ── ACTION ITEMS ────────────────────────────────────────────── */
+ul.actions{list-style:none;padding:0;margin:12px 0;}
+ul.actions li{display:grid;grid-template-columns:13px 1fr auto;gap:11px;align-items:start;
+  padding:7px 0;border-bottom:1px solid var(--hair);break-inside:avoid;}
+ul.actions li:first-child{border-top:1px solid var(--rule);}
+ul.actions li:last-child{border-bottom:1px solid var(--rule);}
+ul.actions .box{width:11px;height:11px;border:1px solid var(--ink);margin-top:3px;}
+ul.actions .box.done{background:var(--accent);border-color:var(--accent);}
+ul.actions .t{color:var(--ink-2);font-size:9.5pt;}
+ul.actions .t b{color:var(--ink);font-weight:600;}
+ul.actions .who{font:500 8pt/1.35 var(--mono);letter-spacing:.06em;color:var(--muted);
+  text-align:right;white-space:nowrap;padding-top:1px;}
+ul.actions .who b{display:block;color:var(--accent);font-weight:600;text-transform:uppercase;}
+
+/* ── TIMELINE ────────────────────────────────────────────────── */
+ul.timeline{list-style:none;padding:0;margin:14px 0 0;}
+ul.timeline li{position:relative;padding:0 0 16px 26px;margin-left:4px;
+  border-left:1px solid var(--hair);break-inside:avoid;}
+ul.timeline li:last-child{border-left-color:transparent;padding-bottom:0;}
+ul.timeline li::before{content:"";position:absolute;left:-4.5px;top:3px;width:8px;height:8px;
+  background:var(--paper);border:1.5px solid var(--hair);}
+ul.timeline li.now::before{background:var(--accent);border-color:var(--accent);}
+ul.timeline li.done::before{background:var(--hair);border-color:var(--hair);}
+ul.timeline .t-date{font:600 7.5pt/1 var(--mono);letter-spacing:.15em;text-transform:uppercase;
+  color:var(--accent);margin-bottom:4px;}
+ul.timeline li.done .t-date{color:var(--muted);}
+ul.timeline .t-title{font:600 10.5pt/1.3 var(--sans);color:var(--ink);margin-bottom:3px;}
+ul.timeline .t-body{margin:0;font-size:9pt;line-height:1.45;color:var(--ink-2);}
+ul.timeline .t-meta{font:500 8pt/1.4 var(--mono);letter-spacing:.04em;color:var(--muted);margin-top:5px;}
+
+/* ── FIGURE ──────────────────────────────────────────────────── */
+figure{margin:14px 0;break-inside:avoid;}
+figure .frame{height:1.5in;border:1px solid var(--rule);
+  background:repeating-linear-gradient(135deg,var(--fill) 0 8px,var(--paper) 8px 16px);}
+figure figcaption{font:400 8.5pt/1.45 var(--sans);color:var(--muted);
+  padding-top:5px;border-top:1px solid var(--hair);margin-top:5px;}
+figure figcaption b{font:600 7.5pt/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+  color:var(--accent);font-weight:600;margin-right:2px;}
+
+/* ── CONTENTS ────────────────────────────────────────────────── */
+ol.toc{list-style:none;counter-reset:tc;padding:0;margin:12px 0;
+  border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);}
+ol.toc li{counter-increment:tc;display:grid;grid-template-columns:30px 1fr auto;gap:11px;
+  padding:5px 0;border-bottom:1px solid var(--hair);font-size:9.5pt;}
+ol.toc li:last-child{border-bottom:0;}
+ol.toc li::before{content:counter(tc,decimal-leading-zero);font:600 8pt/1.5 var(--mono);
+  color:var(--accent);letter-spacing:.06em;}
+ol.toc li b{font-weight:600;color:var(--ink);}
+ol.toc li .pg{font:500 8pt/1.5 var(--mono);color:var(--muted);}
+
+/* ── FORMULA / CALLOUT BLOCK ─────────────────────────────────── */
+.formula{background:var(--fill);border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);
+  padding:12px 14px;margin:12px 0;break-inside:avoid;}
+.formula .h{font:600 7.5pt/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;
+  color:var(--accent);margin-bottom:7px;}
+.formula .eq{font:500 13pt/1.4 var(--mono);color:var(--ink);letter-spacing:-.01em;}
+.formula .note{font-size:8.5pt;color:var(--muted);margin-top:7px;}
+
+/* ── RECALL / Q&A ────────────────────────────────────────────── */
+ol.recall{list-style:none;counter-reset:r;padding:0;margin:12px 0;}
+ol.recall li{counter-increment:r;display:grid;grid-template-columns:26px 1fr;gap:10px;
+  padding:7px 0;border-bottom:1px solid var(--hair);break-inside:avoid;}
+ol.recall li:first-child{border-top:1px solid var(--hair);}
+ol.recall li::before{content:"Q" counter(r);font:600 8pt/1.5 var(--mono);color:var(--accent);}
+ol.recall .q{font:500 9.5pt/1.45 var(--sans);color:var(--ink);}
+ol.recall .a{font-size:9pt;line-height:1.45;color:var(--muted);margin-top:3px;}
+
+/* ── TWO COLUMN ──────────────────────────────────────────────── */
+.cols2{columns:2;column-gap:0.32in;}
+.cols2 > *{break-inside:avoid;}
+.cols2 p{max-width:none;}
+
+/* ── FOOTER ──────────────────────────────────────────────────── */
+.ft{margin-top:20px;padding-top:7px;border-top:3px solid var(--rule);
+  display:flex;justify-content:space-between;gap:20px;
+  font:500 7.5pt/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);}
+
+/* ── SCREEN TOOLBAR ──────────────────────────────────────────── */
+.toolbar{position:fixed;top:16px;right:16px;z-index:20;display:flex;gap:8px;}
+.toolbar button,.toolbar a{
+  font:600 10px var(--mono);letter-spacing:.12em;text-transform:uppercase;
+  background:var(--accent);color:#fff;border:0;padding:9px 13px;cursor:pointer;
+  text-decoration:none;display:inline-block;
+}
+.toolbar a.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent);}
+
+/* ── PRINT ───────────────────────────────────────────────────── */
+@page{size:letter;margin:0.6in 0.7in;}
+@media print{
+  body{background:#fff;}
+  .sheet{width:auto;min-height:0;margin:0;padding:0;box-shadow:none;}
+  .toolbar{display:none !important;}
+  h1,h2,h3{break-after:avoid;}
+  p,li{orphans:3;widows:3;}
+  .pagebreak{break-before:page;}
+}
+
+/* ── NARROW SCREENS ──────────────────────────────────────────── */
+@media(max-width:900px){
+  .sheet{width:auto;margin:0;padding:20px 16px;box-shadow:none;min-height:0;}
+  .metabar,.cells{grid-auto-flow:row;grid-auto-columns:auto;}
+  .metabar div,.cells .c{border-right:0;border-bottom:1px solid var(--hair);padding-left:0;}
+  .defs{grid-template-columns:1fr;}
+  .defs > div:nth-child(odd){border-right:0;padding-right:0;}
+  .defs > div:nth-child(even){padding-left:0;}
+  .cols2{columns:1;}
+}
+
+
+/* ── TEMPLATE-SPECIFIC ── */
+/* phase band — a horizontal overview strip above the detailed timeline */
+.phases{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;
+  border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);margin:16px 0 4px;}
+.phases .ph{padding:8px 12px 10px;border-right:1px solid var(--hair);}
+.phases .ph:first-child{padding-left:0;}
+.phases .ph:last-child{border-right:0;}
+.phases .ph .bar{height:4px;background:var(--hair);margin-bottom:8px;}
+.phases .ph.done .bar{background:var(--muted);}
+.phases .ph.now .bar{background:var(--accent);}
+.phases .ph .n{font:600 7.5pt/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+  color:var(--muted);margin-bottom:4px;}
+.phases .ph.now .n{color:var(--accent);}
+.phases .ph .t{font:600 9.5pt/1.25 var(--sans);color:var(--ink);}
+.phases .ph .d{font:500 8pt/1.35 var(--mono);color:var(--muted);margin-top:3px;}
+
+/* print block from NOVA-fall2026-plan.html: a printed page is narrower than 900px,
+   so undo the narrow-screen stacking and let the paper colour fill the page */
+@media print{
+  html,body{background:var(--paper) !important;}
+  .sheet{padding:0 !important;}
+  .metabar,.cells,.phases{grid-auto-flow:column;grid-auto-columns:1fr;}
+  .metabar div,.cells .c,.phases .ph{border-right:1px solid var(--hair);border-bottom:0;}
+  .metabar div:first-child,.cells .c:first-child,.phases .ph:first-child{padding-left:0;}
+  .metabar div:last-child,.cells .c:last-child,.phases .ph:last-child{border-right:0;}
+  .defs{grid-template-columns:1fr 1fr;}
+  .defs > div:nth-child(odd){border-right:1px solid var(--hair);padding-right:14px;}
+  .defs > div:nth-child(even){padding-left:14px;}
+  /* a table may split between rows, never inside one */
+  table{break-inside:auto;}
+  tr,.phases{break-inside:avoid;}
+  h2{margin-top:14px;}
+}
+</style>
+</head>
+<body>
+<div class="toolbar"><button onclick="window.print()">Print / PDF</button></div>
+
+<article class="sheet">
+  <header class="mast">
+    <div class="strip">
+      <span class="kicker">EECS C106A &middot; Fall 2026 &middot; Final project</span>
+      <span class="docid">EYE-PLAN-01 &middot; Rev A &middot; 22 Nov 2026</span>
+    </div>
+    <h1 class="compact">Reachy Mini as the TurtleBot&rsquo;s external eye</h1>
+    <p class="standfirst tight">A Reachy Mini at the edge of a floor arena is the TurtleBot&rsquo;s navigation system. Its one moving camera finds the robot and the boxes and turns to follow the robot. The TurtleBot adds odometry and LiDAR, plans a path and drives it.</p>
+    <dl class="metabar">
+      <div><dt>Team</dt><dd>Mclaren, Hetvi, Sam, Inesh, Jaythan</dd></div>
+      <div><dt>Phase now</dt><dd class="hot">01 &mdash; Set up, to Tue 11/24</dd></div>
+      <div><dt>Next deadline</dt><dd>Mon 11/23 &mdash; claim workstreams B, C, D</dd></div>
+    </dl>
+  </header>
+
+  <p><strong>Why it scores:</strong> each rubric item lands on code we write. Sensing: camera geometry, tag pose, floor mapping, LiDAR. Planning: costmap, A*, replanning. Actuation: path and head tracking. Design: moving-camera transforms, delay-aware filtering, a predicted then measured error-versus-height curve. Robustness: success rates, ablations. Only the tag detector, drivers and speech model are off the shelf.</p>
+
+  <h2><span class="n">01</span> Requirements: three tiers</h2>
+  <table>
+    <thead><tr><th>Tier</th><th>What it includes</th><th>Done when</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Floor<br><span class="dim">must have</span></td>
+        <td>Reachy fixed at table height, head still, whole 2 &times; 1.5&nbsp;m arena in view. Calibrated camera; world frame from floor anchor tags; robot pose from ArUco tags (printed markers) on its body, fused with odometry in a basic EKF (the filter fusing camera fixes with odometry); tagged boxes; A* planner; pure-pursuit controller to a clicked goal.</td>
+        <td>8 of 10 runs reach the goal within 10&nbsp;cm, no collision, on 2 layouts. One clean run on video.</td>
+      </tr>
+      <tr>
+        <td>Realistic<br><span class="dim">A target</span></td>
+        <td>Floor, plus: <b>active eye</b> on a 3 &times; 2&nbsp;m arena, Reachy turning to follow the robot; <b>delay-compensated EKF</b> that rides out 2&nbsp;s of lost video; <b>tag-free boxes</b>; <b>our own stack</b> of layered costmap, planner, controller and stop-and-replan; <b>replanning</b> around a box moved mid-run; <b>LiDAR mapping</b>, then scan matching against that map as a second position fix (cut first if late); <b>height sweep</b> from 0.25 to 1.5&nbsp;m; <b>ablations</b>: odometry only, camera only, full EKF, with and without LiDAR.</td>
+        <td>9 of 10 runs succeed on each of 3 layouts at table height. About 5&nbsp;cm RMS position error or better at taped checkpoints (to confirm). Sweep and ablation plots.</td>
+      </tr>
+      <tr>
+        <td>Reach<br><span class="dim">A+ target</span></td>
+        <td>Realistic, plus: a spoken command (&ldquo;find the red ball&rdquo;) through an off-the-shelf speech model; Reachy finds the object; the TurtleBot drives beside it and confirms with LiDAR; Reachy announces the result.</td>
+        <td>3 of 5 voice missions end to end on video.</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="flag">
+    <div class="h">Rule</div>
+    <p>Reach work starts only after Realistic passes its run count. It lives on its own branch and stays out of the filming branch until it works.</p>
+  </div>
+
+  <h2><span class="n">02</span> How it fits together</h2>
+  <p>One laptop runs everything. Data flows <b>camera &rarr; perception &rarr; EKF &rarr; costmap &rarr; A* &rarr; controller &rarr; wheels</b>, with odometry into the EKF, LiDAR into the costmap, and a head tracker aiming Reachy. Freeze these topics on Mon 11/23.</p>
+  <table>
+    <thead><tr><th class="l">Topic</th><th>Type</th><th>Producer &rarr; consumer</th></tr></thead>
+    <tbody>
+      <tr><td class="mono l">/eye/robot_fix</td><td>PoseWithCovarianceStamped, capture time</td><td>perception &rarr; EKF</td></tr>
+      <tr><td class="mono l">/eye/camera_pose</td><td>PoseStamped</td><td>perception &rarr; head tracker, logging</td></tr>
+      <tr><td class="mono l">/eye/head_cmd</td><td>Float64, pan angle</td><td>head tracker &rarr; Reachy bridge or simulator</td></tr>
+      <tr><td class="mono l">/eye/obstacle_grid</td><td>OccupancyGrid, world frame</td><td>perception &rarr; planner</td></tr>
+      <tr><td class="mono l">/odom, /scan</td><td>standard</td><td>TurtleBot or simulator &rarr; EKF, controller, costmap</td></tr>
+      <tr><td class="mono l">/state</td><td>Odometry, world frame</td><td>EKF &rarr; everyone</td></tr>
+      <tr><td class="mono l">/costmap</td><td>OccupancyGrid</td><td>planner &rarr; RViz, logging</td></tr>
+      <tr><td class="mono l">/plan</td><td>Path</td><td>planner &rarr; controller</td></tr>
+      <tr><td class="mono l">/cmd_vel</td><td>Twist</td><td>controller &rarr; TurtleBot or simulator</td></tr>
+      <tr><td class="mono l">/goal</td><td>PoseStamped</td><td>RViz click or voice &rarr; planner</td></tr>
+    </tbody>
+  </table>
+  <p><strong>The simulator publishes the same topics as the hardware, so every node runs unchanged against either.</strong> It works today: with a baseline of every stage, all five test scenarios reach the goal in 10 of 10 seeded runs. Stack: ROS 2 Humble, TurtleBot3 with LiDAR, ArUco tags as in the labs. The Reachy SDK needs a newer Python, so <code>reachy_bridge</code> is its own process, talking to ROS over a local socket. Repo: <a href="https://github.com/MclarenTsang/eecs106a-final-proj">github.com/MclarenTsang/eecs106a-final-proj</a>, one ROS 2 package per workstream. <code>tools/run_sim.py</code> runs the whole loop and <code>pytest</code> the tests, no ROS needed. Start with the README.</p>
+
+  <h2><span class="n">03</span> Who does what</h2>
+  <table>
+    <thead><tr><th>Workstream &middot; owner</th><th>Delivers</th><th>First step this week</th></tr></thead>
+    <tbody>
+      <tr><td>A &middot; Hardware, integration<br>Sam (suggested)</td><td>Network, Tailscale, <code>reachy_bridge</code>, tags stuck on and measured, arena, launch files.</td><td>Confirm TurtleBot3 model and limits; share a first data drop.</td></tr>
+      <tr><td>B &middot; Perception<br><span class="warn">Open&nbsp;&mdash;&nbsp;claim&nbsp;by&nbsp;Mon&nbsp;11/23</span></td><td>Calibration; camera and robot pose from tags; tagged, then tag-free box grid.</td><td>With Sam, measure field of view and video delay.</td></tr>
+      <tr><td>C &middot; Estimation, tracking<br><span class="warn">Open&nbsp;&mdash;&nbsp;claim&nbsp;by&nbsp;Mon&nbsp;11/23</span></td><td>Delay compensation and gating on the working EKF; head tracker; scan matching; ablations.</td><td>Add delay compensation; test it on the simulator&rsquo;s delayed fixes.</td></tr>
+      <tr><td>D &middot; Costmap, planning<br><span class="warn">Open&nbsp;&mdash;&nbsp;claim&nbsp;by&nbsp;Mon&nbsp;11/23</span></td><td>Costmap layers including the LiDAR map; replanning; path smoothing; click-a-goal.</td><td>Add the LiDAR costmap layer and path smoothing to the working A*.</td></tr>
+      <tr><td>E &middot; Simulator, control<br>Mclaren</td><td>Simulator and log replay; controller with limits, LiDAR stop, recovery; controller comparison.</td><td>Log replay for the data drop; real velocity limits.</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Everyone:</strong> photos and video from day one; evaluation runs, plots, slides, website. Name a website editor and a presentation lead by Mon 11/30. Reach tier: B adds object detection, D voice and mission logic.</p>
+
+  <h2><span class="n">04</span> Timeline</h2>
+  <div class="phases">
+    <div class="ph now"><div class="bar"></div><div class="n">01 &middot; Now</div><div class="t">Set up</div><div class="d">11/21 &ndash; 11/24</div></div>
+    <div class="ph"><div class="bar"></div><div class="n">02</div><div class="t">Build parts</div><div class="d">11/25 &ndash; 11/29</div></div>
+    <div class="ph"><div class="bar"></div><div class="n">03</div><div class="t">Integrate</div><div class="d">11/30 &ndash; 12/4</div></div>
+    <div class="ph"><div class="bar"></div><div class="n">04</div><div class="t">Measure, film</div><div class="d">12/5 &ndash; 12/9</div></div>
+    <div class="ph"><div class="bar"></div><div class="n">05</div><div class="t">Demo</div><div class="d">12/10 &ndash; 12/11</div></div>
+    <div class="ph"><div class="bar"></div><div class="n">06</div><div class="t">Website</div><div class="d">12/12 &ndash; 12/18</div></div>
+  </div>
+  <table>
+    <thead><tr><th class="mono l">Date</th><th>What</th></tr></thead>
+    <tbody>
+      <tr><td class="mono l">Tue 11/24</td><td>Robots on the network, Tailscale up, first data drop shared. Direction message sent.</td></tr>
+      <tr><td class="mono l">Sun 11/29</td><td>Each part works alone on logs and the simulator. First closed-loop drive with the fixed camera.</td></tr>
+      <tr><td class="mono l">Week of 11/30</td><td><span class="mark">Check-In 2 with the TA.</span> Show a Floor-tier video and Realistic-tier runs in the simulator.</td></tr>
+      <tr><td class="mono l">Fri 12/4</td><td><span class="mark">Last day ISG helps with kernel and driver issues.</span> Realistic integrated; repeated runs start.</td></tr>
+      <tr><td class="mono l">Sun 12/6</td><td>Feature freeze; first full recorded demo. Then height sweep, ablations, filming, rehearsal.</td></tr>
+      <tr><td class="mono l">12/10 &ndash; 12/11</td><td><span class="mark">Presentation and demo:</span> 10&nbsp;min plus 3&nbsp;min Q&amp;A, all five present.</td></tr>
+      <tr><td class="mono l">Fri 12/18</td><td><span class="mark">Website and peer evaluations due at 11:59 pm.</span></td></tr>
+    </tbody>
+  </table>
+  <p class="dim">Blue items are fixed by the course. Every other date is a target and can move.</p>
+
+  <h2><span class="n">05</span> Top risks</h2>
+  <ul class="tight">
+    <li><b>Video delay or dropped frames.</b> Delay-compensated EKF; odometry bridges the gaps; drive slower.</li>
+    <li><b>Tags too small at range.</b> Largest tags that fit, 1080p, one solve over all visible tags, arena within 3&nbsp;m.</li>
+    <li><b>Hardware only at Sam&rsquo;s place.</b> Simulator, log replay and Tailscale from day one.</li>
+    <li><b>Tag-free boxes fail in changing light.</b> Tagged boxes stay as the fallback for filming.</li>
+    <li><b>Live demo network or battery fails.</b> Recorded demo by about 12/6. Never film on a partial charge.</li>
+  </ul>
+
+  <h2><span class="n">06</span> Do this now</h2>
+  <ul class="actions">
+    <li><span class="box"></span><span class="t"><b>Claim B, C or D</b> (Hetvi, Inesh, Jaythan); Sam confirms A; all agree on topics.</span><span class="who"><span class="mark">ALL</span> &middot; Mon 11/23</span></li>
+    <li><span class="box"></span><span class="t"><b>Ask David for ESG approval</b> before sticking tags on the TurtleBot.</span><span class="who"><span class="mark">A</span> &middot; before tagging</span></li>
+    <li><span class="box"></span><span class="t"><b>On the robot:</b> confirm TurtleBot3 model and velocity limits; measure field of view and video delay (720p, 1080p); check arena size and a safe 1.5&nbsp;m mount.</span><span class="who"><span class="mark">A + B</span> &middot; first session</span></li>
+    <li><span class="box"></span><span class="t"><b>Send the direction message to David and Purva</b> (text in SPEC.md, section 11).</span><span class="who"><span class="mark">ALL</span> &middot; Tue 11/24</span></li>
+    <li><span class="box"></span><span class="t"><b>Decide live or recorded demo.</b> If live: a travel router and one lab rehearsal.</span><span class="who"><span class="mark">ALL</span> &middot; open</span></li>
+  </ul>
+
+  <div class="ft"><span>EYE-PLAN-01 &middot; Project plan &middot; Rev A</span><span>Long version: SPEC.md</span></div>
+</article>
+</body>
+</html>

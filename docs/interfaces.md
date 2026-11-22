@@ -1,0 +1,70 @@
+# Interfaces
+
+The contract between workstreams. If your node publishes or reads one of these, it must match this
+page. The simulator already does.
+
+## Frames
+
+| Frame | What it is |
+|---|---|
+| `world` | Fixed to the arena. Origin at one corner, x along the long side, z up. Set by the floor anchor tags. |
+| `odom` | Where the TurtleBot's odometry started. Drifts. |
+| `base_footprint` | The TurtleBot, on the floor, x forward. |
+| `base_scan` | The LiDAR. |
+
+TF tree: `world -> odom -> base_footprint -> base_scan`.
+
+- `world -> odom` comes from `ekf_node`. It is the correction for odometry drift.
+- `odom -> base_footprint` comes from the TurtleBot (or `sim_node`).
+
+## Topics
+
+| Topic | Type | From | To |
+|---|---|---|---|
+| `/eye/robot_fix` | `PoseWithCovarianceStamped` | perception | EKF |
+| `/eye/camera_pose` | `PoseStamped` | perception | head tracker, logging |
+| `/eye/obstacle_grid` | `OccupancyGrid` | perception | planner |
+| `/eye/head_cmd` | `std_msgs/Float64` | head tracker | Reachy bridge or simulator |
+| `/odom` | `Odometry` | TurtleBot or simulator | EKF |
+| `/scan` | `LaserScan` | TurtleBot or simulator | controller (later: costmap, scan matching) |
+| `/state` | `Odometry` | EKF | planner, controller, head tracker |
+| `/costmap` | `OccupancyGrid` | planner | RViz, logging |
+| `/plan` | `Path` | planner | controller |
+| `/cmd_vel` | `Twist` | controller | TurtleBot or simulator |
+| `/goal` | `PoseStamped` | RViz, voice, or simulator | planner |
+| `/image_raw`, `/camera_info` | `Image`, `CameraInfo` | Reachy bridge | perception |
+
+Simulator only: `/sim/ground_truth` (`Odometry`, the true pose) and `/clicked_point` (moves a box).
+
+## Details that matter
+
+**`/eye/robot_fix`** Robot pose in `world`. The header stamp is the time the image was **captured**,
+not the time the message was sent. Delay compensation in the EKF depends on it. Covariance is 6×6;
+only x, y and yaw are used (rows 0, 1, 5).
+
+**`/eye/camera_pose`** Camera pose in `world`. Only the position is used today.
+
+**`/eye/obstacle_grid`** In `world`. Cell values: `0` free, `100` blocked, `-1` not seen. The planner
+keeps the last known value of every cell, because the eye only sees part of the arena at a time.
+
+**`/eye/head_cmd`** Pan angle in radians, relative to the direction Reachy's base faces. Positive is
+counter-clockwise seen from above. Reachy's body does not turn all the way round: the limit is a
+parameter (`pan_limit_deg`).
+
+**`/state`** Robot pose in `world`, one message per `/odom` message. Nothing is published until the
+first camera fix arrives.
+
+**`/plan`** Points in `world`. An **empty path means stop**: there is no route.
+
+**`/goal`** In `world`. RViz's "2D Goal Pose" tool publishes to `/goal_pose` by default. Change it to
+`/goal` in the Tool Properties panel.
+
+**`/scan`** Uses the sensor-data QoS (best effort), as on the TurtleBot. Subscribe with
+`qos_profile_sensor_data` or you will receive nothing.
+
+## Parameters
+
+Shared values live in [src/eye_bringup/config/params.yaml](../src/eye_bringup/config/params.yaml).
+Tag IDs, sizes and positions live in
+[src/eye_perception/config/tags.yaml](../src/eye_perception/config/tags.yaml). The tag layout there
+is a placeholder until the tags are stuck on and measured.

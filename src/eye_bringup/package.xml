@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>eye_bringup</name>
+  <version>0.1.0</version>
+  <description>Launch files and shared configuration for the simulator and the real robots.</description>
+  <maintainer email="MclarenTsang@users.noreply.github.com">EECS C106A Fa26 team</maintainer>
+  <license>TODO: License declaration</license>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>eye_sim</exec_depend>
+  <exec_depend>eye_control</exec_depend>
+  <exec_depend>eye_estimation</exec_depend>
+  <exec_depend>eye_perception</exec_depend>
+  <exec_depend>eye_planning</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

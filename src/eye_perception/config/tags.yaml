@@ -1,0 +1,24 @@
+# Tag layout. PLACEHOLDER numbers: measure the real ones with a ruler and replace them.
+# Lengths in metres, angles in radians.
+
+dictionary: DICT_5X5_250      # same as the labs
+robot_tag_size: 0.08          # black square, edge to edge
+anchor_tag_size: 0.15
+
+# Tag cube on top of the TurtleBot. One tag per side so some tag is visible from any angle.
+robot_tag_offset: 0.05        # robot centre to each side face of the cube
+robot_tags:
+  0: {side: front, z: 0.25}
+  1: {side: left,  z: 0.25}
+  2: {side: back,  z: 0.25}
+  3: {side: right, z: 0.25}
+  4: {side: top,   z: 0.30}
+
+# Tags taped flat on the floor at known spots. They define the world frame W:
+# origin at one arena corner, x along the long side, z up.
+# `yaw` is the direction the tag's x axis (its right-hand edge when read) points in W.
+anchor_tags:
+  10: {x: 0.0, y: 0.0, yaw: 0.0}
+  11: {x: 3.0, y: 0.0, yaw: 0.0}
+  12: {x: 3.0, y: 2.0, yaw: 0.0}
+  13: {x: 0.0, y: 2.0, yaw: 0.0}
