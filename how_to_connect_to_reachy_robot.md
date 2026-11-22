@@ -57,10 +57,38 @@ our Python code and the connection to ROS still need testing.
 The current bridge.py waits for a ROS client to connect before
 it starts sending camera frames.
 
+---SSH into Reachy---
+1. make sure you're in venv
+2. How to SSH:
+    ssh Username: ssh pollen@reachy-mini.local
+    Default Password: root
+3. Paste this into the SSH terminal to verify the camera works:
+python - <<'PY'
+import time
+from reachy_mini import ReachyMini
+
+with ReachyMini() as mini:
+    print("Connected. Waiting for a camera frame...")
+    deadline = time.monotonic() + 15
+
+    while time.monotonic() < deadline:
+        frame = mini.media.get_frame()
+
+        if frame is not None:
+            print("Camera frame received!")
+            print("Image shape:", frame.shape)
+            break
+
+        time.sleep(0.1)
+    else:
+        print("No camera frame received within 15 seconds.")
+PY
+4. Reachy should return a confirmation that it received the camera frame, should list an image shape, ex(720, 1280, 3)
+
 Next steps:
 
 1. Verify the Python installation and imports.
-2. Test receiving Reachy’s camera images in Python.
+2. Test receiving Reachy’s camera images in Python
 3. Connect the bridge to the ROS side.
 4. Use the images to detect TurtleBot and obstacles.
 
