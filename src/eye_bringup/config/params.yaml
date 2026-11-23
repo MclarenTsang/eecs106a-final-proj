@@ -14,9 +14,19 @@ controller_node:
   ros__parameters:
     controller: pure_pursuit  # or feedback_lin
     v_cruise: 0.18
+    # Command limits: /cmd_vel never exceeds these. TurtleBot3 Burger spec minus headroom.
+    # TODO(A1) replace with the measured values in docs/setup.md, "Measured numbers".
+    v_max: 0.20               # m/s
+    w_max: 2.0                # rad/s
+    a_max: 0.8                # m/s^2
+    alpha_max: 5.0            # rad/s^2
+    v_reverse: 0.08           # m/s, only used to back away during recovery
     use_lidar: true
     stop_distance: 0.20       # LiDAR range straight ahead at which the robot stops
     slow_distance: 0.50       # ...and at which it starts to slow down
+    recovery: true            # back away and replan when the LiDAR stop holds the robot still
+    stuck_time: 3.0           # s of no progress, with something ahead, before recovering
+    back_distance: 0.15       # m
 
 head_tracker_node:
   ros__parameters:

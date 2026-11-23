@@ -16,14 +16,16 @@ plans a path around the boxes and drives it.
 | [SPEC.md](SPEC.md) | The long version. |
 | [docs/setup.md](docs/setup.md) | Install, build, test. |
 | [docs/interfaces.md](docs/interfaces.md) | Topics and frames. The contract between workstreams. |
-| [docs/simulator.md](docs/simulator.md) | How to use the simulator. |
+| [docs/simulator.md](docs/simulator.md) | How to use the simulator, and how to replay recorded data. |
+| [docs/control.md](docs/control.md) | The controllers, speed limits, getting unstuck, and which controller we use. |
 
 ## Try it in two minutes (no ROS needed)
 
 ```bash
 pip install numpy matplotlib pytest
-pytest                                                    # 61 tests
+pytest                                                    # about 110 tests
 python tools/run_sim.py --scenario replan --plot run.png  # whole loop, saves a picture
+python tools/run_sim.py --record run.npz && python tools/replay.py run.npz --plot replay.png
 ```
 
 ## Run it in ROS 2 Humble
@@ -52,14 +54,16 @@ unchanged against either.
 
 | Folder | Workstream | Owner | Status |
 |---|---|---|---|
-| `src/eye_sim` | E · Simulator | Mclaren | Working. Five scenarios. |
-| `src/eye_control` | E · Control | Mclaren | Working: pure pursuit, feedback linearization, LiDAR stop. |
+| `src/eye_sim` | E · Simulator | Mclaren | Working. Six scenarios. Numbers are guesses until measured (E4). |
+| `src/eye_control` | E · Control | Mclaren | Working: pure pursuit, feedback linearization, LiDAR stop, speed and acceleration limits, recovery when stuck. |
 | `src/eye_estimation` | C · Estimation, head tracking | open | Working baseline EKF and head tracker. No delay compensation yet. |
 | `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. No LiDAR layer yet. |
 | `src/eye_perception` | B · Perception | open | Tag geometry done and tested. Detection and the node are skeletons. |
 | `reachy_bridge` | A · Hardware, integration | Mclaren, with Sam | Connects to the robot and reads the head angle. No camera stream or ROS side yet. |
 | `src/eye_bringup` | A | Mclaren, with Sam | `sim.launch.py` works. `robot.launch.py` is untested. |
 | `tools/run_sim.py` | E | Mclaren | The whole loop with no ROS. |
+| `tools/replay.py` | E | Mclaren | Plays a recording (from the simulator or a ROS bag) through the same stack. |
+| `tools/compare_controllers.py`, `tools/fit_params.py` | E | Mclaren | Controller comparison figure; measures the simulator's numbers from a recording. |
 
 **Tasks are GitHub issues**, one per task, labelled by workstream. To claim one, assign yourself.
 Search for `TODO(B)`, `TODO(C)`, `TODO(D)` to find where your workstream starts in the code.

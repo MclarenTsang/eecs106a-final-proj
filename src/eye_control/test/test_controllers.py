@@ -82,3 +82,116 @@ def test_speed_scale_ramp():
     assert speed_scale(1.0) == 1.0
     assert math.isclose(speed_scale(0.35), 0.5)
     assert speed_scale(math.inf) == 1.0
+
+
+# --- E2: command limits, recovery -------------------------------------------------------------
+
+from eye_control.controllers import Limits  # noqa: E402
+from eye_control.recovery import BACKING, TRACKING, WAITING, Recovery  # noqa: E402
+from eye_control.safety import CommandLimiter, clearance, lidar_points  # noqa: E402
+
+
+def test_limiter_never_exceeds_speed_or_acceleration():
+    lim = Limits()
+    limiter = CommandLimiter(lim)
+    rng = np.random.default_rng(0)
+    dt = 0.05
+    prev = (0.0, 0.0)
+    for _ in range(2000):
+        v, w = limiter(*rng.uniform(-5.0, 5.0, 2), dt)
+        assert -lim.v_reverse - 1e-12 <= v <= lim.v_max + 1e-12
+        assert abs(w) <= lim.w_max + 1e-12
+        assert abs(v - prev[0]) <= lim.a_max * dt + 1e-12
+        assert abs(w - prev[1]) <= lim.alpha_max * dt + 1e-12
+        prev = (v, w)
+
+
+def test_limiter_reaches_the_command_when_it_can():
+    limiter = CommandLimiter(Limits())
+    for _ in range(100):
+        v, w = limiter(0.1, -0.5, 0.05)
+    assert (v, w) == (0.1, -0.5)
+
+
+def test_clearance_behind_and_with_ros_scan_geometry():
+    ranges = np.full(360, np.inf)
+    ranges[180] = 0.3
+    assert math.isclose(clearance(ranges, math.pi), 0.3)
+    # Same scan laid out the way some drivers do it: angle_min = -pi.
+    shifted = np.roll(ranges, -180)
+    assert math.isclose(clearance(shifted, math.pi, angle_min=-math.pi,
+                                  angle_increment=math.radians(1.0)), 0.3)
+    assert forward_clearance(shifted, angle_min=-math.pi,
+                             angle_increment=math.radians(1.0)) == math.inf
+
+
+def test_lidar_points_lands_hits_in_the_world():
+    ranges = np.full(360, np.inf)
+    ranges[0] = 0.5                # straight ahead
+    ranges[180] = 0.3              # behind: not sent
+    pts = lidar_points(ranges, (1.0, 2.0, math.pi / 2))
+    assert np.allclose(pts, [[1.0, 2.5]])
+
+
+def test_recovery_backs_off_then_asks_for_a_new_path():
+    rec = Recovery()
+    t, pose = 0.0, [1.0, 1.0, 0.0]
+    replans = 0
+    states = []
+    while t < 10.0 and replans == 0:
+        cmd, replan = rec.step(t, pose, progress=0.5, scale=0.0)
+        if cmd is not None and cmd[0] < 0:
+            pose[0] += cmd[0] * 0.05           # back up along -x
+        replans += replan
+        states.append(rec.state)
+        t += 0.05
+    assert replans == 1 and rec.count == 1
+    assert states.index(BACKING) * 0.05 >= rec.p.stuck_time - 1e-9
+    assert math.isclose(1.0 - pose[0], rec.p.back_distance, abs_tol=0.01)
+    assert rec.state == WAITING
+    rec.new_path()
+    assert rec.state == TRACKING
+    assert rec.step(t, pose, 0.0, 0.0) == (None, False)
+
+
+def test_recovery_leaves_a_robot_that_is_getting_somewhere_alone():
+    rec = Recovery()
+    for i in range(400):                       # 20 s, something ahead, but moving along
+        cmd, replan = rec.step(i * 0.05, [0, 0, 0], progress=0.01 * i, scale=0.3)
+        assert cmd is None and not replan
+    for i in range(400):                       # 20 s stopped with nothing ahead
+        cmd, replan = rec.step(20 + i * 0.05, [0, 0, 0], progress=4.0, scale=1.0)
+        assert cmd is None and not replan
+
+
+def test_recovery_does_not_back_into_things():
+    rec = Recovery()
+    t = 0.0
+    while rec.state != BACKING:
+        rec.step(t, [0, 0, 0], 0.0, 0.0)
+        t += 0.05
+    cmd, replan = rec.step(t, [0, 0, 0], 0.0, 0.0, rear_clearance=0.1)
+    assert cmd == (0.0, 0.0) and replan
+
+
+def test_params_yaml_matches_the_code_defaults():
+    yaml = pytest.importorskip('yaml')
+    import os
+    path = os.path.join(os.path.dirname(__file__), '..', '..', 'eye_bringup', 'config', 'params.yaml')
+    with open(path) as f:
+        params = yaml.safe_load(f)['controller_node']['ros__parameters']
+    lim = Limits()
+    for key in ('v_max', 'w_max', 'a_max', 'alpha_max', 'v_reverse'):
+        assert params[key] == getattr(lim, key), key
+
+
+def test_recovery_gives_up_waiting_and_tracks_the_old_path_again():
+    rec = Recovery()
+    t = 0.0
+    while rec.state != WAITING:
+        rec.step(t, [0, 0, 0], 0.0, 0.0, rear_clearance=0.1)     # nothing behind room: no backing
+        t += 0.05
+    assert rec.step(t, [0, 0, 0], 0.0, 0.0) == ((0.0, 0.0), False)
+    t += rec.p.wait_timeout
+    assert rec.step(t, [0, 0, 0], 0.0, 0.0) == (None, False)
+    assert rec.state == TRACKING

@@ -3,19 +3,22 @@
 Subscribes   /eye/obstacle_grid (OccupancyGrid in `world`)   what the eye sees
              /state (Odometry)                               where the robot is
              /goal (PoseStamped)                             RViz "2D Goal Pose", remapped to /goal
+             /replan_request (PoseArray in `world`)          from the controller after it got
+                                                             stuck: mark these points blocked
+                                                             for the rest of the run, replan
 Publishes    /plan (Path)        a new path whenever the goal changes or the old path is blocked.
                                  An empty path means "no route": the controller stops.
              /costmap            what the planner is planning on, for RViz
 """
 import numpy as np
 import rclpy
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseArray, PoseStamped
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 from eye_planning.astar import path_blocked, plan
-from eye_planning.costmap import UNKNOWN, Grid, build_cost, remember
+from eye_planning.costmap import UNKNOWN, Grid, build_cost, mark, remember
 
 
 class PlannerNode(Node):
@@ -24,7 +27,7 @@ class PlannerNode(Node):
         super().__init__('planner_node')
         self.robot_radius = self.declare_parameter('robot_radius', 0.105).value
         self.margin = self.declare_parameter('margin', 0.075).value
-        self.memory = self.grid = self.blocked = self.cost = None
+        self.memory = self.grid = self.blocked = self.cost = self.marks = None
         self.xy = self.goal = self.cells = None
         self.frame = 'world'
 
@@ -33,6 +36,7 @@ class PlannerNode(Node):
         self.create_subscription(OccupancyGrid, '/eye/obstacle_grid', self.on_grid, 10)
         self.create_subscription(Odometry, '/state', self.on_state, 10)
         self.create_subscription(PoseStamped, '/goal', self.on_goal, 10)
+        self.create_subscription(PoseArray, '/replan_request', self.on_replan_request, 10)
 
     def on_state(self, msg):
         first = self.xy is None
@@ -51,10 +55,21 @@ class PlannerNode(Node):
         self.grid = Grid(self.memory, msg.info.resolution,
                          (msg.info.origin.position.x, msg.info.origin.position.y))
         self.frame = msg.header.frame_id
-        self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin)
+        self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
+                                             extra=self.marks)
         self.publish_costmap(msg)
         if self.cells is None or path_blocked(self.cells, self.blocked):
             self.replan('path blocked' if self.cells else 'no path yet')
+
+    def on_replan_request(self, msg):
+        if self.grid is None:
+            return
+        points = [(p.position.x, p.position.y) for p in msg.poses]
+        if points:
+            self.marks = mark(self.marks, self.grid, points)
+            self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
+                                                 extra=self.marks)
+        self.replan(f'controller stuck, {len(points)} LiDAR points marked')
 
     def replan(self, why):
         if self.grid is None or self.xy is None or self.goal is None:

@@ -59,3 +59,14 @@ def test_astar_prefers_known_free_cells_over_unknown():
     cost = np.where(data == UNKNOWN, 5.0, 1.0)
     path = astar(np.zeros((9, 9), dtype=bool), cost, (0, 4), (8, 4))
     assert all(data[iy, ix] == FREE for ix, iy in path)
+
+
+def test_marks_block_cells_that_the_eye_shows_free():
+    from eye_planning.costmap import Grid, build_cost, mark
+    grid = Grid(np.zeros((40, 40), dtype=np.int8), 0.05)
+    marks = mark(None, grid, [(1.01, 1.01), (50.0, 50.0)])       # second one is off the grid
+    assert marks.sum() == 1 and marks[20, 20]
+    blocked, _ = build_cost(grid, extra=marks)
+    assert blocked[20, 20] and blocked[20, 23] and not blocked[20, 30]
+    plain, _ = build_cost(grid)
+    assert not plain[20, 20]

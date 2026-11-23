@@ -1,0 +1,146 @@
+"""Every node's logic wired together in one process, the way sim.launch.py wires the ROS nodes.
+
+    stack = Stack(goal=(2.7, 1.7))
+    stack.on_odom(pose)                 # /odom
+    stack.on_fix(pose, cov, stamp)      # /eye/robot_fix
+    stack.on_scan(ranges)               # /scan
+    stack.on_grid(data, resolution)     # /eye/obstacle_grid
+    cmd = stack.control(t)              # what controller_node would publish on /cmd_vel
+
+tools/run_sim.py feeds it from the simulator and tools/replay.py from a recording.
+It mirrors ekf_node, planner_node and controller_node: if you change the order
+or the logic in a node, change it here too.
+"""
+import math
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _pkg in ('eye_sim', 'eye_control', 'eye_estimation', 'eye_planning'):
+    _path = os.path.join(ROOT, 'src', _pkg)
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+import numpy as np  # noqa: E402
+
+from eye_control.controllers import CONTROLLERS, Limits  # noqa: E402
+from eye_control.recovery import Recovery  # noqa: E402
+from eye_control.safety import (CommandLimiter, clearance, forward_clearance,  # noqa: E402
+                                lidar_points, speed_scale)
+from eye_estimation.ekf import PoseEKF, odom_delta  # noqa: E402
+from eye_planning.astar import path_blocked, plan  # noqa: E402
+from eye_planning.costmap import Grid, build_cost, mark, remember  # noqa: E402
+
+CONTROL_PERIOD = 0.05              # 20 Hz, same as controller_node
+
+
+class Stack:
+
+    def __init__(self, goal, controller='pure_pursuit', robot_radius=0.105, margin=0.075,
+                 use_lidar=True, recovery=True, limits=None, v_cruise=0.18,
+                 stop_distance=0.20, slow_distance=0.50):
+        self.goal = None if goal is None else np.asarray(goal, dtype=float)   # None: no planning
+        self.lim = limits or Limits()
+        self.robot_radius, self.margin = robot_radius, margin
+        self.use_lidar = use_lidar
+        self.stop_distance, self.slow_distance = stop_distance, slow_distance
+
+        self.ekf = PoseEKF()
+        self.ctrl = CONTROLLERS[controller](v_cruise=v_cruise, limits=self.lim)
+        self.limiter = CommandLimiter(self.lim)
+        self.recovery = Recovery() if recovery else None
+
+        self.prev_odom = None
+        self.memory = self.grid = self.marks = self.blocked = self.cost = None
+        self.cells = self.points = None
+        self.scan = None
+        self.scale, self.rear = 1.0, math.inf
+        self.replans = self.accepted = self.rejected = 0
+        self.done = False
+
+    # ekf_node -------------------------------------------------------------------------------
+
+    def on_odom(self, pose):
+        if self.prev_odom is not None and self.ekf.ready:
+            self.ekf.predict(odom_delta(self.prev_odom, pose))
+        self.prev_odom = np.array(pose, dtype=float)
+
+    def on_fix(self, pose, cov, stamp=None):
+        """Returns True if the fix was used, False if the gate threw it out."""
+        if not self.ekf.ready:
+            self.ekf.reset(pose, cov)
+            if self.grid is not None:
+                self.replan()                      # planner_node replans on the first pose
+            return True
+        if self.ekf.update(pose, cov, stamp):
+            self.accepted += 1
+            return True
+        self.rejected += 1
+        return False
+
+    # planner_node ---------------------------------------------------------------------------
+
+    def on_grid(self, data, resolution, origin=(0.0, 0.0)):
+        self.memory = remember(self.memory, np.asarray(data, dtype=np.int8))
+        self.grid = Grid(self.memory, resolution, tuple(origin))
+        self._build_cost()
+        if self.ekf.ready and (self.cells is None or path_blocked(self.cells, self.blocked)):
+            self.replan()
+
+    def _build_cost(self):
+        self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
+                                             extra=self.marks)
+
+    def replan(self):
+        if self.goal is None:
+            return
+        self.cells, self.points = plan(self.grid, self.blocked, self.cost, self.ekf.x[:2], self.goal)
+        self.ctrl.set_path(self.points)
+        if self.recovery is not None:
+            self.recovery.new_path()
+        self.replans += 1
+
+    def on_replan_request(self, points):
+        """controller_node's /replan_request: keep out of these LiDAR hits, then replan."""
+        if self.grid is None or not self.ekf.ready:
+            return
+        if len(points):
+            self.marks = mark(self.marks, self.grid, points)
+            self._build_cost()
+        self.replan()
+
+    # controller_node ------------------------------------------------------------------------
+
+    def on_scan(self, ranges, angle_min=0.0, angle_increment=None, range_min=0.12):
+        self.scan = (np.asarray(ranges, dtype=float), angle_min, angle_increment, range_min)
+        if self.use_lidar:
+            front = forward_clearance(ranges, range_min=range_min, angle_min=angle_min,
+                                      angle_increment=angle_increment)
+            self.scale = speed_scale(front, self.stop_distance, self.slow_distance)
+            self.rear = clearance(ranges, math.pi, range_min=range_min, angle_min=angle_min,
+                                  angle_increment=angle_increment)
+
+    def control(self, t, dt=CONTROL_PERIOD):
+        """One controller tick. Returns (v, w), or None before the first pose."""
+        if not self.ekf.ready:
+            return None
+        v, w, done = self.ctrl.compute(self.ekf.x, self.scale)
+        if done and self.ctrl.path is not None:
+            self.done = True
+            return self.limiter(0.0, 0.0, dt)
+        if self.recovery is not None and self.ctrl.path is not None:
+            override, replan = self.recovery.step(t, self.ekf.x, self.ctrl.progress,
+                                                  self.scale, self.rear)
+            if override is not None:
+                v, w = override
+            if replan:
+                self.on_replan_request(self.blocking_points())
+        return self.limiter(v, w, dt)
+
+    def blocking_points(self):
+        """LiDAR hits in front of the robot, in W. What controller_node sends with a replan request."""
+        if self.scan is None:
+            return np.zeros((0, 2))
+        ranges, angle_min, angle_increment, range_min = self.scan
+        return lidar_points(ranges, self.ekf.x, range_min=range_min, angle_min=angle_min,
+                            angle_increment=angle_increment)
