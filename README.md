@@ -17,6 +17,7 @@ plans a path around the boxes and drives it.
 | [docs/setup.md](docs/setup.md) | Install, build, test. |
 | [docs/interfaces.md](docs/interfaces.md) | Topics and frames. The contract between workstreams. |
 | [docs/simulator.md](docs/simulator.md) | How to use the simulator. |
+| [docs/handoff.md](docs/handoff.md) | Where we left off on the real robots, and what's next. |
 
 ## Try it in two minutes (no ROS needed)
 
