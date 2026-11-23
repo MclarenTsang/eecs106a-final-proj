@@ -67,7 +67,50 @@ this repo**.
   `/opt/ros`, plus a staff `ember-api` package in the home folder. It may not match the labs' ROS 2
   Humble setup.
 - Reachy Mini: its SDK needs a newer Python than ROS 2 Humble has, so it runs in its own virtual
-  environment. See [reachy_bridge/README.md](../reachy_bridge/README.md).
+  environment. Start with [how_to_connect_to_reachy_robot.md](../how_to_connect_to_reachy_robot.md),
+  which has a section for Windows (WSL). Then see [reachy_bridge/README.md](../reachy_bridge/README.md).
+
+### Reach both robots from anywhere (Tailscale)
+
+Tested on 2026-11-22. Both robots and Mclaren's laptop are on one Tailscale network, so you can log
+in to them from home as long as they are switched on. The robots' names on it are `ember` (TurtleBot)
+and `reachy-mini` (Reachy).
+
+**Join (each teammate, once).**
+
+1. Ask Mclaren for an invite, and accept it with the account you want to use.
+2. Install [Tailscale](https://tailscale.com/download) on your laptop and sign in with that account.
+3. Tell Mclaren. New devices wait for approval before they can see anything.
+4. Check, then log in:
+
+```bash
+tailscale status                  # ember and reachy-mini should be listed
+tailscale ping ember
+ssh ember@ember                   # TurtleBot
+ssh pollen@reachy-mini            # Reachy
+```
+
+Reachy's dashboard is at `http://reachy-mini:8000`. Anywhere this repo asks for `<robot-ip>`, use the
+robot's Tailscale name or the `100.x.x.x` address from `tailscale status`.
+
+**If a robot does not answer.** It is off, still starting, or not on Wi-Fi. Reachy takes a minute or
+two after power-on. Its robot port (7447) only opens once its daemon is running: start it from the
+dashboard.
+
+**Put a robot on Tailscale (already done for both; for a re-flashed card).** From a laptop on the
+same Wi-Fi as the robot:
+
+```bash
+ssh -t <user>@<robot-ip> "curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up"
+```
+
+It asks for the robot's password, installs Tailscale (slow on Reachy: 10 to 20 minutes), then prints
+a login link. Open the link and sign in with the account that owns the network. If it then says
+"To approve your machine", approve it on the Machines page of the Tailscale admin console.
+
+**Not tested yet:** ROS 2 topics and `reachy_bridge` over Tailscale. ROS 2 normally finds other
+machines by multicast, which Tailscale does not carry, so expect that to need extra setup. Logging in
+and running things on the robot itself works today.
 
 ### TurtleBot: get it on Wi-Fi and log in
 

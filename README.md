@@ -57,13 +57,15 @@ unchanged against either.
 | `src/eye_estimation` | C · Estimation, head tracking | open | Working baseline EKF and head tracker. No delay compensation yet. |
 | `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. No LiDAR layer yet. |
 | `src/eye_perception` | B · Perception | open | Tag geometry done and tested. Detection and the node are skeletons. |
-| `reachy_bridge` | A · Hardware, integration | Sam (suggested) | Skeleton. Not yet run on the robot. |
-| `src/eye_bringup` | A | Sam (suggested) | `sim.launch.py` works. `robot.launch.py` is untested. |
+| `reachy_bridge` | A · Hardware, integration | Mclaren, with Sam | Connects to the robot and reads the head angle. No camera stream or ROS side yet. |
+| `src/eye_bringup` | A | Mclaren, with Sam | `sim.launch.py` works. `robot.launch.py` is untested. |
 | `tools/run_sim.py` | E | Mclaren | The whole loop with no ROS. |
 
-Search for `TODO(B)`, `TODO(C)`, `TODO(D)` to find where your workstream starts.
+**Tasks are GitHub issues**, one per task, labelled by workstream. To claim one, assign yourself.
+Search for `TODO(B)`, `TODO(C)`, `TODO(D)` to find where your workstream starts in the code.
 
-Nothing here has run on the real robots yet.
+The navigation stack has not run on the real robots yet. The TurtleBot does not run ROS 2 itself
+(see [docs/setup.md](docs/setup.md), section 4), so issue A1 comes first.
 
 ## Rules
 

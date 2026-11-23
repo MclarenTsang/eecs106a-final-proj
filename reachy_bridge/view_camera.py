@@ -1,5 +1,12 @@
-"""Show camera images received from the Reachy bridge."""
+"""Show camera images received from the Reachy bridge.
 
+    python view_camera.py                    # bridge on reachy-mini.local (works on a Mac)
+    python view_camera.py <robot-ip>         # by IP: Windows and WSL can't resolve .local names
+    REACHY_IP=<robot-ip> python view_camera.py
+"""
+
+import argparse
+import os
 import socket
 
 import cv2
@@ -9,11 +16,16 @@ import protocol
 
 
 def main():
-    print("Connecting to Reachy...")
+    parser = argparse.ArgumentParser(description="Show camera images from the Reachy bridge.")
+    parser.add_argument("host", nargs="?",
+                        default=os.environ.get("REACHY_IP", "reachy-mini.local"),
+                        help="where bridge.py runs (default: $REACHY_IP, else reachy-mini.local)")
+    host = parser.parse_args().host
+    print(f"Connecting to Reachy at {host}:{protocol.PORT}...")
 
     try:
         with socket.create_connection(
-            ("reachy-mini.local", protocol.PORT), timeout=15
+            (host, protocol.PORT), timeout=15
         ) as conn:
             conn.settimeout(60)
             print("Connected! Press q in the camera window to quit.")

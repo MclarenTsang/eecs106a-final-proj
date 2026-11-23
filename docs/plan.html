@@ -351,7 +351,7 @@ ol.recall .a{font-size:9pt;line-height:1.45;color:var(--muted);margin-top:3px;}
     <dl class="metabar">
       <div><dt>Team</dt><dd>Mclaren, Hetvi, Sam, Inesh, Jaythan</dd></div>
       <div><dt>Phase now</dt><dd class="hot">01 &mdash; Set up, to Tue 11/24</dd></div>
-      <div><dt>Next deadline</dt><dd>Mon 11/23 &mdash; claim workstreams B, C, D</dd></div>
+      <div><dt>Next deadline</dt><dd>Mon 11/23 &mdash; claim B, C, D on GitHub issues</dd></div>
     </dl>
   </header>
 
@@ -400,14 +400,14 @@ ol.recall .a{font-size:9pt;line-height:1.45;color:var(--muted);margin-top:3px;}
       <tr><td class="mono l">/goal</td><td>PoseStamped</td><td>RViz click or voice &rarr; planner</td></tr>
     </tbody>
   </table>
-  <p><strong>The simulator publishes the same topics as the hardware, so every node runs unchanged against either.</strong> It works today: with a baseline of every stage, all five test scenarios reach the goal in 10 of 10 seeded runs. Stack: ROS 2 Humble, TurtleBot3 with LiDAR, ArUco tags as in the labs. The Reachy SDK needs a newer Python, so <code>reachy_bridge</code> is its own process, talking to ROS over a local socket. Repo: <a href="https://github.com/MclarenTsang/eecs106a-final-proj">github.com/MclarenTsang/eecs106a-final-proj</a>, one ROS 2 package per workstream. <code>tools/run_sim.py</code> runs the whole loop and <code>pytest</code> the tests, no ROS needed. Start with the README.</p>
+  <p><strong>The simulator publishes the same topics as the hardware, so every node runs unchanged against either.</strong> It works today: with a baseline of every stage, all five test scenarios reach the goal in 10 of 10 seeded runs. Stack: ROS 2 Humble, a TurtleBot with LiDAR, ArUco tags as in the labs. The Reachy SDK needs a newer Python, so <code>reachy_bridge</code> is its own process, talking to ROS over a local socket. Repo: <a href="https://github.com/MclarenTsang/eecs106a-final-proj">github.com/MclarenTsang/eecs106a-final-proj</a>, one ROS 2 package per workstream. <code>tools/run_sim.py</code> runs the whole loop and <code>pytest</code> the tests, no ROS needed. Start with the README.</p>
 
   <h2><span class="n">03</span> Who does what</h2>
   <table>
     <thead><tr><th>Workstream &middot; owner</th><th>Delivers</th><th>First step this week</th></tr></thead>
     <tbody>
-      <tr><td>A &middot; Hardware, integration<br>Sam (suggested)</td><td>Network, Tailscale, <code>reachy_bridge</code>, tags stuck on and measured, arena, launch files.</td><td>Confirm TurtleBot3 model and limits; share a first data drop.</td></tr>
-      <tr><td>B &middot; Perception<br><span class="warn">Open&nbsp;&mdash;&nbsp;claim&nbsp;by&nbsp;Mon&nbsp;11/23</span></td><td>Calibration; camera and robot pose from tags; tagged, then tag-free box grid.</td><td>With Sam, measure field of view and video delay.</td></tr>
+      <tr><td>A &middot; Hardware, integration<br>Mclaren, with Sam</td><td>Network, Tailscale, <code>reachy_bridge</code>, tags stuck on and measured, arena, launch files.</td><td>Get ROS talking to the TurtleBot; share a first data drop.</td></tr>
+      <tr><td>B &middot; Perception<br><span class="warn">Open&nbsp;&mdash;&nbsp;claim&nbsp;by&nbsp;Mon&nbsp;11/23</span></td><td>Calibration; camera and robot pose from tags; tagged, then tag-free box grid.</td><td>With A, measure field of view and video delay.</td></tr>
       <tr><td>C &middot; Estimation, tracking<br><span class="warn">Open&nbsp;&mdash;&nbsp;claim&nbsp;by&nbsp;Mon&nbsp;11/23</span></td><td>Delay compensation and gating on the working EKF; head tracker; scan matching; ablations.</td><td>Add delay compensation; test it on the simulator&rsquo;s delayed fixes.</td></tr>
       <tr><td>D &middot; Costmap, planning<br><span class="warn">Open&nbsp;&mdash;&nbsp;claim&nbsp;by&nbsp;Mon&nbsp;11/23</span></td><td>Costmap layers including the LiDAR map; replanning; path smoothing; click-a-goal.</td><td>Add the LiDAR costmap layer and path smoothing to the working A*.</td></tr>
       <tr><td>E &middot; Simulator, control<br>Mclaren</td><td>Simulator and log replay; controller with limits, LiDAR stop, recovery; controller comparison.</td><td>Log replay for the data drop; real velocity limits.</td></tr>
@@ -451,7 +451,7 @@ ol.recall .a{font-size:9pt;line-height:1.45;color:var(--muted);margin-top:3px;}
   <ul class="actions">
     <li><span class="box"></span><span class="t"><b>Claim B, C or D</b> (Hetvi, Inesh, Jaythan); Sam confirms A; all agree on topics.</span><span class="who"><span class="mark">ALL</span> &middot; Mon 11/23</span></li>
     <li><span class="box"></span><span class="t"><b>Ask David for ESG approval</b> before sticking tags on the TurtleBot.</span><span class="who"><span class="mark">A</span> &middot; before tagging</span></li>
-    <li><span class="box"></span><span class="t"><b>On the robot:</b> confirm TurtleBot3 model and velocity limits; measure field of view and video delay (720p, 1080p); check arena size and a safe 1.5&nbsp;m mount.</span><span class="who"><span class="mark">A + B</span> &middot; first session</span></li>
+    <li><span class="box"></span><span class="t"><b>On the robot:</b> get ROS talking to the TurtleBot, confirm its velocity limits; measure field of view and video delay (720p, 1080p); check arena size and a safe 1.5&nbsp;m mount.</span><span class="who"><span class="mark">A + B</span> &middot; first session</span></li>
     <li><span class="box"></span><span class="t"><b>Send the direction message to David and Purva</b> (text in SPEC.md, section 11).</span><span class="who"><span class="mark">ALL</span> &middot; Tue 11/24</span></li>
     <li><span class="box"></span><span class="t"><b>Decide live or recorded demo.</b> If live: a travel router and one lab rehearsal.</span><span class="who"><span class="mark">ALL</span> &middot; open</span></li>
   </ul>

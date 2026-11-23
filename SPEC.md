@@ -46,7 +46,7 @@ Reachy Mini Wireless:
 - No official ROS 2 support.
 - Campus Wi-Fi may block the device-to-device traffic it needs.
 
-TurtleBot: dedicated unit with a LiDAR. The labs use TurtleBot3 on ROS 2 Humble, and the repo is built for that. Exact model and velocity limits still to be confirmed on the unit (see Open Items).
+TurtleBot: dedicated unit with a LiDAR. The labs use TurtleBot3 on ROS 2 Humble, and the repo is built for that. Our unit does not run ROS 2 itself, so how ROS reaches it, its exact model and its velocity limits are still to be confirmed (see Open Items).
 
 ## 3. Decisions made
 
@@ -218,9 +218,9 @@ Reachy's view gives a drift-free global pose but only where it can see. The LiDA
 
 ## 7. Workstreams
 
-Five streams, one owner each. Claim B, C and D; A is suggested for Sam because she has the robots.
+Five streams, one owner each. B, C and D are open: claim their GitHub issues. Each task is one issue.
 
-**A. Hardware, networking, integration (suggested: Sam)**
+**A. Hardware, networking, integration (Mclaren, with Sam helping on the arena, tags and filming)**
 - TurtleBot Wi-Fi, static IP, Tailscale for the team; Reachy onboarding on the same network.
 - Confirm TurtleBot model, ROS 2 distro, velocity limits. Report to the team.
 - `reachy_bridge`: SDK client that publishes frames and head pose and accepts head commands.
@@ -302,8 +302,8 @@ Five streams, one owner each. Claim B, C and D; A is suggested for Sam because s
 
 ## 11. Open items
 
-1. TurtleBot model and velocity limits (Sam, first session). The repo assumes the labs' setup: TurtleBot3, ROS 2 Humble.
-2. Actual camera field of view and video delay at 720p and 1080p (Sam and perception owner).
+1. How ROS talks to the TurtleBot, and its model and velocity limits (Mclaren, issue A1). The repo assumes the labs' setup, TurtleBot3 on ROS 2 Humble, but our unit's Pi runs Ubuntu 20.04 with a staff `ember-api` package and no ROS 2.
+2. Actual camera field of view and video delay at 720p and 1080p (Mclaren and perception owner).
 3. Owners for workstreams B, C and D.
 4. ESG approval from David to stick tags on the TurtleBot.
 5. Live or recorded demo. If live, who brings a router.
