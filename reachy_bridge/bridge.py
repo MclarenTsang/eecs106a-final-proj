@@ -1,6 +1,7 @@
 """Reachy Mini side of the bridge. Runs in its own Python 3.11+ environment, not in ROS.
 
-    python bridge.py --reachy-ip <robot-ip>         # then start the ROS side
+    python bridge.py                                # on the robot itself (over SSH)
+    python bridge.py --reachy-ip <robot-ip>         # on a laptop: needs the camera extra, see README
     REACHY_IP=<robot-ip> python bridge.py           # same, from the environment
 
 SKELETON for workstream A. Connecting and reading the head pose work against the
@@ -59,9 +60,13 @@ def _zenoh_peer_endpoint(ip):
 
 
 def connect(ip=None, **kwargs):
-    """Open a ReachyMini over the network, at ip if given, else by the SDK's own discovery."""
+    """Open a ReachyMini at ip over the network, or with the SDK's defaults if ip is None.
+
+    The defaults suit running on the robot itself (the local daemon, camera read locally).
+    From a laptop the defaults mean multicast discovery, so pass ip there.
+    """
     if ip is None:
-        return ReachyMini(connection_mode='network', **kwargs)
+        return ReachyMini(**kwargs)
     if 'host' in inspect.signature(ReachyMini.__init__).parameters:   # newer SDKs
         return ReachyMini(host=ip, connection_mode='network', **kwargs)
     with _zenoh_peer_endpoint(ip):                                    # SDK 1.3.0
@@ -102,11 +107,12 @@ def serve(mini, conn):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--reachy-ip', default=os.environ.get('REACHY_IP'),
-                        help="robot's IP address (default: $REACHY_IP, else the SDK's multicast discovery)")
+                        help="robot's IP address when running on a laptop (default: $REACHY_IP; "
+                             "leave unset when running on the robot)")
     args = parser.parse_args()
 
     server = socket.create_server(('0.0.0.0', protocol.PORT))
-    print(f'connecting to Reachy at {args.reachy_ip or "(SDK discovery)"}')
+    print(f'connecting to Reachy at {args.reachy_ip or "(SDK defaults: local daemon if on the robot)"}')
     with connect(args.reachy_ip) as mini:
         print(f'waiting for the ROS side on port {protocol.PORT}')
         while True:
