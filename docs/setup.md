@@ -261,7 +261,9 @@ Leave the robot still for a few seconds too, for the LiDAR noise.
 ## Add a node
 
 1. Put the maths in a plain Python file in your package and test it with pytest.
-2. Wrap it in a node file. Copy `ekf_node.py` or `planner_node.py` for the pattern.
+2. Wrap it in a node file. Copy `ekf_node.py` or `planner_node.py` for the pattern. Test the
+   node's callbacks without ROS using the fake rclpy in `tests/fake_ros.py`; see
+   `tests/test_planner_node.py`.
 3. Add the entry point to the package's `setup.py`.
 4. Add it to a launch file in `eye_bringup`.
 5. If it publishes or reads a new topic, add it to [interfaces.md](interfaces.md) and tell the team.

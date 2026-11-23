@@ -40,7 +40,8 @@ def seconds(stamp):
     return stamp.sec + 1e-9 * stamp.nanosec
 
 
-def convert(bag_dir):
+def read_bag(bag_dir):
+    """Yield (topic, message, receive time in ns) for our topics, in bag order. Needs ROS."""
     import rosbag2_py
     from rclpy.serialization import deserialize_message
     from rosidl_runtime_py.utilities import get_message
@@ -51,15 +52,25 @@ def convert(bag_dir):
                 rosbag2_py.ConverterOptions('cdr', 'cdr'))
     types = {t.name: get_message(t.type) for t in reader.get_all_topics_and_types()
              if t.name in TOPICS}
-
-    rec = Recording(meta=dict(source=f'bag {os.path.basename(os.path.normpath(bag_dir))}'))
-    t0 = None
-    scan_set = grid_set = False
     while reader.has_next():
         topic, raw, t_ns = reader.read_next()
-        if topic not in types:
+        if topic in types:
+            yield topic, deserialize_message(raw, types[topic]), t_ns
+
+
+def convert(bag_dir):
+    name = os.path.basename(os.path.normpath(bag_dir))
+    return convert_messages(read_bag(bag_dir), source=f'bag {name}')
+
+
+def convert_messages(messages, source='bag'):
+    """Build a Recording from (topic, message, receive time in ns). No ROS needed."""
+    rec = Recording(meta=dict(source=source))
+    t0 = None
+    scan_set = grid_set = False
+    for topic, msg, t_ns in messages:
+        if topic not in TOPICS:
             continue
-        msg = deserialize_message(raw, types[topic])
         if t0 is None:
             t0 = t_ns * 1e-9
         t = t_ns * 1e-9 - t0
