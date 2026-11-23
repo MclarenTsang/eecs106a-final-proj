@@ -22,8 +22,16 @@ def wrap(a):
 
 @dataclass
 class Limits:
+    """What the controller may ask of the base. TurtleBot3 Burger spec, minus headroom.
+
+    TODO(A1): replace v_max, w_max, a_max and alpha_max with the measured values
+    (docs/setup.md, "Measured numbers"), here and in eye_bringup/config/params.yaml.
+    """
     v_max: float = 0.20            # m/s. Burger tops out at 0.22; leave headroom.
     w_max: float = 2.0             # rad/s
+    a_max: float = 0.8             # m/s^2, largest change of v per second (safety.CommandLimiter)
+    alpha_max: float = 5.0         # rad/s^2, same for w
+    v_reverse: float = 0.08        # m/s, fastest backing up. Only recovery reverses.
     v_min: float = 0.04            # floor so the robot does not stall short of the goal
     decel: float = 0.3             # m/s^2, used to slow down into the goal
     goal_tol: float = 0.03         # m

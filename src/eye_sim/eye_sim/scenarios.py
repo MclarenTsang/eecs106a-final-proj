@@ -49,6 +49,19 @@ SCENARIOS = {
         goal=(2.7, 1.7),
         events=[dict(t=6.0, blackout=3.0)],
     ),
+    # A box the eye misses (no tag, say) sits on the planned route. The LiDAR stop
+    # halts the robot in front of it; recovery backs off, marks it and replans.
+    'stuck': dict(
+        arena=(3.0, 2.0),
+        boxes=[
+            dict(name='b1', cx=0.9, cy=0.6, w=0.3, h=0.5),
+            dict(name='b3', cx=2.1, cy=0.7, w=0.3, h=0.6),
+            dict(name='b4', cx=0.5, cy=1.5, w=0.3, h=0.3),
+            dict(name='ghost', cx=1.55, cy=1.1, w=0.3, h=0.4, visible=False),
+        ],
+        start=(0.3, 0.3, 0.0),
+        goal=(2.7, 1.7),
+    ),
     # Reachy on the floor: camera 0.25 m up, cannot see over the 0.3 m boxes.
     'low_camera': dict(
         arena=(3.0, 2.0),

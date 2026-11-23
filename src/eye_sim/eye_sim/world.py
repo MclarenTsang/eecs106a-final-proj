@@ -11,7 +11,12 @@ import numpy as np
 @dataclass
 class Box:
     """Axis-aligned box. (cx, cy) is the centre, (w, h) the footprint,
-    `height` how tall it stands (decides what the eye can see over it)."""
+    `height` how tall it stands (decides what the eye can see over it).
+
+    `visible=False` is an obstacle perception misses (no tag in the Floor tier,
+    a failed segmentation): the eye neither sees it nor is blocked by it, but
+    the robot and the LiDAR still hit it.
+    """
 
     name: str
     cx: float
@@ -19,6 +24,7 @@ class Box:
     w: float
     h: float
     height: float = 0.30
+    visible: bool = True
 
     @property
     def bounds(self):
@@ -115,7 +121,7 @@ class World:
         clear = np.ones(len(targets), dtype=bool)
 
         for box in self.boxes.values():
-            if box.name == skip:
+            if box.name == skip or not box.visible:
                 continue
             x0, y0, x1, y1 = box.bounds
             # Clip the segment camera -> target against the box footprint (slab test).

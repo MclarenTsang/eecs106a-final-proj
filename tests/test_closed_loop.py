@@ -4,7 +4,7 @@ import pytest
 
 import run_sim
 
-SCENARIOS = ['floor', 'realistic', 'replan', 'occlusion', 'low_camera']
+SCENARIOS = ['floor', 'realistic', 'replan', 'occlusion', 'low_camera', 'stuck']
 
 
 def inside(truth, box):
@@ -12,11 +12,16 @@ def inside(truth, box):
     return (truth[:, 0] > x0) & (truth[:, 0] < x1) & (truth[:, 1] > y0) & (truth[:, 1] < y1)
 
 
+def brief(result):
+    return {k: v for k, v in result.items()
+            if k not in ('log', 'sim', 'stack', 'path', 'scene', 'recording')}
+
+
 @pytest.mark.parametrize('scenario', SCENARIOS)
 @pytest.mark.parametrize('controller', ['pure_pursuit', 'feedback_lin'])
 def test_reaches_the_goal(scenario, controller):
     result = run_sim.run(scenario, controller, seed=0)
-    summary = {k: v for k, v in result.items() if k not in ('log', 'sim', 'path')}
+    summary = brief(result)
     assert result['success'], summary
     assert result['min_clearance'] > 0.0, summary
 
@@ -31,3 +36,24 @@ def test_dropped_box_forces_a_new_route():
     undisturbed = run_sim.run('replan', seed=0, overrides={'events': []})
     assert undisturbed['success']
     assert inside(np.array(undisturbed['log']['truth']), box).any()
+
+
+@pytest.mark.parametrize('controller', ['pure_pursuit', 'feedback_lin'])
+def test_stuck_robot_backs_off_and_gets_there(controller):
+    """A box the eye misses blocks the route. Without recovery the LiDAR stop parks the robot."""
+    result = run_sim.run('stuck', controller, seed=0)
+    assert result['success'] and result['recoveries'] >= 1, brief(result)
+    parked = run_sim.run('stuck', controller, seed=0, recovery=False, timeout=60.0)
+    assert not parked['success'] and not parked['collided'], brief(parked)
+
+
+def test_commands_stay_inside_the_limits_in_a_full_run():
+    result = run_sim.run('stuck', seed=1)
+    lim = result['stack'].lim
+    cmds = np.array(result['log']['cmd'])
+    assert (cmds[:, 0] <= lim.v_max + 1e-9).all() and (cmds[:, 0] >= -lim.v_reverse - 1e-9).all()
+    assert (np.abs(cmds[:, 1]) <= lim.w_max + 1e-9).all()
+    steps = np.abs(np.diff(cmds, axis=0))
+    assert (steps[:, 0] <= lim.a_max * run_sim.CONTROL_PERIOD + 1e-9).all()
+    assert (steps[:, 1] <= lim.alpha_max * run_sim.CONTROL_PERIOD + 1e-9).all()
+    assert (cmds[:, 0] < 0).any()          # it did back up

@@ -216,6 +216,48 @@ write the image itself to the robot's card, which would wipe it. Boot once, and 
 blinks rapidly when it's done. Then put the card back in the laptop and delete or rename
 `RECOVERY.BIN`, or the Pi repeats the recovery on every boot.
 
+## 5. Measured numbers
+
+The simulator and the controller start from spec-sheet guesses. Replace each with a measurement once
+we have one (issues E2 and E4). `pytest` checks that this table and the code agree: put a number in
+**Measured** only after you have copied it into the code, and keep **In the code** up to date.
+
+How to measure: record a bag during a run (see [simulator.md](simulator.md), "Replay"), convert it
+with `tools/bag_to_recording.py`, then run `python tools/fit_params.py run.npz`. For the speed and
+turn limits, drive flat out for a few seconds and spin in place at full rate during the recording.
+Leave the robot still for a few seconds too, for the LiDAR noise.
+
+| Quantity | Unit | Code | In the code | Measured | How |
+|---|---|---|---|---|---|
+| TurtleBot top speed | m/s | `RobotParams.v_max` | 0.22 | not yet | `fit_params.py`, full-speed drive (A1) |
+| TurtleBot top turn rate | rad/s | `RobotParams.w_max` | 2.84 | not yet | `fit_params.py`, spin in place (A1) |
+| TurtleBot acceleration | m/s² | `RobotParams.a_max` | 1.0 | not yet | `fit_params.py` |
+| TurtleBot turn acceleration | rad/s² | `RobotParams.alpha_max` | 6.0 | not yet | `fit_params.py` |
+| TurtleBot footprint radius | m | `RobotParams.radius` | 0.105 | not yet | tape measure; also `planner_node.robot_radius` |
+| Base stops after no command for | s | `RobotParams.cmd_timeout` | 0.5 | not yet | stop publishing, time it |
+| Odometry distance scale error | | `RobotParams.odom_scale_d` | 0.01 | not yet | drive 2 m along a tape, compare `/odom` |
+| Odometry turn scale error | | `RobotParams.odom_scale_th` | 0.02 | not yet | spin 10 turns, compare `/odom` |
+| Odometry rate | Hz | `SimConfig.odom_rate` | 30 | not yet | `fit_params.py` |
+| LiDAR beams per scan | | `LidarParams.n_beams` | 360 | not yet | `fit_params.py` |
+| LiDAR rate | Hz | `LidarParams.rate` | 5.0 | not yet | `fit_params.py` |
+| LiDAR closest range | m | `LidarParams.range_min` | 0.12 | not yet | `/scan` `range_min` |
+| LiDAR farthest range | m | `LidarParams.range_max` | 3.5 | not yet | `/scan` `range_max` |
+| LiDAR range noise | m | `LidarParams.noise` | 0.01 | not yet | `fit_params.py`, robot still |
+| Controller speed limit | m/s | `Limits.v_max` | 0.2 | not yet | about 90 % of the top speed; also `params.yaml` |
+| Controller turn limit | rad/s | `Limits.w_max` | 2.0 | not yet | about 70 % of the top turn rate; also `params.yaml` |
+| Controller acceleration limit | m/s² | `Limits.a_max` | 0.8 | not yet | below the measured acceleration; also `params.yaml` |
+| Controller turn acceleration limit | rad/s² | `Limits.alpha_max` | 5.0 | not yet | below the measured value; also `params.yaml` |
+| Camera horizontal field of view | deg | `EyeParams.hfov` | 75 | not yet | calibration (B1) |
+| Camera focal length | px | `EyeParams.focal_px` | 828 | not yet | calibration (B1) |
+| Camera height above floor | m | `EyeParams.height` | 0.75 | not yet | tape measure, per setup |
+| Fixes per second | Hz | `EyeParams.rate` | 15 | not yet | `fit_params.py`, once perception runs (B2) |
+| Fix delay, capture to arrival | s | `EyeParams.delay` | 0.15 | not yet | video delay measurement (C) |
+| Fix delay jitter | s | `EyeParams.delay_jitter` | 0.03 | not yet | `fit_params.py` |
+| Frames with no fix while in view | | `EyeParams.dropout` | 0.05 | not yet | count over a still recording (B2) |
+| Image error of a tag corner | px | `EyeParams.pixel_noise` | 1.5 | not yet | spread of fixes on a still robot (B4) |
+| Head turn rate | deg/s | `EyeParams.pan_rate` | 90 | not yet | time a large head command (A2) |
+| Head and body pan limit | deg | `EyeParams.pan_limit` | 155 | not yet | Reachy SDK limits (A2) |
+
 ## Add a node
 
 1. Put the maths in a plain Python file in your package and test it with pytest.

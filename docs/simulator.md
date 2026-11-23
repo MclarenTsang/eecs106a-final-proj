@@ -16,10 +16,12 @@ python tools/run_sim.py --scenario replan --plot run.png
 python tools/run_sim.py --scenario realistic --controller feedback_lin --runs 10
 python tools/run_sim.py --scenario realistic --height 0.25      # camera on the floor
 python tools/run_sim.py --scenario realistic --no-lidar
+python tools/run_sim.py --scenario stuck --no-recovery          # watch it park in front of the box
+python tools/run_sim.py --scenario realistic --record run.npz   # save the sensor data for replay
 ```
 
 Each run prints one line: reached or not, time, goal error, EKF error, closest approach to a box,
-number of replans, number of fixes.
+number of replans, number of fixes, and the number of recoveries if there were any.
 
 **With ROS.** Real nodes, real topics, real time.
 
@@ -48,8 +50,41 @@ Use "Publish Point" to move the nearest box to where you click. `/sim/ground_tru
 | `replan` | 3 × 2 m | A box is dropped into the path at 9 s. |
 | `occlusion` | 3 × 2 m, 4 boxes | The eye sees nothing for 3 s. Odometry has to carry the robot. |
 | `low_camera` | 3 × 2 m, 4 boxes | Camera 0.25 m up. Boxes hide the robot and the floor behind them. |
+| `stuck` | 3 × 2 m, 4 boxes | One box is invisible to the eye. The LiDAR stop halts the robot; recovery backs off and replans (E2). |
 
 Add a scenario in [scenarios.py](../src/eye_sim/eye_sim/scenarios.py). It is a plain dictionary.
+A box with `visible=False` is one perception misses (no tag, failed segmentation): the eye neither
+sees it nor is blocked by it, but the robot and the LiDAR hit it.
+
+## Replay
+
+Replay plays recorded data through the same EKF, costmap, planner and controller code, so you can
+test on real data without the robots. It is open loop: the controller works out what it would have
+sent, but the recorded robot moves the way it really moved. The EKF track, the map and the plans
+are what the stack makes of that data.
+
+```bash
+python tools/run_sim.py --scenario realistic --record run.npz    # a recording from the simulator
+python tools/replay.py run.npz --plot replay.png                 # the same picture as run_sim
+python tools/replay.py run.npz --controller feedback_lin --goal 2.5 1.0
+```
+
+From the real robots, record a bag on the base station and convert it (needs ROS 2, once):
+
+```bash
+ros2 bag record -o run1 /odom /scan /eye/robot_fix /eye/obstacle_grid /cmd_vel /goal
+python3 tools/bag_to_recording.py run1 run1.npz
+python tools/replay.py run1.npz --plot run1.png                  # any laptop from here on
+```
+
+Any topic may be missing. A bag with only `/odom` and `/scan` (teleop, before perception works)
+replays on odometry alone. `bag_to_recording.py` has not met a real bag yet; expect to fix it on
+the first data drop (A5). With ROS installed you can also skip all this and `ros2 bag play` the bag
+straight into the real nodes.
+
+The `.npz` format is in [recording.py](../tools/recording.py). `tools/fit_params.py run.npz`
+measures rates, limits, noise and delay from a recording, for
+[setup.md, "Measured numbers"](setup.md#5-measured-numbers).
 
 ## What is modelled
 
@@ -74,7 +109,9 @@ noise. Sees boxes and arena walls.
 - Obstacle grid: 2 per second, 2.5 cm cells. Cells out of view or hidden are "not seen".
 
 All numbers are fields of `RobotParams`, `LidarParams` and `EyeParams`. They are guesses until we
-measure the real robots. **Replace them with measured values after the first hardware session.**
+measure the real robots. **Replace them with measured values after the first hardware session**,
+using `tools/fit_params.py` and the table in [setup.md](setup.md#5-measured-numbers). `pytest`
+checks the table and the code agree.
 
 ## Use it from Python
 
@@ -88,10 +125,9 @@ out.truth, out.odom, out.scan, out.fixes, out.grid
 ```
 
 `tools/run_sim.py` is the full example: it connects the simulator to the EKF, costmap, planner and
-controller.
+controller through [stack.py](../tools/stack.py), the same wiring `tools/replay.py` uses.
 
 ## Not modelled yet
 
-- Log replay: feeding recorded real data through the same nodes. Next on the list.
 - Images. Perception is tested on recordings, not here.
 - Wrong tag detections, motion blur, lighting.

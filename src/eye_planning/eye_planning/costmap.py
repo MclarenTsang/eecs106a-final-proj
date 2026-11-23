@@ -54,9 +54,32 @@ def inflate(mask, radius_cells, border=True):
     return out
 
 
-def build_cost(grid, robot_radius=0.105, margin=0.075, soft=0.12, soft_cost=3.0, unknown_cost=2.0):
-    """Returns (blocked, cost): where the robot centre may not go, and the price of each other cell."""
+def mark(marks, grid, points):
+    """Set the cells under `points` (N x 2, in W) in the boolean mask `marks`.
+
+    Used when the controller gets stuck and sends the LiDAR hits it stopped in
+    front of (eye_control/recovery.py). The marks stay for the rest of the run.
+    Pass marks=None to start a new mask. Points outside the grid are ignored.
+    """
+    if marks is None or marks.shape != grid.data.shape:
+        marks = np.zeros(grid.data.shape, dtype=bool)
+    ny, nx = grid.data.shape
+    for x, y in np.atleast_2d(np.asarray(points, dtype=float)).reshape(-1, 2):
+        ix, iy = grid.to_cell(x, y)
+        if 0 <= ix < nx and 0 <= iy < ny:
+            marks[iy, ix] = True
+    return marks
+
+
+def build_cost(grid, robot_radius=0.105, margin=0.075, soft=0.12, soft_cost=3.0, unknown_cost=2.0,
+               extra=None):
+    """Returns (blocked, cost): where the robot centre may not go, and the price of each other cell.
+
+    `extra` is an optional boolean mask of more occupied cells, e.g. from mark().
+    """
     occupied = grid.data == OCCUPIED
+    if extra is not None and extra.shape == occupied.shape:
+        occupied = occupied | extra
     hard = (robot_radius + margin) / grid.resolution
     blocked = inflate(occupied, hard)
     near = inflate(occupied, hard + soft / grid.resolution) & ~blocked

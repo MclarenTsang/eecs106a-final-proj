@@ -177,6 +177,8 @@ class Eye:
         data = np.full(len(flat), UNKNOWN, dtype=np.int8)
         data[in_view & self.world.sight_clear(self.xy, p.height, flat, 0.0)] = FREE
         for box in self.world.boxes.values():
+            if not box.visible:
+                continue
             inside = self.world.box_mask(box, flat) & in_view
             if inside.any():
                 top = min(box.height, p.height)

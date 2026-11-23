@@ -1,0 +1,118 @@
+"""Turn a ROS 2 bag into a recording that tools/replay.py plays. Needs a ROS 2 Humble install.
+
+    ros2 bag record -o run1 /odom /scan /eye/robot_fix /eye/obstacle_grid /cmd_vel /goal \
+        /sim/ground_truth                                   # on the base station, during a run
+    python3 tools/bag_to_recording.py run1 run1.npz
+    python tools/replay.py run1.npz --plot run1.png         # any laptop, no ROS
+
+Any of the topics may be missing. With only /odom and /scan (raw teleop data,
+A5) the replay runs on odometry alone.
+
+Times: arrival time is the bag's receive time. Fix and grid `stamp`s come from
+their headers, so they are only comparable with arrival times if the machine
+that stamped them shares the base station's clock (run chrony, or stamp on the
+base station). Both are stored relative to the first message in the bag.
+
+UNTESTED on a real bag until the first data drop (A5). Tested path: the
+recording format itself, via run_sim.py --record (tests/test_replay.py).
+"""
+import argparse
+import glob
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import numpy as np  # noqa: E402
+
+from recording import Recording  # noqa: E402
+
+TOPICS = ('/odom', '/scan', '/eye/robot_fix', '/eye/obstacle_grid', '/cmd_vel', '/goal',
+          '/sim/ground_truth')
+
+
+def yaw(q):
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+def seconds(stamp):
+    return stamp.sec + 1e-9 * stamp.nanosec
+
+
+def convert(bag_dir):
+    import rosbag2_py
+    from rclpy.serialization import deserialize_message
+    from rosidl_runtime_py.utilities import get_message
+
+    storage = 'mcap' if glob.glob(os.path.join(bag_dir, '*.mcap')) else 'sqlite3'
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=bag_dir, storage_id=storage),
+                rosbag2_py.ConverterOptions('cdr', 'cdr'))
+    types = {t.name: get_message(t.type) for t in reader.get_all_topics_and_types()
+             if t.name in TOPICS}
+
+    rec = Recording(meta=dict(source=f'bag {os.path.basename(os.path.normpath(bag_dir))}'))
+    t0 = None
+    scan_set = grid_set = False
+    while reader.has_next():
+        topic, raw, t_ns = reader.read_next()
+        if topic not in types:
+            continue
+        msg = deserialize_message(raw, types[topic])
+        if t0 is None:
+            t0 = t_ns * 1e-9
+        t = t_ns * 1e-9 - t0
+
+        if topic == '/odom':
+            p = msg.pose.pose
+            rec.add('odom', t, pose=(p.position.x, p.position.y, yaw(p.orientation)),
+                    twist=(msg.twist.twist.linear.x, msg.twist.twist.angular.z))
+        elif topic == '/sim/ground_truth':
+            p = msg.pose.pose
+            rec.add('truth', t, pose=(p.position.x, p.position.y, yaw(p.orientation)))
+        elif topic == '/scan':
+            if not scan_set:
+                rec.scan_angle_min = float(msg.angle_min)
+                rec.scan_angle_increment = float(msg.angle_increment)
+                rec.scan_range_min = float(msg.range_min)
+                scan_set = True
+            r = np.asarray(msg.ranges, dtype=np.float32)
+            # Drivers report "no return" as 0, nan or inf. The stack wants inf.
+            r[~np.isfinite(r) | (r < msg.range_min) | (r > msg.range_max)] = np.inf
+            rec.add('scan', t, ranges=r)
+        elif topic == '/eye/robot_fix':
+            p = msg.pose.pose
+            c = np.asarray(msg.pose.covariance).reshape(6, 6)[np.ix_((0, 1, 5), (0, 1, 5))]
+            rec.add('fix', t, stamp=seconds(msg.header.stamp) - t0,
+                    pose=(p.position.x, p.position.y, yaw(p.orientation)), cov=c)
+        elif topic == '/eye/obstacle_grid':
+            info = msg.info
+            if not grid_set:
+                rec.grid_resolution = float(info.resolution)
+                rec.grid_origin = (float(info.origin.position.x), float(info.origin.position.y))
+                grid_set = True
+            data = np.asarray(msg.data, dtype=np.int8).reshape(info.height, info.width)
+            if rec.count('grid') and data.shape != rec.data['grid']['data'][0].shape:
+                raise ValueError('the obstacle grid changed size during the bag')
+            rec.add('grid', t, stamp=seconds(msg.header.stamp) - t0, data=data)
+        elif topic == '/cmd_vel':
+            rec.add('cmd', t, cmd=(msg.linear.x, msg.angular.z))
+        elif topic == '/goal':
+            rec.meta['goal'] = [msg.pose.position.x, msg.pose.position.y]
+    return rec
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('bag', help='bag directory from ros2 bag record')
+    parser.add_argument('out', help='.npz file to write')
+    args = parser.parse_args()
+    rec = convert(args.bag)
+    rec.save(args.out)
+    print(f"{args.out}: " + ', '.join(f'{rec.count(s)} {s}' for s in
+                                      ('odom', 'scan', 'fix', 'grid', 'cmd', 'truth')))
+
+
+if __name__ == '__main__':
+    main()
