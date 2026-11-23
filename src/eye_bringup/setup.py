@@ -24,6 +24,7 @@ setup(
     license='TODO: License declaration',
     entry_points={
         'console_scripts': [
+            'camera_bridge_node = eye_bringup.camera_bridge_node:main',
         ],
     },
 )

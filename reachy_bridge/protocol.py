@@ -7,6 +7,7 @@ The header says how long the payload is in its "bytes" field (0 if there is none
 
     bridge -> ROS   {"type": "frame", "stamp": <unix seconds at capture>, "head_yaw": <rad>, "bytes": n}
                     followed by n bytes of JPEG
+    ROS -> bridge   {"type": "next_frame", "bytes": 0}     the bridge sends one frame per request
     ROS -> bridge   {"type": "head_cmd", "pan": <rad, relative to the base facing>, "bytes": 0}
 """
 import json

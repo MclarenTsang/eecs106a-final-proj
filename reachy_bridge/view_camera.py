@@ -29,12 +29,14 @@ def main():
         ) as conn:
             conn.settimeout(60)
             print("Connected! Press q in the camera window to quit.")
+            conn.sendall(protocol.pack({"type": "next_frame"}))
 
             while True:
                 header, payload = protocol.receive(conn)
 
                 if header["type"] != "frame":
                     continue
+                conn.sendall(protocol.pack({"type": "next_frame"}))
 
                 image_bytes = np.frombuffer(payload, dtype=np.uint8)
                 frame = cv2.imdecode(image_bytes, cv2.IMREAD_COLOR)

@@ -79,10 +79,15 @@ def head_yaw(mini):
     return float(np.arctan2(T[1, 0], T[0, 0]))
 
 
-def listen_for_commands(conn, mini):
+def listen_for_commands(conn, mini, requests):
     while True:
-        header, _ = protocol.receive(conn)
-        if header['type'] == 'head_cmd':
+        try:
+            header, _ = protocol.receive(conn)
+        except (ConnectionError, OSError):
+            return  # client left, serve() notices and goes back to waiting
+        if header['type'] == 'next_frame':
+            requests.release()
+        elif header['type'] == 'head_cmd':
             # TODO(A) pan beyond the head's own yaw range needs body_yaw as well.
             # CHECK on the robot. In SDK 1.3.0 goto_target's body_yaw defaults to 0.0,
             # so each call also turns the body back to 0.
@@ -91,13 +96,22 @@ def listen_for_commands(conn, mini):
 
 
 def serve(mini, conn):
-    threading.Thread(target=listen_for_commands, args=(conn, mini), daemon=True).start()
+    # only send a frame when the client asks for one. otherwise frames queue up
+    # on the wifi and the client gets pictures that are ~1 s old
+    requests = threading.Semaphore(0)
+    listener = threading.Thread(target=listen_for_commands, args=(conn, mini, requests), daemon=True)
+    listener.start()
     while True:
+        if not requests.acquire(timeout=1.0):
+            if not listener.is_alive():
+                raise ConnectionError('client went away')
+            continue
         stamp = time.time()                          # as close to capture as we can get
         frame = mini.media.get_frame()               # CHECK BGR numpy array, or None (WebRTC on a remote laptop)
-        if frame is None:
+        while frame is None:
             time.sleep(0.005)
-            continue
+            stamp = time.time()
+            frame = mini.media.get_frame()
         ok, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
         if ok:
             conn.sendall(protocol.pack({'type': 'frame', 'stamp': stamp, 'head_yaw': head_yaw(mini)},

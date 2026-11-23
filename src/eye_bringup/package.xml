@@ -7,6 +7,9 @@
   <maintainer email="MclarenTsang@users.noreply.github.com">EECS C106A Fa26 team</maintainer>
   <license>TODO: License declaration</license>
 
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>eye_sim</exec_depend>

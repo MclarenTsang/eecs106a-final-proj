@@ -22,7 +22,7 @@ Reachy Mini SDK  <->  bridge.py (Python 3.11+)  <== TCP 8106 ==>  ROS node (Pyth
 | File | What it is |
 |---|---|
 | `protocol.py` | The wire format. Standard library only, so both sides import the same file. Tested. |
-| `bridge.py` | SDK side: sends JPEG frames with capture time and head yaw, obeys head commands. Untested. |
+| `bridge.py` | SDK side: sends a JPEG frame with time and head yaw each time the client asks (`next_frame`). Camera tested on the robot. Head commands untested. |
 | `view_camera.py` | Laptop side, for testing: shows the frames the bridge sends. Takes the robot's IP. |
 | `requirements.txt` | For the bridge's own virtual environment. |
 
@@ -119,10 +119,15 @@ will need mirrored networking. That isn't written up or tested yet.
 If the robot is updated past 1.3.0, redo step 2 with the new pin. Step 3 may then be unnecessary,
 since newer SDKs bring their own GStreamer.
 
+**Asking for frames.** The bridge only sends a frame after the client sends `next_frame`. Without
+this, frames queued up on the Wi-Fi and arrived 1-2 s late. An old `view_camera.py` gets nothing from
+the new bridge, so update both together.
+
 ## Still to do
 
 1. Run `bridge.py` on the robot and fix every line marked `CHECK`.
-2. Write the ROS side: a node that connects to the socket, publishes `/image_raw` and `/camera_info`
-   with the frame's capture time as the header stamp, and forwards `/eye/head_cmd` to the bridge.
+2. ROS side: `eye_bringup/camera_bridge_node` publishes `/image_raw` (tested 2026-11-22 with the
+   real camera: ~10 frames/s, ~0.1 s old). Still needs `/camera_info` and forwarding `/eye/head_cmd`.
+   The stamp is taken just before `get_frame()` on Reachy, not the true capture time.
 3. Calibrate the camera (Lab 4 method) and fill in `/camera_info`.
 4. Measure the capture-to-ROS delay (film a clock) and report it to workstream C.
