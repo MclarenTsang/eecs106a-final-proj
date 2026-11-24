@@ -3,10 +3,13 @@
 Gets Reachy Mini's camera into ROS and ROS's head commands into Reachy. Owner: workstream A.
 
 **Status: skeleton.** Tested against the robot from a Windows laptop on 2026-11-22 (robot daemon
-1.3.0, SDK 1.3.0): connecting by IP and reading the head pose work. Running `bridge.py` on the robot
-and viewing with `view_camera.py` is the team's camera setup
-([how_to_connect_to_reachy_robot.md](../how_to_connect_to_reachy_robot.md)). That hasn't been run end
-to end yet. Head commands have not been tried.
+1.3.0, SDK 1.3.0):
+- From the laptop: connecting by IP and reading the head pose work.
+- **Camera, end to end:** `bridge.py` running on the robot, with `view_camera.py` in WSL, shows the
+  camera. Frames are 1280×720 at about 4 frames per second. See
+  [how_to_connect_to_reachy_robot.md](../how_to_connect_to_reachy_robot.md).
+- The robot's clock was about 7.5 s behind the laptop's, and frame stamps use the robot's clock.
+- Head commands have not been tried.
 
 ## Why it is not a ROS package
 
@@ -33,7 +36,7 @@ Full steps, including Windows/WSL, are in [how_to_connect_to_reachy_robot.md](..
 
 ```bash
 scp reachy_bridge/bridge.py reachy_bridge/protocol.py pollen@<robot-ip>:~/
-ssh pollen@<robot-ip> python bridge.py                  # no --reachy-ip: uses the local daemon
+ssh -t pollen@<robot-ip> /venvs/apps_venv/bin/python bridge.py   # robot's SDK Python; no --reachy-ip
 python reachy_bridge/view_camera.py <robot-ip>          # on your laptop, to check frames arrive
 ```
 

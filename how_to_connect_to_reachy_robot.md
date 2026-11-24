@@ -85,6 +85,10 @@ with ReachyMini() as mini:
 PY
 4. Reachy should return a confirmation that it received the camera frame, should list an image shape, ex(720, 1280, 3)
 
+Note: on the robot, plain `python` is the system Python, which has no SDK or OpenCV. If you get
+`No module named 'reachy_mini'` or `'cv2'`, run `source /venvs/apps_venv/bin/activate` on the robot
+first. That venv has reachy-mini 1.3.0 and OpenCV (checked 2026-11-22).
+
 ## Windows: use WSL
 
 Some of us use Windows. Do the same steps inside Ubuntu on WSL 2. Two differences:
@@ -93,8 +97,8 @@ Some of us use Windows. Do the same steps inside Ubuntu on WSL 2. Two difference
   from the team chat, the router's device list, or Reachy Mini Control.
 - Ubuntu 24.04 has Python 3.12, not 3.11. That's fine: the SDK supports Python 3.10 and newer.
 
-Tested in WSL on 2026-11-22: steps 1 and 2, up to "Imports worked!". **Steps 3 and 4 haven't been
-tested from WSL yet** (the robot was off), so note anything that differs.
+All four steps were tested in WSL on 2026-11-22 against the robot (daemon 1.3.0): the camera window
+opened on the Windows desktop.
 
 **1. Ubuntu.** If you don't have it, run this in PowerShell, then open "Ubuntu" from the Start menu:
 
@@ -116,17 +120,28 @@ much faster there, and it keeps this Linux `.venv` away from any Windows one.
 
     ssh pollen@<robot-ip>
 
-**4. See the camera on your laptop.** Copy the bridge onto the robot and start it there:
+**4. See the camera on your laptop.** Copy the bridge onto the robot and start it there with the
+robot's SDK Python (plain `python` fails with `No module named 'cv2'`):
 
     scp reachy_bridge/bridge.py reachy_bridge/protocol.py pollen@<robot-ip>:~/
-    ssh pollen@<robot-ip> python bridge.py
+    ssh -t pollen@<robot-ip> /venvs/apps_venv/bin/python bridge.py
+
+Keep the `-t`. Without it, Ctrl-C closes SSH but leaves `bridge.py` running on the robot. The next
+start then fails with `Address already in use`. If you see that error, a bridge is already running:
+connect to it, or stop it with `ssh pollen@<robot-ip> pkill -f bridge.py`.
 
 Leave that running. In a second Ubuntu terminal (`cd ~/eecs106a-final-proj && source .venv/bin/activate`):
 
     python reachy_bridge/view_camera.py <robot-ip>
 
 The window opens on your Windows desktop through WSLg, which is built into Windows 11. Press q to
-quit. WSL's default networking reaches the robot with no extra setup. The TurtleBot is different:
+quit. The bridge serves one viewer at a time, so a second one waits until the first quits.
+
+Measured from WSL on 2026-11-22: 1280×720 JPEG frames of about 96 KiB at about **4 frames per
+second**. Also, **the robot's clock was about 7.5 s behind the laptop's**. Frame timestamps come from
+the robot's clock, so fix the time sync before using them for delay compensation.
+
+WSL's default networking reaches the robot with no extra setup. The TurtleBot is different:
 ROS 2 discovery from WSL will need mirrored networking (`networkingMode=mirrored` under `[wsl2]` in
 `%UserProfile%\.wslconfig`). That isn't written up or tested yet.
 
