@@ -17,6 +17,8 @@ python tools/run_sim.py --scenario realistic --plot run.png
 ```
 
 `pytest` at the repo root runs every package's tests. No install step: `conftest.py` sets the paths.
+The camera tests (tag detection, calibration) skip unless OpenCV is installed: add
+`pip install opencv-python pyyaml` to run them.
 
 ## 2. ROS 2 Humble (lab machines, or Ubuntu 22.04)
 

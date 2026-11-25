@@ -1,0 +1,25 @@
+# PLACEHOLDER, not a calibration. Replace by running tools/calibrate_camera.py on board
+# pictures from Reachy's camera (B1, issue #7); it overwrites this file.
+# 1280x720 (what the bridge streams today), f = 828 px from one user's Reachy Mini Wireless
+# calibration (SPEC 2, the simulator's EyeParams.focal_px), principal point at the image
+# centre, no distortion. Field of view 75.4 x 47.0 deg.
+image_width: 1280
+image_height: 720
+camera_name: reachy_mini
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [828.0, 0.0, 639.5, 0.0, 828.0, 359.5, 0.0, 0.0, 1.0]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [0.0, 0.0, 0.0, 0.0, 0.0]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [828.0, 0.0, 639.5, 0.0, 0.0, 828.0, 359.5, 0.0, 0.0, 0.0, 1.0, 0.0]
