@@ -85,6 +85,29 @@ class OccupancyGrid(Msg):
                          info=Msg(resolution=0.0, width=0, height=0, origin=Pose()), data=[])
 
 
+class PoseWithCovarianceStamped(Msg):
+    def __init__(self):
+        super().__init__(header=_header(), pose=Msg(pose=Pose(), covariance=[0.0] * 36))
+
+
+class Image(Msg):
+    """`data` holds the numpy image itself; the fake CvBridge hands it straight back."""
+
+    def __init__(self):
+        super().__init__(header=_header(), height=0, width=0, encoding='bgr8', data=None)
+
+
+class CameraInfo(Msg):
+    def __init__(self):
+        super().__init__(header=_header(), height=0, width=0, distortion_model='plumb_bob',
+                         d=[], k=[0.0] * 9)
+
+
+class CvBridge:
+    def imgmsg_to_cv2(self, msg, desired_encoding='passthrough'):
+        return msg.data
+
+
 class Publisher:
     def __init__(self, topic):
         self.topic = topic
@@ -160,11 +183,12 @@ def _modules(params):
         'rclpy.executors': Msg(ExternalShutdownException=type('ExternalShutdown', (Exception,), {})),
         'geometry_msgs': types.ModuleType('geometry_msgs'),
         'geometry_msgs.msg': Msg(Pose=Pose, PoseArray=PoseArray, PoseStamped=PoseStamped,
-                                 Twist=Twist),
+                                 PoseWithCovarianceStamped=PoseWithCovarianceStamped, Twist=Twist),
         'nav_msgs': types.ModuleType('nav_msgs'),
         'nav_msgs.msg': Msg(Odometry=Odometry, Path=Path, OccupancyGrid=OccupancyGrid),
         'sensor_msgs': types.ModuleType('sensor_msgs'),
-        'sensor_msgs.msg': Msg(LaserScan=LaserScan),
+        'sensor_msgs.msg': Msg(LaserScan=LaserScan, Image=Image, CameraInfo=CameraInfo),
+        'cv_bridge': Msg(CvBridge=CvBridge),
     }
     return mods
 
@@ -220,6 +244,24 @@ def grid(data, resolution, origin=(0.0, 0.0), frame='world'):
 def goal(x, y):
     msg = PoseStamped()
     msg.pose.position.x, msg.pose.position.y = x, y
+    return msg
+
+
+def image(array, stamp=0.0, encoding='bgr8'):
+    msg = Image()
+    msg.header.stamp.sec = int(stamp)
+    msg.header.stamp.nanosec = int(round((stamp - int(stamp)) * 1e9))
+    msg.height, msg.width = array.shape[:2]
+    msg.encoding = encoding
+    msg.data = array
+    return msg
+
+
+def camera_info(K, d=(), width=1280, height=720):
+    msg = CameraInfo()
+    msg.k = [float(v) for v in list(K.ravel())]
+    msg.d = [float(v) for v in d]
+    msg.width, msg.height = width, height
     return msg
 
 

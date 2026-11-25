@@ -43,7 +43,10 @@ Simulator only: `/sim/ground_truth` (`Odometry`, the true pose) and `/clicked_po
 not the time the message was sent. Delay compensation in the EKF depends on it. Covariance is 6×6;
 only x, y and yaw are used (rows 0, 1, 5).
 
-**`/eye/camera_pose`** Camera pose in `world`. Only the position is used today.
+**`/eye/camera_pose`** Camera pose in `world`, stamped with the image's capture time. Orientation is
+the camera *body* frame: x along the view, y left, z up (the simulator's convention), not the OpenCV
+optical frame. perception publishes it only on frames where a floor anchor is visible. Only the
+position is used today.
 
 **`/eye/obstacle_grid`** In `world`. Cell values: `0` free, `100` blocked, `-1` not seen. The planner
 keeps the last known value of every cell, because the eye only sees part of the arena at a time.
