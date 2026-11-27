@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fast DDS profile for the real-robot stack: shared memory with segments big enough for raw
+     1280x720 images (2.7 MB), plus UDP for other machines. robot.launch.py sets it through
+     FASTRTPS_DEFAULT_PROFILES_FILE.
+
+     Why: Humble's default SHM segments are 512 KB, so bigger messages fall back to fragmented
+     UDP, where best-effort delivery drops a whole frame if any fragment is lost. Measured
+     2026-11-26 in ros:humble with perception_node fed 15 rendered 720p frames at 5 Hz:
+     4-5 of 15 frames got through with the defaults, 15 of 15 with this profile.
+
+     Any node that sends or receives images must run with it too, e.g. the Reachy bridge's
+     ROS node if it's started outside the launch file:
+         export FASTRTPS_DEFAULT_PROFILES_FILE=$(ros2 pkg prefix eye_bringup)/share/eye_bringup/config/fastdds_shm.xml
+     Not used if RMW_IMPLEMENTATION picks another middleware (e.g. Cyclone DDS). -->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>shm_big</transport_id>
+      <type>SHM</type>
+      <segment_size>16777216</segment_size>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>udp</transport_id>
+      <type>UDPv4</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="default_participant" is_default_profile="true">
+    <rtps>
+      <useBuiltinTransports>false</useBuiltinTransports>
+      <userTransports>
+        <transport_id>shm_big</transport_id>
+        <transport_id>udp</transport_id>
+      </userTransports>
+    </rtps>
+  </participant>
+</profiles>
