@@ -77,7 +77,8 @@ tolerance. Feedback linearization follows the path more tightly, most of all on 
 where pure pursuit cuts inside by up to about 9 cm. But it works the steering about 2.4 times as
 hard. Jerky turning blurs the tags in Reachy's images, makes the wheels slip (worse odometry), and
 asks more of the head tracker. Pure pursuit is also a little faster. The planner already keeps
-7.5 cm of margin plus a soft ring around every box, which absorbs pure pursuit's corner cutting.
+7.5 cm of margin plus a cost that falls off smoothly around every box, which absorbs pure
+pursuit's corner cutting.
 
 Switch to `feedback_lin` for a layout with gaps much tighter than the simulated ones. This is a
 simulator result. Repeat it on the real robot once it drives (E3): the same course with each

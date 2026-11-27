@@ -79,6 +79,7 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
                               controller=controller, scan_matching=scan_matching)) if record else None
 
     cmd, next_control, reached_at = None, 0.0, None
+    replans_seen, new_paths = 0, []          # when each new path came out of the planner
     log = dict(t=[], truth=[], est=[], fixes=[], pan=[], cmd_t=[], cmd=[], track_err=[])
     min_clearance = math.inf
 
@@ -107,6 +108,10 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
             stack.on_grid(out.grid.data, out.grid.resolution, out.grid.origin)
             if rec is not None:
                 rec.add('grid', out.t, stamp=out.grid.stamp, data=out.grid.data)
+        if stack.replans != replans_seen:
+            replans_seen = stack.replans
+            if stack.points is not None:         # a replan that found no route is not a new path
+                new_paths.append(out.t)
 
         if tracker and sim.t >= next_head:
             next_head += HEAD_PERIOD
@@ -152,12 +157,24 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         time=sim.t, final_error=final_error,
         est_rms=float(np.sqrt(np.nanmean(err ** 2))),
         min_clearance=float(min_clearance), collided=sim.robot.collided,
-        replans=stack.replans, fixes_used=stack.accepted, fixes_gated=stack.rejected,
+        replans=stack.replans, replan_delay=replan_delays(cfg.events, new_paths),
+        fixes_used=stack.accepted, fixes_gated=stack.rejected,
         resets=stack.resets, recoveries=stack.recovery.count if stack.recovery else 0,
         **command_metrics(log),
         log=log, sim=sim, stack=stack, path=stack.points, scene=scene, recording=rec,
         title=f"{scenario} / {controller} / seed {seed}",
     )
+
+
+def replan_delays(events, new_paths):
+    """Seconds from each move_box event to the next new path (SPEC 9), in event order. An event no
+    path follows is left out, so the list is empty for a scenario without one."""
+    delays = []
+    for moved in (e['t'] for e in events if 'move_box' in e):
+        later = [t for t in new_paths if t > moved + 1e-6]
+        if later:
+            delays.append(later[0] - moved)
+    return delays
 
 
 def command_metrics(log):
@@ -257,6 +274,7 @@ def summary_line(r):
             f"t={r['time']:5.1f}s  goal_err={100 * r['final_error']:4.1f}cm  "
             f"ekf_rms={100 * r['est_rms']:4.1f}cm  clearance={100 * r['min_clearance']:4.1f}cm  "
             f"replans={r['replans']}  fixes={r['fixes_used']}(+{r['fixes_gated']} gated)"
+            + (f"  replan_delay={np.mean(r['replan_delay']):.2f}s" if r.get('replan_delay') else '')
             + (f"  resets={r['resets']}" if r['resets'] else '')
             + (f"  recoveries={r['recoveries']}" if r['recoveries'] else '')
             + ('  COLLIDED' if r['collided'] else ''))

@@ -11,6 +11,8 @@ planner_node:
   ros__parameters:
     robot_radius: 0.105       # TurtleBot3 Burger. TODO(A) confirm the model at Sam's.
     margin: 0.075             # extra keep-out on top of the radius
+    k: 3.0                    # extra cost of a cell next to the keep-out zone (free floor costs 1)
+    lam: 0.08                 # m, distance over which that extra cost falls to 1/e
     use_lidar: true           # build the LiDAR layer of the costmap from /scan
 
 controller_node:

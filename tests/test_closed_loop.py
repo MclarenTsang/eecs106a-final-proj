@@ -39,6 +39,15 @@ def test_dropped_box_forces_a_new_route():
     assert inside(np.array(undisturbed['log']['truth']), box).any()
 
 
+def test_replan_delay_is_the_time_from_the_dropped_box_to_the_next_path():
+    dropped = run_sim.run('replan', seed=0)
+    (delay,) = dropped['replan_delay']
+    assert 0.0 < delay < 3.0, delay                  # the eye's delay and its 2 Hz grid, plus a bit
+    assert run_sim.run('floor', seed=0)['replan_delay'] == []
+    assert run_sim.replan_delays([dict(t=2.0, move_box=('b', 1, 1))], [1.0, 2.5, 4.0]) == [0.5]
+    assert run_sim.replan_delays([dict(t=5.0, move_box=('b', 1, 1))], [1.0, 2.5, 4.0]) == []
+
+
 @pytest.fixture
 def eye_only_costmap(monkeypatch):
     """The costmap without its LiDAR layer, so a box the eye misses surprises the robot."""
