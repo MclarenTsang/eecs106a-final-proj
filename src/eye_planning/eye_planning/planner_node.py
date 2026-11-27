@@ -11,6 +11,8 @@ Subscribes   /eye/obstacle_grid (OccupancyGrid in `world`)   what the eye sees
 Publishes    /plan (Path)        a new path whenever the goal changes or the old path is blocked.
                                  An empty path means "no route": the controller stops.
              /costmap            what the planner is planning on, for RViz
+             /lidar_map          the LiDAR layer as occupancy probability, after each scan is added
+                                 (ekf_node matches the next scan against it)
 """
 import math
 
@@ -41,6 +43,7 @@ class PlannerNode(Node):
 
         self.plan_pub = self.create_publisher(Path, '/plan', 10)
         self.costmap_pub = self.create_publisher(OccupancyGrid, '/costmap', 10)
+        self.lidar_map_pub = self.create_publisher(OccupancyGrid, '/lidar_map', 10)
         self.create_subscription(OccupancyGrid, '/eye/obstacle_grid', self.on_grid, 10)
         self.create_subscription(Odometry, '/state', self.on_state, 10)
         self.create_subscription(PoseStamped, '/goal', self.on_goal, 10)
@@ -78,6 +81,7 @@ class PlannerNode(Node):
             return
         self.lidar.update((*self.xy, self.yaw), np.asarray(msg.ranges, dtype=float),
                           msg.angle_increment, msg.range_min, msg.range_max, msg.angle_min)
+        self.publish_lidar_map(msg.header.stamp)
         self.update_costmap()
 
     def update_costmap(self):
@@ -115,6 +119,14 @@ class PlannerNode(Node):
             self.get_logger().warn(f'no route to the goal ({why})', throttle_duration_sec=2.0)
         else:
             self.get_logger().info(f'planned {len(points)} points ({why})')
+
+    def publish_lidar_map(self, stamp):
+        """The map with this scan in it, stamped with the scan's time so ekf_node can tell."""
+        msg = OccupancyGrid()
+        msg.header.stamp, msg.header.frame_id = stamp, self.frame
+        msg.info = self.last_grid.info
+        msg.data = self.lidar.percent().ravel().tolist()
+        self.lidar_map_pub.publish(msg)
 
     def publish_costmap(self, source):
         out = np.clip((self.cost - 1.0) * 20.0, 0, 99).astype(np.int8)

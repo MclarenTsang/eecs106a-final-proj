@@ -4,11 +4,17 @@ import math
 import numpy as np
 
 GATE = 0.15                  # m. Pairs further apart than this are not the same wall; must exceed the start error
-MAX_ITERS = 20               # point-to-point ICP creeps in, about 15 iterations from 5 cm off; this bounds a bad case
+MAX_ITERS = 40               # point-to-point ICP creeps: 17 iterations from 5 cm / 5 deg off, 34 from 20 cm / 15 deg; past this, reject
 TOL_XY, TOL_TH = 1e-3, 1e-3  # m, rad. An update this small is converged (a cell is 25 mm: finer is noise)
 MIN_MATCHED = 30             # 30 of 360 beams; fewer cannot pin down a pose
 MAX_RMS_CELLS = 2.0          # reject a fit whose pairs are on average further apart than 2 cells
 MIN_YAW_STD = math.radians(1.0)   # beam angles and the grid are not better than this
+
+
+def occupied_points(occupied, resolution, origin=(0.0, 0.0)):
+    """Centres of the True cells of a [ny, nx] mask, as an (n, 2) array in the world frame."""
+    iy, ix = np.nonzero(occupied)
+    return np.stack([origin[0] + (ix + 0.5) * resolution, origin[1] + (iy + 0.5) * resolution], axis=1)
 
 
 def scan_points(ranges, range_min, angle_min, angle_increment):

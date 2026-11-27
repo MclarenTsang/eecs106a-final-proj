@@ -104,6 +104,15 @@ class LidarMap:
     def free(self):
         return self.logodds < FREE_BELOW
 
+    def percent(self):
+        """Occupancy probability 0-100 as nav_msgs/OccupancyGrid has it, -1 where never seen.
+
+        Rounded up, so that `> 70` (log(0.7 / 0.3), OCCUPIED_ABOVE) is exactly occupied().
+        """
+        percent = np.ceil(100.0 / (1.0 + np.exp(-self.logodds))).astype(np.int8)
+        percent[self.logodds == 0.0] = UNKNOWN
+        return percent
+
 
 def remember(memory, new):
     """Keep the last known value of every cell. The eye only sees part of the arena at a time."""

@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import numpy as np  # noqa: E402
 
-from stack import CONTROL_PERIOD, Stack  # noqa: E402
+from stack import CONTROL_PERIOD, SCAN_MATCHING, Stack  # noqa: E402
 from recording import Recording  # noqa: E402
 from run_sim import marked_points, save_plot  # noqa: E402
 from eye_control.controllers import CONTROLLERS  # noqa: E402
@@ -35,13 +35,18 @@ ODOM_ONLY_COV = np.diag([1e-6, 1e-6, 1e-6])
 
 
 def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radius=0.105,
-           use_lidar=True):
-    """Feed a Recording through a Stack. Returns a result dict shaped like run_sim.run()'s."""
+           use_lidar=True, scan_matching=None):
+    """Feed a Recording through a Stack. Returns a result dict shaped like run_sim.run()'s.
+
+    `scan_matching` None: as the recording was made (run_sim stores it), else the Stack default.
+    """
     meta = rec.meta
     if goal is None and meta.get('goal') is not None:
         goal = meta['goal']
+    if scan_matching is None:
+        scan_matching = meta.get('scan_matching', SCAN_MATCHING)
     stack = Stack(goal, controller, robot_radius=robot_radius, recovery=recovery,
-                  use_lidar=use_lidar)
+                  use_lidar=use_lidar, scan_matching=scan_matching)
     odom_only = rec.count('fix') == 0
     log = dict(t=[], est=[], truth=[], fixes=[], cmd_t=[], cmd=[], track_err=[])
 
@@ -59,7 +64,7 @@ def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radiu
             stack.on_fix(item['pose'], item['cov'], float(item['stamp']))
         elif stream == 'scan':
             stack.on_scan(item['ranges'], rec.scan_angle_min, rec.scan_angle_increment,
-                          rec.scan_range_min)
+                          rec.scan_range_min, stamp=t)
         elif stream == 'grid':
             stack.on_grid(item['data'], rec.grid_resolution, rec.grid_origin)
 
@@ -117,12 +122,14 @@ def main():
                         help="goal in world (default: the recording's)")
     parser.add_argument('--no-recovery', action='store_true')
     parser.add_argument('--no-lidar', action='store_true')
+    parser.add_argument('--scan-matching', action=argparse.BooleanOptionalAction,
+                        help="default: as the recording was made")
     parser.add_argument('--plot', metavar='FILE', help='save the run_sim picture of the replay')
     args = parser.parse_args()
 
     rec = Recording.load(args.recording)
     result = replay(rec, args.controller, args.goal, recovery=not args.no_recovery,
-                    use_lidar=not args.no_lidar)
+                    use_lidar=not args.no_lidar, scan_matching=args.scan_matching)
     counts = ', '.join(f'{rec.count(s)} {s}' for s in ('odom', 'scan', 'fix', 'grid', 'cmd'))
     print(f"{args.recording}: {result['time']:.1f} s, {counts}")
     if result['odom_only']:

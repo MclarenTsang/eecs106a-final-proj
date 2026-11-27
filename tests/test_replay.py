@@ -1,5 +1,6 @@
 """E1: a recording played back through the stack gives the same estimates and plans as the live run."""
 import numpy as np
+import pytest
 
 import replay
 import run_sim
@@ -32,6 +33,22 @@ def test_replay_reproduces_the_live_estimates_and_plan(tmp_path):
     assert len(matched) > 500
     assert max(np.abs(a - b).max() for a, b in matched) < 1e-9
     assert again['est_rms'] < 0.05
+
+
+@pytest.mark.parametrize('scan_matching', [True, False])
+def test_replay_does_what_the_recording_was_made_with(scan_matching):
+    """run_sim stores the scan_matching switch in the recording, and replay follows it."""
+    live = run_sim.run('floor', seed=0, record=True, timeout=10.0, scan_matching=scan_matching)
+    rec = live['recording']
+    assert rec.meta['scan_matching'] is scan_matching
+    same = replay.replay(rec)
+    other = replay.replay(rec, scan_matching=not scan_matching)
+    live_est = {round(t, 9): x for t, x in zip(live['log']['t'], live['log']['est'])}
+    matched = [(x, live_est[round(t, 9)]) for t, x in zip(same['log']['t'], same['log']['est'])
+               if round(t, 9) in live_est]
+    assert len(matched) > 100
+    assert max(np.abs(a - b).max() for a, b in matched) < 1e-9
+    assert not np.allclose(other['log']['est'], same['log']['est'], atol=1e-6)
 
 
 def test_replay_without_fixes_runs_on_odometry_alone():

@@ -16,6 +16,7 @@ python tools/run_sim.py --scenario replan --plot run.png
 python tools/run_sim.py --scenario realistic --controller feedback_lin --runs 10
 python tools/run_sim.py --scenario realistic --height 0.25      # camera on the floor
 python tools/run_sim.py --scenario realistic --no-lidar
+python tools/run_sim.py --scenario occlusion --no-scan-matching # EKF on camera fixes only, no LiDAR fix
 python tools/run_sim.py --scenario stuck --no-recovery          # watch it park in front of the box
 python tools/run_sim.py --scenario realistic --tracker          # head turned by head_tracker.py, not the simulator
 python tools/run_sim.py --scenario realistic --record run.npz   # save the sensor data for replay

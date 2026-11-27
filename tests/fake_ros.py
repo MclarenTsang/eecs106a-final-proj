@@ -56,6 +56,20 @@ class PoseArray(Msg):
         super().__init__(header=_header(), poses=[])
 
 
+class TransformStamped(Msg):
+    def __init__(self):
+        super().__init__(header=_header(), child_frame_id='',
+                         transform=Msg(translation=_vector(), rotation=_quaternion()))
+
+
+class TransformBroadcaster:
+    def __init__(self, node):
+        self.sent = []
+
+    def sendTransform(self, transform):
+        self.sent.append(transform)
+
+
 class Twist(Msg):
     def __init__(self):
         super().__init__(linear=_vector(), angular=_vector())
@@ -188,13 +202,15 @@ def _modules(params):
         'rclpy.executors': Msg(ExternalShutdownException=type('ExternalShutdown', (Exception,), {})),
         'geometry_msgs': types.ModuleType('geometry_msgs'),
         'geometry_msgs.msg': Msg(Pose=Pose, PoseArray=PoseArray, PoseStamped=PoseStamped,
-                                 PoseWithCovarianceStamped=PoseWithCovarianceStamped, Twist=Twist),
+                                 PoseWithCovarianceStamped=PoseWithCovarianceStamped, Twist=Twist,
+                                 TransformStamped=TransformStamped),
         'nav_msgs': types.ModuleType('nav_msgs'),
         'nav_msgs.msg': Msg(Odometry=Odometry, Path=Path, OccupancyGrid=OccupancyGrid),
         'std_msgs': types.ModuleType('std_msgs'),
         'std_msgs.msg': Msg(Float64=Float64),
         'sensor_msgs': types.ModuleType('sensor_msgs'),
         'sensor_msgs.msg': Msg(LaserScan=LaserScan, Image=Image, CameraInfo=CameraInfo),
+        'tf2_ros': Msg(TransformBroadcaster=TransformBroadcaster),
         'cv_bridge': Msg(CvBridge=CvBridge),
     }
     return mods
@@ -269,6 +285,13 @@ def camera_info(K, d=(), width=1280, height=720):
     msg.k = [float(v) for v in list(K.ravel())]
     msg.d = [float(v) for v in d]
     msg.width, msg.height = width, height
+    return msg
+
+
+def stamped(msg, seconds):
+    """Set a message's header stamp, in seconds. Returns the message."""
+    msg.header.stamp.sec = int(seconds)
+    msg.header.stamp.nanosec = int(round((seconds - int(seconds)) * 1e9))
     return msg
 
 

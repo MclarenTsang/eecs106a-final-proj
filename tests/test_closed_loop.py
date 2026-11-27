@@ -86,3 +86,21 @@ def test_head_tracker_drives_a_whole_run(scenario):
     pan_limit = result['sim'].eye.p.pan_limit
     assert np.abs(result['log']['pan']).max() <= pan_limit - np.radians(10.0) + 1e-9
     assert run_sim.run(scenario, seed=0)['sim'].eye.p.mode == 'auto'
+
+
+def blackout_error(scan_matching, seed):
+    """Largest EKF position error while the eye is blind for 6 s and the odometry is poor."""
+    overrides = {'events': [{'t': 6.0, 'blackout': 6.0}],
+                 'robot': {'odom_scale_d': 0.03, 'odom_scale_th': 0.05}}
+    result = run_sim.run('occlusion', seed=seed, overrides=overrides, scan_matching=scan_matching)
+    t, truth, est = (np.array(result['log'][k]) for k in ('t', 'truth', 'est'))
+    blind = (t >= 6.0) & (t <= 12.0)
+    assert result['success'], brief(result)
+    return np.hypot(*(est[blind, :2] - truth[blind, :2]).T).max()
+
+
+def test_scan_matching_holds_the_estimate_through_a_blackout():
+    seeds = range(3)
+    with_matching = np.mean([blackout_error(True, s) for s in seeds])
+    without = np.mean([blackout_error(False, s) for s in seeds])
+    assert with_matching < without

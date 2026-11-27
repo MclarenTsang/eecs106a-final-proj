@@ -46,8 +46,8 @@ def to_bag(rec, goal):
         msg = fake_ros.Odometry()
         msg.pose.pose = pose_msg(*pose)
         add('/sim/ground_truth', t, msg)
-    for t, ranges in zip(rec.data['scan']['t'], rec.data['scan']['ranges']):
-        add('/scan', t, fake_ros.scan(ranges.astype(float), range_min=0.12, range_max=3.5))
+    # A fix before the scan of the same step, as run_sim feeds them: scan matching starts from
+    # the filter after the fix, so the order is part of what a replay reproduces.
     for t, s, pose, cov in zip(rec.data['fix']['t'], rec.data['fix']['stamp'],
                                rec.data['fix']['pose'], rec.data['fix']['cov']):
         full = np.zeros((6, 6))
@@ -55,6 +55,8 @@ def to_bag(rec, goal):
         msg = Msg(header=Msg(stamp=stamp(T0 + s), frame_id='world'),
                   pose=Msg(pose=pose_msg(*pose), covariance=full.ravel().tolist()))
         add('/eye/robot_fix', t, msg)
+    for t, ranges in zip(rec.data['scan']['t'], rec.data['scan']['ranges']):
+        add('/scan', t, fake_ros.scan(ranges.astype(float), range_min=0.12, range_max=3.5))
     for t, s, data in zip(rec.data['grid']['t'], rec.data['grid']['stamp'], rec.data['grid']['data']):
         msg = fake_ros.grid(data, rec.grid_resolution)
         msg.header.stamp = stamp(T0 + s)

@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import numpy as np  # noqa: E402
 
-from stack import CONTROL_PERIOD, ROOT, Stack  # noqa: E402  (also sets up the package paths)
+from stack import CONTROL_PERIOD, ROOT, SCAN_MATCHING, Stack  # noqa: E402  (also sets up the package paths)
 from recording import Recording  # noqa: E402
 from eye_control.controllers import CONTROLLERS  # noqa: E402
 from eye_estimation.head_tracker import HeadTracker, load_anchors  # noqa: E402
@@ -56,7 +56,8 @@ def scene_of(sim):
 
 
 def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
-        use_lidar=True, overrides=None, recovery=True, record=False, tracker=False):
+        use_lidar=True, overrides=None, recovery=True, record=False, tracker=False,
+        scan_matching=SCAN_MATCHING):
     """One closed-loop run. Returns a dict of metrics plus the logged trajectories.
 
     `tracker`: turn the head with HeadTracker (what head_tracker_node runs) instead of the
@@ -71,9 +72,9 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         anchors = np.array(head.anchors)
     sim = Simulator(cfg, seed)
     stack = Stack(cfg.goal, controller, robot_radius=cfg.robot.radius, use_lidar=use_lidar,
-                  recovery=recovery)
+                  recovery=recovery, scan_matching=scan_matching)
     rec = Recording(meta=dict(source='simulator', scenario=scenario, seed=seed,
-                              controller=controller)) if record else None
+                              controller=controller, scan_matching=scan_matching)) if record else None
 
     cmd, next_control, reached_at = None, 0.0, None
     log = dict(t=[], truth=[], est=[], fixes=[], pan=[], cmd_t=[], cmd=[], track_err=[])
@@ -97,7 +98,7 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
             if rec is not None:
                 rec.add('fix', out.t, stamp=fix.stamp, pose=fix.pose, cov=fix.cov)
         if out.scan is not None:
-            stack.on_scan(out.scan.ranges, range_min=cfg.lidar.range_min)
+            stack.on_scan(out.scan.ranges, range_min=cfg.lidar.range_min, stamp=out.t)
             if rec is not None:
                 rec.add('scan', out.t, ranges=out.scan.ranges)
         if out.grid is not None:
@@ -268,6 +269,8 @@ def main():
     parser.add_argument('--height', type=float, help='camera height above the floor (m)')
     parser.add_argument('--no-lidar', action='store_true',
                         help='disable the LiDAR: speed scaling and the costmap layer')
+    parser.add_argument('--scan-matching', action=argparse.BooleanOptionalAction, default=SCAN_MATCHING,
+                        help='correct the EKF with LiDAR scan matching (needs the LiDAR layer)')
     parser.add_argument('--no-recovery', action='store_true', help='disable the stuck recovery')
     parser.add_argument('--tracker', action='store_true',
                         help="turn the head with head_tracker.py instead of the simulator's own")
@@ -280,7 +283,7 @@ def main():
     for seed in range(args.seed, args.seed + args.runs):
         r = run(args.scenario, args.controller, seed, use_lidar=not args.no_lidar,
                 overrides=overrides, recovery=not args.no_recovery, record=bool(args.record),
-                tracker=args.tracker)
+                tracker=args.tracker, scan_matching=args.scan_matching)
         results.append(r)
         print(f'seed {seed}: {summary_line(r)}')
     if args.runs > 1:
