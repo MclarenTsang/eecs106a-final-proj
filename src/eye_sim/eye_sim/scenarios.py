@@ -62,6 +62,22 @@ SCENARIOS = {
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
     ),
+    # A box the eye cannot see because another box stands between it and the 0.25 m camera.
+    # The eye marks the front box and calls the shadow behind it unknown, so the route runs
+    # through the shadow into the hidden box. Only the LiDAR sees it in time.
+    'hidden_box': dict(
+        arena=(3.0, 2.0),
+        boxes=[
+            dict(name='b1', cx=0.9, cy=0.6, w=0.3, h=0.5),
+            dict(name='b3', cx=2.1, cy=0.7, w=0.3, h=0.6),
+            dict(name='b4', cx=0.5, cy=1.5, w=0.3, h=0.3),
+            dict(name='front', cx=1.5, cy=0.5, w=0.4, h=0.2),
+            dict(name='hidden', cx=1.5, cy=1.35, w=0.3, h=0.3),
+        ],
+        start=(0.3, 0.3, 0.0),
+        goal=(2.7, 1.7),
+        eye=dict(height=0.25),
+    ),
     # Reachy on the floor: camera 0.25 m up, cannot see over the 0.3 m boxes.
     'low_camera': dict(
         arena=(3.0, 2.0),
