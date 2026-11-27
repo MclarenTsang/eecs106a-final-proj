@@ -1,0 +1,129 @@
+"""One camera frame in, camera pose and robot fix out (B2). No ROS: perception_node wraps it.
+
+    pipeline = TagPipeline(*load_tags('config/tags.yaml'))
+    result = pipeline.process(image, stamp, K, dist)
+    result.camera   T_world_cam (OpenCV optical frame) if an anchor was seen in THIS frame
+    result.fix      Fix(tag_id, pose=(x, y, yaw), cov=3x3) or None
+
+The camera pose is remembered between frames, so the robot can still be located
+while no anchor is in view, but only for `camera_pose_max_age` seconds: once the
+head moves, an old camera pose puts every fix in the wrong place.
+"""
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+import yaml
+
+from eye_perception.tag_detector import Detector, area_px, tag_pose, tag_poses
+from eye_perception.tag_localizer import (anchor_transform, best_robot_fix, camera_from_anchors,
+                                          fix_covariance, robot_tag_transform)
+
+
+def load_tags(path):
+    """Read tags.yaml into (cfg, {id: T_robot_tag}, {id: T_world_tag})."""
+    with open(path) as f:
+        cfg = yaml.safe_load(f)
+    robot = {int(i): robot_tag_transform(t['side'], cfg['robot_tag_offset'], t['z'])
+             for i, t in cfg['robot_tags'].items()}
+    anchors = {int(i): anchor_transform(t['x'], t['y'], t['yaw'])
+               for i, t in cfg['anchor_tags'].items()}
+    return cfg, robot, anchors
+
+
+@dataclass
+class Fix:
+    tag_id: int
+    pose: np.ndarray            # (x, y, yaw) in W
+    cov: np.ndarray             # 3x3 over (x, y, yaw)
+
+
+@dataclass
+class FrameResult:
+    camera: np.ndarray = None   # T_world_cam from this frame's anchors, or None
+    fix: Fix = None
+    ids: set = field(default_factory=set)      # every known tag id detected this frame
+    unknown: set = field(default_factory=set)  # detected ids that are not in tags.yaml
+    stale_camera: bool = False  # robot tags seen but no usable camera pose
+
+
+class TagPipeline:
+
+    def __init__(self, cfg, robot_tags, anchor_tags, camera_pose_max_age=1.0,
+                 max_tilt=math.radians(20.0), pixel_noise=1.5, heading_noise=math.radians(2.0)):
+        self.cfg = cfg
+        self.robot_tags = robot_tags
+        self.anchor_tags = anchor_tags
+        self.robot_size = float(cfg['robot_tag_size'])
+        self.anchor_size = float(cfg['anchor_tag_size'])
+        self.tag_z = {int(i): float(t['z']) for i, t in cfg['robot_tags'].items()}
+        self.detector = Detector(cfg['dictionary'])
+        self.camera_pose_max_age = camera_pose_max_age
+        self.max_tilt = max_tilt
+        self.pixel_noise = pixel_noise
+        self.heading_noise = heading_noise
+        self.T_world_cam = None
+        self.camera_stamp = None
+
+    def camera_pose(self, stamp):
+        """The remembered camera pose, or None if there is none or it is too old."""
+        if self.T_world_cam is None or stamp - self.camera_stamp > self.camera_pose_max_age:
+            return None
+        return self.T_world_cam
+
+    def process(self, image, stamp, K, dist=None):
+        """image BGR or grey; stamp the capture time in seconds; K, dist from /camera_info."""
+        found = self.detector.detect(image)
+        out = FrameResult()
+        out.unknown = {i for i in found if i not in self.anchor_tags and i not in self.robot_tags}
+        out.ids = set(found) - out.unknown
+
+        anchors = []
+        for i in found.keys() & self.anchor_tags.keys():
+            T = tag_pose(found[i], self.anchor_size, K, dist)
+            if T is not None:
+                anchors.append((T, self.anchor_tags[i], area_px(found[i])))
+        T_world_cam = camera_from_anchors(anchors)
+        if T_world_cam is not None:
+            self.T_world_cam, self.camera_stamp = T_world_cam, stamp
+            out.camera = T_world_cam
+
+        robots = []
+        for i in found.keys() & self.robot_tags.keys():
+            cands = [T for T, _ in tag_poses(found[i], self.robot_size, K, dist)]
+            if cands:
+                robots.append((i, cands, self.robot_tags[i], area_px(found[i])))
+        if not robots:
+            return out
+        T_world_cam = self.camera_pose(stamp)
+        if T_world_cam is None:
+            out.stale_camera = True
+            return out
+        best = best_robot_fix(T_world_cam, robots, self.max_tilt)
+        if best is None:
+            return out
+        tag_id, pose = best
+        cov = fix_covariance(T_world_cam[:3, 3], pose[:2], self.tag_z[tag_id], self.robot_size,
+                             float(np.asarray(K)[0, 0]), self.pixel_noise, self.heading_noise)
+        out.fix = Fix(tag_id, pose, cov)
+        return out
+
+
+def quaternion(R):
+    """(x, y, z, w) of a rotation matrix (Shepperd's method, stable for every rotation)."""
+    R = np.asarray(R, dtype=float)
+    tr = np.trace(R)
+    if tr > 0.0:
+        s = 2.0 * math.sqrt(tr + 1.0)
+        q = [(R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s, 0.25 * s]
+    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        s = 2.0 * math.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2])
+        q = [0.25 * s, (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s, (R[2, 1] - R[1, 2]) / s]
+    elif R[1, 1] > R[2, 2]:
+        s = 2.0 * math.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2])
+        q = [(R[0, 1] + R[1, 0]) / s, 0.25 * s, (R[1, 2] + R[2, 1]) / s, (R[0, 2] - R[2, 0]) / s]
+    else:
+        s = 2.0 * math.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1])
+        q = [(R[0, 2] + R[2, 0]) / s, (R[1, 2] + R[2, 1]) / s, 0.25 * s, (R[1, 0] - R[0, 1]) / s]
+    q = np.array(q)
+    return q / np.linalg.norm(q)
