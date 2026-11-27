@@ -1,4 +1,4 @@
-"""Show camera images received from the Reachy bridge, and save them for perception checks.
+"""Show camera images received from the Reachy bridge, how fast and late they arrive, and save them.
 
     python view_camera.py                    # bridge on reachy-mini.local (works on a Mac)
     python view_camera.py <robot-ip>         # by IP: Windows and WSL can't resolve .local names
@@ -8,8 +8,19 @@
     python view_camera.py <robot-ip> --record run1/         # save every frame (perception checks, B2)
     python view_camera.py <robot-ip> --check                # draw tag ids and ranges (B1 tape test)
 
-Saved frames are frame_<capture stamp>.jpg, the bridge's own JPEG bytes, so
-tools/calibrate_camera.py and tools/perception_check.py can read them as they are.
+Every 5 s it prints a line like
+
+    14.6 fps | robot clock -7.512 s (±4 ms) | frame age 182 ms
+
+"robot clock" is how far the robot's clock is from this machine's (negative:
+behind), measured by clock-sync pings. "frame age" is how old each frame is
+when it arrives, with that offset taken out: the video delay. It needs a bridge
+new enough to answer pings.
+
+Saved frames are frame_<stamp>.jpg, the bridge's own JPEG bytes, so
+tools/calibrate_camera.py and tools/perception_check.py read them as they are.
+The stamp is the bridge's capture time in the BRIDGE's clock (consistent within
+a recording; add the printed robot-clock offset to compare with laptop times).
 --check needs pyyaml, and uses src/eye_perception/config/camera.yaml and tags.yaml.
 Keys: q quits, s saves a frame.
 """
@@ -18,12 +29,15 @@ import argparse
 import os
 import socket
 import sys
+import time
 
 import cv2
 import numpy as np
 
 import protocol
 
+SYNC_PERIOD = 1.0       # s between clock-sync pings
+REPORT_PERIOD = 5.0     # s between printed lines
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, "src", "eye_perception", "config")
 
@@ -81,7 +95,10 @@ def main(argv=None):
     checker = TagChecker(args.camera, args.tags) if args.check else None
     print(f"Connecting to Reachy at {args.host}:{protocol.PORT}...")
 
-    saved = 0
+    sync = protocol.ClockSync()
+    frames, ages, saved = 0, [], 0
+    last_sync = last_report = time.time()
+
     try:
         with socket.create_connection(
             (args.host, protocol.PORT), timeout=15
@@ -89,23 +106,37 @@ def main(argv=None):
             conn.settimeout(60)
             print("Connected! Press q in the camera window to quit"
                   + (", s to save a frame." if args.save_dir else "."))
+            conn.sendall(protocol.sync_request())
 
             while True:
                 header, payload = protocol.receive(conn)
+                now = time.time()
 
+                if header["type"] == "sync_rep":
+                    sync.add(header["t0"], header["t1"], now)
+                    continue
                 if header["type"] != "frame":
                     continue
+
+                frames += 1
+                stamp = float(header.get("stamp", 0.0))
+                if sync.ready:
+                    ages.append(now - sync.to_local(stamp))
+                if now - last_sync >= SYNC_PERIOD:
+                    conn.sendall(protocol.sync_request(now))
+                    last_sync = now
+                if now - last_report >= REPORT_PERIOD:
+                    print(report(frames / (now - last_report), sync, ages))
+                    frames, ages, last_report = 0, [], now
+                if args.record:
+                    save_jpeg(args.record, stamp, payload)
+                    saved += 1
 
                 image_bytes = np.frombuffer(payload, dtype=np.uint8)
                 frame = cv2.imdecode(image_bytes, cv2.IMREAD_COLOR)
 
                 if frame is None:
                     continue
-
-                stamp = float(header.get("stamp", 0.0))
-                if args.record:
-                    save_jpeg(args.record, stamp, payload)
-                    saved += 1
 
                 cv2.imshow("Reachy camera", checker(frame) if checker else frame)
 
@@ -122,6 +153,15 @@ def main(argv=None):
         cv2.destroyAllWindows()
         if args.record:
             print(f"recorded {saved} frames in {args.record}")
+
+
+def report(fps, sync, ages):
+    """The line printed every few seconds."""
+    if not sync.ready:
+        return f"{fps:.1f} fps | no clock-sync replies (bridge too old?), frame age unknown"
+    age = f"frame age {1000 * float(np.median(ages)):.0f} ms" if ages else "no frames"
+    return (f"{fps:.1f} fps | robot clock {sync.offset:+.3f} s "
+            f"(±{1000 * sync.uncertainty:.0f} ms) | {age}")
 
 
 if __name__ == "__main__":

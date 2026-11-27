@@ -93,6 +93,46 @@ def test_view_camera_check_draws_tags_and_warns_on_size():
     assert small.shape == (360, 640, 3)
 
 
+def test_view_camera_records_from_a_fake_bridge(tmp_path, monkeypatch):
+    """The real receive loop: a bridge on localhost sends 3 frames and hangs up."""
+    import socket
+    import threading
+
+    import protocol
+
+    ok, jpeg = cv2.imencode('.jpg', render(), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    server = socket.create_server(('127.0.0.1', 0))
+    port = server.getsockname()[1]
+
+    def bridge():
+        conn, _ = server.accept()
+        with conn:
+            for n in range(3):
+                conn.sendall(protocol.pack({'type': 'frame', 'stamp': 100.0 + 0.25 * n,
+                                            'head_yaw': 0.0, 'seq': n}, jpeg.tobytes()))
+            # Hang up politely: stop sending, then read (and ignore) the viewer's sync pings
+            # until it closes. Closing with unread data would reset the connection and drop
+            # frames still in flight, which a real bridge (it reads its pings) never does.
+            conn.shutdown(socket.SHUT_WR)
+            conn.settimeout(5)
+            while conn.recv(4096):
+                pass
+        server.close()
+
+    threading.Thread(target=bridge, daemon=True).start()
+    shown = []
+    monkeypatch.setattr(protocol, 'PORT', port)
+    monkeypatch.setattr(view_camera.cv2, 'imshow', lambda name, img: shown.append(img))
+    monkeypatch.setattr(view_camera.cv2, 'waitKey', lambda ms: -1)
+    monkeypatch.setattr(view_camera.cv2, 'destroyAllWindows', lambda: None)
+    view_camera.main(['127.0.0.1', '--record', str(tmp_path / 'rec'), '--check',
+                      '--camera', CAMERA, '--tags', TAGS])
+    names = sorted(os.listdir(tmp_path / 'rec'))
+    assert names == ['frame_100.000.jpg', 'frame_100.250.jpg', 'frame_100.500.jpg']
+    assert open(tmp_path / 'rec' / names[0], 'rb').read() == jpeg.tobytes()   # bytes unchanged
+    assert len(shown) == 3 and not np.array_equal(shown[0], render())        # tags drawn
+
+
 def test_overlay_ranges_match_the_tape():
     from eye_perception.overlay import tag_ranges
     from eye_perception.tag_detector import detect
