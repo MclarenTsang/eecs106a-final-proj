@@ -54,6 +54,7 @@ click to send a new goal. "Publish Point" moves the nearest box to where you cli
 | `occlusion` | 3 × 2 m, 4 boxes | The eye sees nothing for 3 s. Odometry has to carry the robot. |
 | `low_camera` | 3 × 2 m, 4 boxes | Camera 0.25 m up. Boxes hide the robot and the floor behind them. |
 | `stuck` | 3 × 2 m, 4 boxes | One box is invisible to the eye. The LiDAR stop halts the robot; recovery backs off and replans (E2). |
+| `hidden_box` | 3 × 2 m, 5 boxes | Camera 0.25 m up. One box stands in the shadow of another, so the eye marks that stretch unknown and the route runs into it. Only the LiDAR sees it. |
 
 Add a scenario in [scenarios.py](../src/eye_sim/eye_sim/scenarios.py). It is a plain dictionary.
 A box with `visible=False` is one perception misses (no tag, failed segmentation): the eye neither

@@ -54,7 +54,7 @@ unchanged against either.
 
 | Folder | Workstream | Owner | Status |
 |---|---|---|---|
-| `src/eye_sim` | E · Simulator | Mclaren | Working. Six scenarios. Numbers are guesses until measured (E4). |
+| `src/eye_sim` | E · Simulator | Mclaren | Working. Seven scenarios. Numbers are guesses until measured (E4). |
 | `src/eye_control` | E · Control | Mclaren | Working: pure pursuit, feedback linearization, LiDAR stop, speed and acceleration limits, recovery when stuck. |
 | `src/eye_estimation` | C · Estimation, head tracking | open | Working EKF (late camera fixes applied at their capture time) and baseline head tracker. |
 | `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. No LiDAR layer yet. |

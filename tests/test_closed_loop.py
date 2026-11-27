@@ -4,7 +4,7 @@ import pytest
 
 import run_sim
 
-SCENARIOS = ['floor', 'realistic', 'replan', 'occlusion', 'low_camera', 'stuck']
+SCENARIOS = ['floor', 'realistic', 'replan', 'occlusion', 'low_camera', 'stuck', 'hidden_box']
 
 
 def inside(truth, box):
