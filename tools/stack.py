@@ -3,7 +3,7 @@
     stack = Stack(goal=(2.7, 1.7))
     stack.on_odom(pose, stamp)          # /odom
     stack.on_fix(pose, cov, stamp)      # /eye/robot_fix
-    stack.on_scan(ranges)               # /scan
+    stack.on_scan(ranges, stamp=t)      # /scan
     stack.on_grid(data, resolution)     # /eye/obstacle_grid
     cmd = stack.control(t)              # what controller_node would publish on /cmd_vel
 
@@ -28,21 +28,24 @@ from eye_control.recovery import Recovery  # noqa: E402
 from eye_control.safety import (CommandLimiter, clearance, forward_clearance,  # noqa: E402
                                 lidar_points, speed_scale)
 from eye_estimation.ekf import PoseEKF, odom_delta  # noqa: E402
+from eye_estimation.scan_match import match, occupied_points  # noqa: E402
 from eye_planning.astar import path_blocked, plan  # noqa: E402
 from eye_planning.costmap import Grid, LidarMap, build_cost, mark, remember  # noqa: E402
 
 CONTROL_PERIOD = 0.05              # 20 Hz, same as controller_node
+SCAN_MATCHING = True              # default of Stack, run_sim and replay (ekf_node: params.yaml)
 
 
 class Stack:
 
     def __init__(self, goal, controller='pure_pursuit', robot_radius=0.105, margin=0.075,
                  use_lidar=True, recovery=True, limits=None, v_cruise=0.18,
-                 stop_distance=0.20, slow_distance=0.50):
+                 stop_distance=0.20, slow_distance=0.50, scan_matching=SCAN_MATCHING):
         self.goal = None if goal is None else np.asarray(goal, dtype=float)   # None: no planning
         self.lim = limits or Limits()
         self.robot_radius, self.margin = robot_radius, margin
         self.use_lidar = use_lidar
+        self.scan_matching = scan_matching
         self.stop_distance, self.slow_distance = stop_distance, slow_distance
 
         self.ekf = PoseEKF()
@@ -57,6 +60,7 @@ class Stack:
         self.scan = None
         self.scale, self.rear = 1.0, math.inf
         self.replans = self.accepted = self.rejected = self.resets = 0
+        self.scans_used = self.scans_gated = self.scans_unmatched = 0   # scan matching, per scan
         self.done = False
 
     # ekf_node -------------------------------------------------------------------------------
@@ -122,7 +126,7 @@ class Stack:
     # controller_node ------------------------------------------------------------------------
 
     def on_scan(self, ranges, angle_min=0.0, angle_increment=None, range_min=0.12,
-                range_max=3.5):
+                range_max=3.5, stamp=None):
         self.scan = (np.asarray(ranges, dtype=float), angle_min, angle_increment, range_min)
         if self.use_lidar:
             front = forward_clearance(ranges, range_min=range_min, angle_min=angle_min,
@@ -131,9 +135,27 @@ class Stack:
             self.rear = clearance(ranges, math.pi, range_min=range_min, angle_min=angle_min,
                                   angle_increment=angle_increment)
             if self.lidar is not None and self.ekf.ready:          # planner_node's /scan
+                if self.scan_matching:                             # ekf_node's /scan: match first,
+                    self._match_scan(ranges, angle_min, angle_increment, range_min, stamp)
                 self.lidar.update(self.ekf.x, ranges, angle_increment or 2 * math.pi / len(ranges),
                                   range_min, range_max, angle_min)
                 self._update_plan()
+
+    def _match_scan(self, ranges, angle_min, angle_increment, range_min, stamp):
+        """Match the scan to the LiDAR map as it was, before this scan is added, and fuse the result."""
+        start = self.ekf.state_at(stamp)
+        if start is None:
+            return
+        lidar = self.lidar
+        pose, cov, _ = match(ranges, start[0], occupied_points(lidar.occupied(), lidar.resolution,
+                                                               lidar.origin),
+                             lidar.resolution, range_min, angle_min, angle_increment)
+        if pose is None:
+            self.scans_unmatched += 1
+        elif self.ekf.update(pose, cov, stamp):
+            self.scans_used += 1
+        else:
+            self.scans_gated += 1
 
     def control(self, t, dt=CONTROL_PERIOD):
         """One controller tick. Returns (v, w), or None before the first pose."""

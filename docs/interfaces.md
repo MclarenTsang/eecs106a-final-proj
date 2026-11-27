@@ -26,9 +26,10 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 | `/eye/obstacle_grid` | `OccupancyGrid` | perception | planner |
 | `/eye/head_cmd` | `std_msgs/Float64` | head tracker | Reachy bridge or simulator |
 | `/odom` | `Odometry` | TurtleBot or simulator | EKF |
-| `/scan` | `LaserScan` | TurtleBot or simulator | controller, planner (LiDAR layer of the costmap; later: scan matching) |
+| `/scan` | `LaserScan` | TurtleBot or simulator | controller, planner (LiDAR layer of the costmap), EKF (scan matching) |
 | `/state` | `Odometry` | EKF | planner, controller, head tracker |
 | `/costmap` | `OccupancyGrid` | planner | RViz, logging |
+| `/lidar_map` | `OccupancyGrid` | planner | EKF (scan matching) |
 | `/plan` | `Path` | planner | controller |
 | `/replan_request` | `PoseArray` | controller | planner |
 | `/cmd_vel` | `Twist` | controller | TurtleBot or simulator |
@@ -64,6 +65,14 @@ first camera fix arrives.
 away. The poses (only positions are used) are the LiDAR hits in front of the robot, in `world`.
 The planner marks those cells blocked for the rest of the run and plans a new path. An empty array
 just asks for a replan. Stand-in until the costmap's LiDAR layer (D1) is proven on hardware.
+
+**`/lidar_map`** The planner's LiDAR layer in `world`, on the same cells as `/eye/obstacle_grid`:
+`0`-`100` the probability that the cell is occupied (from the log-odds, rounded up, so `> 70` is
+exactly what the planner treats as an obstacle), `-1` never seen. Published after each `/scan` is
+added to the map, with that scan's time in the header. The EKF matches each scan to the map **as it
+was before that scan**, so it uses the newest map stamped earlier than the scan; a map that already
+holds the scan would only agree with itself. The EKF ignores scans until a map has arrived, and
+always when `scan_matching` is false.
 
 **`/goal`** In `world`. RViz's "2D Goal Pose" tool publishes to `/goal_pose` by default. Change it to
 `/goal` in the Tool Properties panel.

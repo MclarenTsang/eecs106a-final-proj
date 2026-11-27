@@ -36,6 +36,15 @@ def test_run_sim_tracker_flag_reaches_run(monkeypatch, capsys):
     assert seen == [False, True]
 
 
+def test_run_sim_scan_matching_flag_reaches_run(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(run_sim, 'run', lambda *a, **kw: seen.append(kw['scan_matching']) or _failed())
+    for flag in ([], ['--no-scan-matching'], ['--scan-matching']):
+        monkeypatch.setattr('sys.argv', ['run_sim.py'] + flag)
+        run_sim.main()
+    assert seen == [stack.SCAN_MATCHING, False, True]
+
+
 def _failed():
     return dict(success=False, time=120.0, final_error=1.5, est_rms=0.02, min_clearance=0.1,
                 replans=1, fixes_used=10, fixes_gated=0, resets=0, recoveries=0, collided=False)

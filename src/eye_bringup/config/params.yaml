@@ -5,6 +5,7 @@ ekf_node:
     k_d: 0.03                 # odometry noise, std per sqrt(metre). TODO(C) fit to a real log.
     k_th: 0.05
     reset_after: 1.0          # s of only gated-out fixes before the EKF resets to the latest fix
+    scan_matching: true       # a second fix from matching /scan to /lidar_map (planner_node needs use_lidar)
 
 planner_node:
   ros__parameters:

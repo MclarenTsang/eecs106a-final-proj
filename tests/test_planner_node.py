@@ -123,3 +123,19 @@ def test_scan_adds_lidar_hits_to_the_costmap_and_the_plan_goes_round(node):
 def test_scan_before_a_grid_or_a_pose_is_ignored(node):
     node.subs['/scan'](box_ahead_scan())                      # nothing to put it on yet
     assert not node.pubs['/costmap'].sent and node.lidar is None
+
+
+def test_scan_publishes_the_lidar_map_for_ekf_node(node):
+    start(node)
+    assert not node.pubs['/lidar_map'].sent                   # nothing until a scan is in
+    node.subs['/scan'](fake_ros.stamped(box_ahead_scan(), 2.5))
+    msg = node.pubs['/lidar_map'].last
+    data = np.array(msg.data).reshape(free_floor().shape)
+    assert (msg.header.frame_id, msg.info.resolution) == ('world', RES)
+    assert (msg.header.stamp.sec, msg.header.stamp.nanosec) == (2, 500_000_000)   # the scan's time
+    assert -1 in data and 0 <= data[data >= 0].min() and data.max() <= 100
+    ahead = (int(START[1] / RES), int((START[0] + 1.2) / RES))
+    behind = (ahead[0], int((START[0] + 2.0) / RES))
+    assert data[ahead] > 70                                   # the box the beams ended on
+    assert data[behind] == -1                                 # in its shadow: never seen
+    assert np.array_equal(data > 70, node.lidar.occupied())   # what ekf_node matches against
