@@ -33,8 +33,9 @@ def load_tags(path):
 
 
 def box_table(cfg):
-    """The box tags of tags.yaml: {id: {'w', 'h', 'height'}} in metres."""
-    return {int(i): {k: float(v) for k, v in b.items()} for i, b in cfg['box_tags'].items()}
+    """The box tags of tags.yaml: {id: {'w', 'h', 'height'}} in metres. Empty if it has none."""
+    return {int(i): {k: float(v) for k, v in b.items()}
+            for i, b in (cfg.get('box_tags') or {}).items()}
 
 
 @dataclass
@@ -65,7 +66,7 @@ class TagPipeline:
         self.anchor_size = float(cfg['anchor_tag_size'])
         self.tag_z = {int(i): float(t['z']) for i, t in cfg['robot_tags'].items()}
         self.box_tags = box_table(cfg)
-        self.box_size = float(cfg['box_tag_size'])
+        self.box_size = cfg.get('box_tag_size')        # absent in a tags.yaml with no boxes
         self.detector = Detector(cfg['dictionary'])
         self.camera_pose_max_age = camera_pose_max_age
         self.max_tilt = max_tilt
