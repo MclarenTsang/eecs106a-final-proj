@@ -116,8 +116,9 @@ def save_figure(rows, scenarios, filename):
         ax_time.set_title(f'{scenario}: position error over time, seed 0', fontsize=10)
         ax_time.grid(alpha=0.3)
     axes[0, 1].legend(loc='lower right', fontsize=8)
-    fig.suptitle('Pose estimate ablation (simulator): the robot drives on each estimate. '
-                 f'Time axes stop at {TIME_SHOWN:.0f} s.', fontsize=12)
+    fig.suptitle('Pose estimate ablation (simulator): the robot drives on each estimate.\n'
+                 'A run that does not reach the goal counts until the 120 s timeout. '
+                 f'Time axes stop at {TIME_SHOWN:.0f} s.', fontsize=11)
     fig.tight_layout()
     fig.savefig(filename, dpi=130)
     plt.close(fig)
