@@ -3,6 +3,7 @@
     ros2 launch eye_bringup sim.launch.py
     ros2 launch eye_bringup sim.launch.py scenario:=replan controller:=feedback_lin
     ros2 launch eye_bringup sim.launch.py eye_mode:=commanded      # use head_tracker_node
+    ros2 launch eye_bringup sim.launch.py rviz:=true               # open RViz
 """
 import os
 
@@ -18,6 +19,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     params = os.path.join(get_package_share_directory('eye_bringup'), 'config', 'params.yaml')
     tags = os.path.join(get_package_share_directory('eye_perception'), 'config', 'tags.yaml')
+    rviz_config = os.path.join(get_package_share_directory('eye_bringup'), 'rviz', 'eye.rviz')
     scenario = LaunchConfiguration('scenario')
     eye_mode = LaunchConfiguration('eye_mode')
 
@@ -31,6 +33,7 @@ def generate_launch_description():
                               description='scenario | fixed | auto | commanded'),
         DeclareLaunchArgument('eye_height', default_value='-1.0',
                               description='camera height in m; below 0 keeps the scenario value'),
+        DeclareLaunchArgument('rviz', default_value='false', description='open RViz'),
 
         Node(package='eye_sim', executable='sim_node', output='screen', parameters=[{
             'scenario': scenario,
@@ -46,4 +49,6 @@ def generate_launch_description():
         Node(package='eye_estimation', executable='head_tracker_node', output='screen',
              parameters=[params, {'tags_file': tags}],
              condition=IfCondition(PythonExpression(["'", eye_mode, "' == 'commanded'"]))),
+        Node(package='rviz2', executable='rviz2', arguments=['-d', rviz_config], output='screen',
+             condition=IfCondition(LaunchConfiguration('rviz'))),
     ])

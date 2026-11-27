@@ -38,9 +38,11 @@ ros2 launch eye_bringup sim.launch.py controller:=feedback_lin eye_mode:=command
 | `seed` | `0` | Same seed, same noise. |
 | `eye_mode` | `scenario` | `fixed` head, `auto` (simulator's own tracker), or `commanded` (obeys `head_tracker_node`). |
 | `eye_height` | `-1.0` | Camera height in m. Below 0 keeps the scenario's value. |
+| `rviz` | `false` | `true` opens RViz with `src/eye_bringup/rviz/eye.rviz`. |
 
-In RViz: set the fixed frame to `world`. Point the "2D Goal Pose" tool at `/goal` to send a new goal.
-Use "Publish Point" to move the nearest box to where you click. `/sim/ground_truth` is the true pose.
+With `rviz:=true` the config already has fixed frame `world`, a top-down view of the arena, and the "2D Goal Pose" tool on `/goal`:
+click to send a new goal. "Publish Point" moves the nearest box to where you click. `/sim/ground_truth` is the true pose.
+`robot.launch.py` takes the same argument. Rebuild once after pulling this (`colcon build --symlink-install`) so the config is installed.
 
 ## Scenarios
 
