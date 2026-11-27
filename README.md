@@ -58,7 +58,7 @@ unchanged against either.
 | `src/eye_control` | E · Control | Mclaren | Working: pure pursuit, feedback linearization, LiDAR stop, speed and acceleration limits, recovery when stuck. |
 | `src/eye_estimation` | C · Estimation, head tracking | open | Working EKF (late camera fixes applied at their capture time) and baseline head tracker. |
 | `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. No LiDAR layer yet. |
-| `src/eye_mission` | D · Voice command (Reach tier) | open | A command parser only (D5): spoken text to a target name, tested on written phrasings. No speech model, no microphone, no node. |
+| `src/eye_mission` | D · Voice command (Reach tier) | open | A command parser only (D5): spoken text to a target name, tested on written phrasings. No speech model, no microphone, no node. The mission state machine (D6: turn to the speaker, scan, drive to 0.3 m from the target, confirm by LiDAR range, report) exists and is tested in the simulator only, with a fixed fake target. |
 | `src/eye_perception` | B · Perception | Mclaren (B1, B2, B3) | Tag detection, camera pose and robot fixes working on synthetic images (B2), on both OpenCV APIs. Obstacle grid from tagged boxes (B3) works on synthetic frames. Not yet run on real images. Tag-free obstacles (B5) are a skeleton. |
 | `tools/calibrate_camera.py` | B | Mclaren | Checkerboard calibration to `camera.yaml` (B1). The checked-in `camera.yaml` is a placeholder until it's run on Reachy's camera. |
 | `tools/perception_check.py` | B | Mclaren | Runs perception on saved frames (`view_camera.py --record`) and checks tag ranges against a tape (B1) and fixes against a checkpoint (B2). |
