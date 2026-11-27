@@ -36,7 +36,8 @@ class EkfNode(Node):
     def __init__(self):
         super().__init__('ekf_node')
         self.ekf = PoseEKF(k_d=self.declare_parameter('k_d', 0.03).value,
-                           k_th=self.declare_parameter('k_th', 0.05).value)
+                           k_th=self.declare_parameter('k_th', 0.05).value,
+                           reset_after=self.declare_parameter('reset_after', 1.0).value)
         self.prev_odom = None
         self.gated = 0
 
@@ -63,8 +64,12 @@ class EkfNode(Node):
             self.ekf.reset(z, R)
             self.get_logger().info(f'first fix: ({z[0]:.2f}, {z[1]:.2f}, {math.degrees(z[2]):.0f} deg)')
         else:
-            late = self.ekf.late
+            late, resets, before = self.ekf.late, self.ekf.resets, self.ekf.x.copy()
             if self.ekf.update(z, R, stamp):
+                if self.ekf.resets > resets:
+                    self.get_logger().warn(
+                        f'lost: every fix gated out for {self.ekf.reset_after:g} s, reset to the '
+                        f'latest fix, {math.hypot(*(z[:2] - before[:2])):.2f} m from the estimate')
                 return
             if self.ekf.late > late:
                 self.get_logger().warn(f'{self.ekf.late} fixes older than the odometry history so far',
