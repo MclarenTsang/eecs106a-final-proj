@@ -57,7 +57,7 @@ def run(paths, camera_yaml, tags_yaml, fps=4.0, annotate=None):
     """One dict per frame: name, stamp, ids, ranges {id: m}, camera (x, y, z, view yaw) or None,
     fix (tag_id, x, y, yaw, sigma_x, sigma_y, sigma_yaw) or None, stale (bool)."""
     cam = load_camera_yaml(camera_yaml)
-    cfg, robot_tags, anchor_tags = load_tags(tags_yaml)
+    cfg, robot_tags, anchor_tags, _ = load_tags(tags_yaml)
     pipe = TagPipeline(cfg, robot_tags, anchor_tags)
     sizes = {i: float(cfg['robot_tag_size']) for i in robot_tags}
     sizes.update({i: float(cfg['anchor_tag_size']) for i in anchor_tags})

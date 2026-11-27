@@ -22,7 +22,7 @@ ROBOT = np.array([0.6, 0.6, math.radians(80)])           # back tag (2) roughly 
 
 @pytest.fixture
 def setup():
-    cfg, robot_tags, anchor_tags = load_tags(TAGS)
+    cfg, robot_tags, anchor_tags, _ = load_tags(TAGS)
     return cfg, robot_tags, anchor_tags, TagPipeline(cfg, robot_tags, anchor_tags)
 
 
@@ -107,3 +107,43 @@ def test_quaternion_matches_the_rotation(axis_angle):
     q = quaternion(R)
     assert np.isclose(np.linalg.norm(q), 1.0)
     assert np.allclose(_quat_to_R(q), R, atol=1e-12)
+
+
+# A closer camera than T_WORLD_CAM: a 10 cm box tag is only good to about 1 cm within ~1.4 m.
+T_BOX_CAM = look_at([0.7, -0.6, 0.75], [0.3, 0.3, 0.0])
+
+
+def box_frame(cfg, anchor_tags, boxes, pos=(0.5, 0.4), yaw=math.radians(30), anchor=True):
+    """Anchor 10 and tag 20 on top of a box standing at pos, turned by yaw."""
+    scene = Scene(K, dictionary=cfg['dictionary'])
+    if anchor:
+        scene.add_tag_world(10, cfg['anchor_tag_size'], T_BOX_CAM, anchor_tags[10])
+    T_top = make_T(rot_z(yaw), [pos[0], pos[1], boxes[20]['height']])
+    scene.add_tag_world(20, cfg['box_tag_size'], T_BOX_CAM, T_top)
+    return scene.render()
+
+
+def test_box_table_loads(setup):
+    boxes = load_tags(TAGS)[3]
+    assert set(boxes) == {20, 21}
+    assert boxes[20] == {'w': 0.20, 'h': 0.20, 'height': 0.20}
+    assert setup[0]['box_tag_size'] == 0.10
+
+
+@pytest.mark.parametrize('yaw_deg', [0, 30, 200])
+def test_box_pose_is_found_within_a_centimetre(setup, yaw_deg):
+    cfg, robot_tags, anchor_tags, pipe = setup
+    boxes = load_tags(TAGS)[3]
+    r = pipe.process(box_frame(cfg, anchor_tags, boxes, yaw=math.radians(yaw_deg)), 1.0, K)
+    assert set(r.boxes) == {20} and 20 in r.ids and r.unknown == set()
+    T = r.boxes[20]
+    assert np.linalg.norm(T[:3, 3] - [0.5, 0.4, 0.0]) < 0.01      # lowered from the top face to the floor
+    yaw = math.atan2(T[1, 0], T[0, 0])
+    assert abs(math.remainder(yaw - math.radians(yaw_deg), 2 * math.pi)) < math.radians(3)
+
+
+def test_box_tags_need_a_camera_pose(setup):
+    cfg, robot_tags, anchor_tags, pipe = setup
+    boxes = load_tags(TAGS)[3]
+    r = pipe.process(box_frame(cfg, anchor_tags, boxes, anchor=False), 1.0, K)
+    assert r.boxes == {} and r.unknown == set() and r.ids == {20}

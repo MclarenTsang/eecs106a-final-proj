@@ -25,3 +25,12 @@ anchor_tags:
   11: {x: 3.0, y: 0.0, yaw: 0.0}
   12: {x: 3.0, y: 2.0, yaw: 0.0}
   13: {x: 0.0, y: 2.0, yaw: 0.0}
+
+# Tagged boxes (the obstacles). One tag, centred on the top face, tag x along the box's w side.
+# Same rules as above: PLACEHOLDER numbers until A4 (#5) measures the real boxes and tags.
+# w, h: footprint along the tag's x and y axes; height: top face above the floor. All metres.
+# Ids 20 and up; the robot uses 0-4 and the anchors 10-13.
+box_tag_size: 0.10
+box_tags:
+  20: {w: 0.20, h: 0.20, height: 0.20}
+  21: {w: 0.30, h: 0.15, height: 0.15}

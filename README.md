@@ -58,7 +58,7 @@ unchanged against either.
 | `src/eye_control` | E · Control | Mclaren | Working: pure pursuit, feedback linearization, LiDAR stop, speed and acceleration limits, recovery when stuck. |
 | `src/eye_estimation` | C · Estimation, head tracking | open | Working EKF (late camera fixes applied at their capture time) and baseline head tracker. |
 | `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. No LiDAR layer yet. |
-| `src/eye_perception` | B · Perception | Mclaren (B1, B2) | Tag detection, camera pose and robot fixes working on synthetic images (B2), on both OpenCV APIs. Not yet run on real images. Obstacle grid (B3/B5) is a skeleton. |
+| `src/eye_perception` | B · Perception | Mclaren (B1, B2, B3) | Tag detection, camera pose and robot fixes working on synthetic images (B2), on both OpenCV APIs. Obstacle grid from tagged boxes (B3) works on synthetic frames. Not yet run on real images. Tag-free obstacles (B5) are a skeleton. |
 | `tools/calibrate_camera.py` | B | Mclaren | Checkerboard calibration to `camera.yaml` (B1). The checked-in `camera.yaml` is a placeholder until it's run on Reachy's camera. |
 | `tools/perception_check.py` | B | Mclaren | Runs perception on saved frames (`view_camera.py --record`) and checks tag ranges against a tape (B1) and fixes against a checkpoint (B2). |
 | `reachy_bridge` | A · Hardware, integration | Mclaren, with Sam | Connects to the robot and reads the head angle. No camera stream or ROS side yet. |
