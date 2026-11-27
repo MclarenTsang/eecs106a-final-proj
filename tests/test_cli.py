@@ -27,7 +27,12 @@ def test_run_sim_exits_nonzero_when_a_run_fails(monkeypatch, capsys):
 
 def _failed():
     return dict(success=False, time=120.0, final_error=1.5, est_rms=0.02, min_clearance=0.1,
-                replans=1, fixes_used=10, fixes_gated=0, recoveries=0, collided=False)
+                replans=1, fixes_used=10, fixes_gated=0, resets=0, recoveries=0, collided=False)
+
+
+def test_the_summary_line_shows_resets_only_when_there_are_some():
+    assert 'resets' not in run_sim.summary_line(_failed())
+    assert 'resets=2' in run_sim.summary_line(dict(_failed(), resets=2))
 
 
 def test_comparison_table_and_figure(tmp_path, capsys):

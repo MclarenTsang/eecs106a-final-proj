@@ -126,7 +126,7 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         est_rms=float(np.sqrt(np.nanmean(err ** 2))),
         min_clearance=float(min_clearance), collided=sim.robot.collided,
         replans=stack.replans, fixes_used=stack.accepted, fixes_gated=stack.rejected,
-        recoveries=stack.recovery.count if stack.recovery else 0,
+        resets=stack.resets, recoveries=stack.recovery.count if stack.recovery else 0,
         **command_metrics(log),
         log=log, sim=sim, stack=stack, path=stack.points, scene=scene, recording=rec,
         title=f"{scenario} / {controller} / seed {seed}",
@@ -230,6 +230,7 @@ def summary_line(r):
             f"t={r['time']:5.1f}s  goal_err={100 * r['final_error']:4.1f}cm  "
             f"ekf_rms={100 * r['est_rms']:4.1f}cm  clearance={100 * r['min_clearance']:4.1f}cm  "
             f"replans={r['replans']}  fixes={r['fixes_used']}(+{r['fixes_gated']} gated)"
+            + (f"  resets={r['resets']}" if r['resets'] else '')
             + (f"  recoveries={r['recoveries']}" if r['recoveries'] else '')
             + ('  COLLIDED' if r['collided'] else ''))
 

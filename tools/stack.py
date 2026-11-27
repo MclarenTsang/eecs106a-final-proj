@@ -55,7 +55,7 @@ class Stack:
         self.cells = self.points = None
         self.scan = None
         self.scale, self.rear = 1.0, math.inf
-        self.replans = self.accepted = self.rejected = 0
+        self.replans = self.accepted = self.rejected = self.resets = 0
         self.done = False
 
     # ekf_node -------------------------------------------------------------------------------
@@ -72,8 +72,12 @@ class Stack:
             if self.grid is not None:
                 self.replan()                      # planner_node replans on the first pose
             return True
+        resets = self.ekf.resets
         if self.ekf.update(pose, cov, stamp):
-            self.accepted += 1
+            if self.ekf.resets > resets:
+                self.resets += 1                   # the fix that made the filter reset
+            else:
+                self.accepted += 1
             return True
         self.rejected += 1
         return False
