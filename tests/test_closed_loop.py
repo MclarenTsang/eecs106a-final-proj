@@ -57,3 +57,14 @@ def test_commands_stay_inside_the_limits_in_a_full_run():
     assert (steps[:, 0] <= lim.a_max * run_sim.CONTROL_PERIOD + 1e-9).all()
     assert (steps[:, 1] <= lim.alpha_max * run_sim.CONTROL_PERIOD + 1e-9).all()
     assert (cmds[:, 0] < 0).any()          # it did back up
+
+
+@pytest.mark.parametrize('scenario', ['realistic', 'occlusion'])
+def test_head_tracker_drives_a_whole_run(scenario):
+    """The simulator's eye obeys HeadTracker, which stays 10 degrees off the pan limit."""
+    result = run_sim.run(scenario, seed=0, tracker=True)
+    assert result['success'], brief(result)
+    assert result['sim'].eye.p.mode == 'commanded'
+    pan_limit = result['sim'].eye.p.pan_limit
+    assert np.abs(result['log']['pan']).max() <= pan_limit - np.radians(10.0) + 1e-9
+    assert run_sim.run(scenario, seed=0)['sim'].eye.p.mode == 'auto'
