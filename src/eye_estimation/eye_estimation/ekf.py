@@ -5,9 +5,11 @@ stamped with its capture time, about 0.15 s in the past, so predict() keeps a
 short history of (stamp, state, P, delta) and update() rewinds to the fix's
 stamp, applies it and replays the deltas since.
 
+If every fix is gated out for `reset_after` seconds the filter is lost (the robot was moved, or
+it started wrong): it resets to the latest fix instead of rejecting fixes for ever.
+
 Still to do (workstream C, see SPEC 6.3 and 6.8):
   TODO tune k_d / k_th from a real odometry log; measure the video delay.
-  TODO recover when every fix is being gated out (reset after N in a row).
   TODO second measurement source: scan-to-map ICP, with its own covariance.
 """
 import math
@@ -34,7 +36,7 @@ def odom_delta(prev, cur):
 
 class PoseEKF:
 
-    def __init__(self, k_d=0.03, k_th=0.05, history=1.0):
+    def __init__(self, k_d=0.03, k_th=0.05, history=1.0, reset_after=1.0):
         self.k_d = k_d             # odometry noise, std per sqrt(metre)
         self.k_th = k_th           # std per sqrt(radian), and per sqrt(metre) of travel
         self.history = history     # seconds of predictions kept for late fixes
@@ -42,6 +44,11 @@ class PoseEKF:
         self.P = None
         self.past = []             # (stamp, x, P, delta), state taken before that delta
         self.late = 0              # fixes dropped for being older than the history
+        self.reset_after = reset_after   # seconds of gated fixes (capture time) before a reset
+        self.resets = 0            # times the filter reset itself because it was lost
+        self.gated_first = None    # capture stamps of the first and the latest fix in the current
+        self.gated_last = None     # run of gated fixes (None: no run); an accepted fix ends it
+        self.since = -math.inf     # captures older than this predate the last reset
 
     @property
     def ready(self):
@@ -50,6 +57,8 @@ class PoseEKF:
     def reset(self, x, P):
         self.x = np.array(x, dtype=float)
         self.P = np.array(P, dtype=float)
+        self.past = []
+        self.gated_first = self.gated_last = None
 
     def predict(self, delta, stamp=None):
         """Move the estimate by an odometry increment (dx, dy, dtheta) in the body frame.
@@ -82,13 +91,18 @@ class PoseEKF:
 
         Returns False if the fix was gated out or older than the history (counted in
         `late`). Either way the state, covariance and history are left as they were.
+        Returns True if it was applied, or if it was the one that made the filter reset.
         """
+        if stamp is not None and stamp < self.since:
+            self.late += 1                     # captured before the last reset: that time is gone
+            return False
         past = self.past
         if stamp is None or not past or stamp >= past[-1][0]:
             fused = self._fuse(self.x, self.P, z, R, gate)
             if fused is None:
-                return False
+                return self._gated(z, R, stamp)
             self.x, self.P = fused
+            self.gated_first = None
             return True
         if stamp < past[0][0]:
             self.late += 1
@@ -99,7 +113,8 @@ class PoseEKF:
         x, P = (past[i + 1][1], past[i + 1][2]) if i + 1 < len(past) else (self.x, self.P)
         fused = self._fuse(x, P, z, R, gate)
         if fused is None:
-            return False
+            return self._gated(z, R, stamp)
+        self.gated_first = None
         x, P = fused
         replayed = []
         for t, _, _, delta in past[i + 1:]:
@@ -107,6 +122,27 @@ class PoseEKF:
             x, P = self._move(x, P, delta)
         self.past[i + 1:] = replayed
         self.x, self.P = x, P
+        return True
+
+    def _gated(self, z, R, stamp):
+        """A fix was gated out. If that makes `reset_after` seconds of them, reset to it.
+
+        A run of gated fixes is only "every fix for reset_after seconds" if it is dense: when two
+        gated fixes are more than reset_after / 2 apart (a blackout between them), the run
+        restarts at the second. So a reset needs at least three gated fixes in a row spanning
+        reset_after, and an outlier before a blackout plus one after it never adds up to a reset.
+        Returns True if it reset.
+        """
+        if stamp is None:
+            return False                               # no clock, no reset
+        if self.gated_first is None or stamp - self.gated_last > self.reset_after / 2:
+            self.gated_first = stamp
+        self.gated_last = stamp
+        if stamp - self.gated_first < self.reset_after:
+            return False
+        self.reset(z, R)                               # also clears the history and the run
+        self.since = stamp
+        self.resets += 1
         return True
 
     def _fuse(self, x, P, z, R, gate):

@@ -1,6 +1,7 @@
 import math
 
 import numpy as np
+import pytest
 
 from eye_estimation.ekf import PoseEKF, odom_delta
 
@@ -133,3 +134,103 @@ def test_without_a_stamp_it_behaves_as_before():
         assert np.allclose(ekf.x, expected_x, atol=1e-9, rtol=0)
         assert np.allclose(np.diag(ekf.P), expected_P_diag, atol=1e-12, rtol=0)
         assert ekf.late == 0
+
+
+# Recovering when lost. Same robot, camera fixes at 15 Hz that reach the filter 0.15 s after
+# they were captured. `shift` is how far from the truth the camera puts the robot.
+
+FIX_DT, VIDEO_DELAY, R_FIX = 2 * DT, 0.15, np.eye(3) * 1e-4
+
+
+def feed(ekf, t0, t1, shift=(0.0, 0.0), fixes=True, delay=VIDEO_DELAY, seed=0):
+    """Odometry from t0 to t1, and the fixes that arrive in that time. Returns [(t, accepted)]."""
+    rng = np.random.default_rng(seed + round(t0 / DT))
+    out = []
+    for k in range(round(t0 / DT) + 1, round(t1 / DT) + 1):
+        t = k * DT
+        ekf.predict([SPEED * DT, 0.0, 0.0], t)
+        if fixes and k % 2 == 0:
+            seen = [SPEED * (t - delay) + shift[0], shift[1], 0.0] + rng.normal(0, 0.003, 3)
+            out.append((t, ekf.update(seen, R_FIX, t - delay)))
+    return out
+
+
+def tracking(**kw):
+    """A filter that has followed the robot for 2 s with good fixes. Truth is x = SPEED * t."""
+    ekf = PoseEKF(**kw)
+    ekf.reset([0.0, 0.0, 0.0], R_FIX)
+    feed(ekf, 0.0, 0.5, fixes=False)                   # fills the history before fixes come in
+    assert all(ok for _, ok in feed(ekf, 0.5, 2.0))
+    return ekf
+
+
+def test_it_resets_when_the_robot_is_put_down_a_metre_away():
+    ekf = tracking()
+    gated = feed(ekf, 2.0, 2.0 + 1.0, shift=(0.0, 1.0))
+    assert not any(ok for _, ok in gated[:-1]) and ekf.resets == 0     # thrown out at first
+    feed(ekf, 3.0, 3.2, shift=(0.0, 1.0))                              # reset_after + 0.2 s
+    assert ekf.resets == 1
+    assert np.linalg.norm(ekf.x[:2] - [SPEED * 3.2, 1.0]) < 0.05
+    out = feed(ekf, 3.2, 5.0, shift=(0.0, 1.0))
+    assert all(ok for _, ok in out) and ekf.resets == 1                # found again, stays found
+    assert np.linalg.norm(ekf.x[:2] - [SPEED * 5.0, 1.0]) < 0.01
+
+
+def test_a_blackout_between_two_outliers_is_not_a_second_of_gated_fixes():
+    ekf = tracking()
+    one = (0.0, 1.0)
+    feed(ekf, 2.0, 2.0 + FIX_DT, shift=one)            # a single outlier
+    feed(ekf, 2.0 + FIX_DT, 4.0, fixes=False)          # 2 s with only odometry
+    feed(ekf, 4.0, 4.0 + FIX_DT, shift=one)            # and another
+    assert ekf.resets == 0
+    # A dense 0.4 s of outliers either side of a 0.7 s blackout spans more than a second too.
+    feed(ekf, 4.0 + FIX_DT, 4.4, shift=one)
+    feed(ekf, 4.4, 5.1, fixes=False)
+    feed(ekf, 5.1, 5.5, shift=one)
+    assert ekf.resets == 0
+    assert all(ok for _, ok in feed(ekf, 5.5, 6.5))    # the next good fixes are taken
+
+
+@pytest.mark.parametrize('delay', [VIDEO_DELAY, 0.0])      # fix replayed from history, or current
+def test_a_short_burst_of_outliers_is_forgotten(delay):
+    ekf = tracking()
+    one = (0.0, 1.0)
+    burst = feed(ekf, 2.0, 2.3, shift=one, delay=delay)
+    assert burst and not any(ok for _, ok in burst)
+    assert ekf.gated_first is not None
+    assert all(ok for _, ok in feed(ekf, 2.3, 2.6, delay=delay))
+    assert ekf.gated_first is None and ekf.resets == 0
+    # 0.8 s more of them: 1.1 s since the first outlier, but only 0.8 s since the last good fix.
+    feed(ekf, 2.6, 3.4, shift=one, delay=delay)
+    assert ekf.resets == 0
+    assert all(ok for _, ok in feed(ekf, 3.4, 4.0, delay=delay))
+
+
+def test_a_reset_empties_the_history_and_drops_fixes_from_before_it():
+    ekf = tracking()
+    t = 2.0
+    while not ekf.resets:
+        feed(ekf, t, t + FIX_DT, shift=(0.0, 1.0))
+        t += FIX_DT
+    assert ekf.past == [] and ekf.gated_first is None
+    x, P = ekf.x.copy(), ekf.P.copy()
+    assert not ekf.update([SPEED * 2.0, 0.0, 0.0], R_FIX, stamp=ekf.since - 0.1, gate=None)
+    assert ekf.late == 1 and ekf.resets == 1
+    assert np.array_equal(ekf.x, x) and np.array_equal(P, ekf.P)
+    assert ekf.update(x, R_FIX, stamp=ekf.since + 0.01)                # newer than the reset: taken
+
+
+def test_late_fixes_do_not_count_toward_a_reset():
+    ekf = tracking()
+    stale = [SPEED * 1.0, 1.0, 0.0]
+    for k in range(40):                                 # 40 outliers, all older than the history
+        assert not ekf.update(stale, R_FIX, stamp=0.5 + 0.01 * k)
+    assert ekf.late == 40 and ekf.resets == 0 and ekf.gated_first is None
+
+
+def test_without_a_stamp_there_is_no_reset():
+    ekf = PoseEKF()
+    ekf.reset([0.0, 0.0, 0.0], R_FIX)
+    for _ in range(500):
+        assert not ekf.update([1.0, 1.0, 0.0], R_FIX)
+    assert ekf.resets == 0
