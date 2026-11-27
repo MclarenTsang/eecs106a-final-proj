@@ -28,7 +28,7 @@ ROBOT = np.array([0.6, 0.6, math.radians(80)])
 
 
 def render(anchor=True, robot=True):
-    cfg, robot_tags, anchor_tags = load_tags(TAGS)
+    cfg, robot_tags, anchor_tags, _ = load_tags(TAGS)
     scene = Scene(K)
     if anchor:
         scene.add_tag_world(10, cfg['anchor_tag_size'], T_WORLD_CAM, anchor_tags[10])
@@ -137,7 +137,7 @@ def test_overlay_ranges_match_the_tape():
     from eye_perception.overlay import tag_ranges
     from eye_perception.tag_detector import detect
 
-    cfg, _, anchor_tags = load_tags(TAGS)
+    cfg, _, anchor_tags, _ = load_tags(TAGS)
     found = detect(render(robot=False))
     ranges = tag_ranges(found, {10: cfg['anchor_tag_size']}, K)
     tape = np.linalg.norm((inv_T(T_WORLD_CAM) @ anchor_tags[10])[:3, 3])

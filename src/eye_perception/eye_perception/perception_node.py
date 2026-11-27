@@ -1,13 +1,16 @@
 """The eye: Reachy's camera image in, robot fixes and an obstacle grid out.
 
 B2 done: camera pose from the floor anchors and robot fixes from the robot's tags
-(the work is in tag_pipeline.py; this node only converts messages). The obstacle
-grid is not implemented yet (B3/B5): the simulator publishes it meanwhile.
+(the work is in tag_pipeline.py; this node only converts messages).
+B3 done: the obstacle grid from tagged boxes (obstacle_detector.tagged_box_grid). Tag-free
+obstacles (B5) are not implemented yet.
 
 Subscribes   /image_raw (Image), /camera_info (CameraInfo)    from the Reachy bridge
 Publishes    /eye/camera_pose (PoseStamped in `world`)        from the floor anchor tags
              /eye/robot_fix (PoseWithCovarianceStamped)       from the tags on the robot
-             /eye/obstacle_grid (OccupancyGrid in `world`)    from obstacle_detector (TODO B3)
+             /eye/obstacle_grid (OccupancyGrid in `world`)    from the box tags: 100 under a box,
+                                                              0 elsewhere (the whole arena counts as
+                                                              seen), only while a camera pose is known
 
 Every output is stamped with the IMAGE's header stamp (capture time), not now():
 the EKF needs to know how old the fix is.
@@ -20,6 +23,11 @@ Parameters
   camera_pose_max_age  s; keep using the last camera pose this long with no anchor in view
   max_tilt_deg         reject robot solves tipped further than this (mirror-pose guard)
   pixel_noise          px, heading_noise_deg: inputs to the stand-in fix covariance
+  arena_width, arena_height   m; the grid covers exactly this, origin at the arena corner (2.0, 1.5)
+  grid_resolution      m per cell (0.025)
+  grid_period          s; publish the grid at most this often, by image capture time (0.5)
+  box_hold             s; keep a box's last pose this long after its tag was last seen, so one
+                       missed detection does not erase it (2.0). A box not seen for longer is gone.
 """
 import math
 
@@ -33,6 +41,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
+from eye_perception.obstacle_detector import tagged_box_grid
 from eye_perception.tag_localizer import camera_body
 from eye_perception.tag_pipeline import TagPipeline, load_tags, quaternion
 
@@ -46,13 +55,20 @@ class PerceptionNode(Node):
         path = self.declare_parameter('tags_file', '').value
         if not path:
             raise RuntimeError('set the tags_file parameter to the path of tags.yaml')
-        cfg, robot_tags, anchor_tags = load_tags(path)
+        cfg, robot_tags, anchor_tags, self.box_tags = load_tags(path)
         self.pipeline = TagPipeline(
             cfg, robot_tags, anchor_tags,
             camera_pose_max_age=self.declare_parameter('camera_pose_max_age', 1.0).value,
             max_tilt=math.radians(self.declare_parameter('max_tilt_deg', 20.0).value),
             pixel_noise=self.declare_parameter('pixel_noise', 1.5).value,
             heading_noise=math.radians(self.declare_parameter('heading_noise_deg', 2.0).value))
+        self.arena = (self.declare_parameter('arena_width', 2.0).value,
+                      self.declare_parameter('arena_height', 1.5).value)
+        self.resolution = self.declare_parameter('grid_resolution', 0.025).value
+        self.grid_period = self.declare_parameter('grid_period', 0.5).value
+        self.box_hold = self.declare_parameter('box_hold', 2.0).value
+        self.box_last = {}                  # {id: (stamp last seen, T_world_box)}
+        self.grid_stamp = None              # capture time of the last grid published
         self.bridge = CvBridge()
         self.K = None
         self.dist = None
@@ -88,7 +104,27 @@ class PerceptionNode(Node):
         if result.unknown:
             self.get_logger().warn(f'tags not in tags.yaml: {sorted(result.unknown)}',
                                    throttle_duration_sec=10.0)
-        # TODO(B3/B5) every ~0.5 s: obstacle_detector.detect_obstacles -> publish /eye/obstacle_grid.
+
+        self.box_last.update({i: (stamp, T) for i, T in result.boxes.items()})
+        self.box_last = {i: (t, T) for i, (t, T) in self.box_last.items()
+                         if stamp - t <= self.box_hold}
+        if self.pipeline.camera_pose(stamp) is not None and (
+                self.grid_stamp is None or stamp - self.grid_stamp >= self.grid_period):
+            self.grid_stamp = stamp
+            self.publish_grid(msg.header.stamp)
+        # TODO(B5) tag-free obstacles: obstacle_detector.detect_obstacles into the same grid.
+
+    def publish_grid(self, stamp):
+        poses = {i: T for i, (_, T) in self.box_last.items()}
+        data = tagged_box_grid(poses, self.box_tags, self.arena, self.resolution)
+        msg = OccupancyGrid()
+        msg.header.stamp = stamp                      # capture time
+        msg.header.frame_id = WORLD
+        msg.info.resolution = float(self.resolution)
+        msg.info.height, msg.info.width = data.shape
+        msg.info.origin.orientation.w = 1.0           # origin position stays (0, 0)
+        msg.data = data.ravel().tolist()              # row-major, row 0 at the origin
+        self.grid_pub.publish(msg)
 
     def publish_camera(self, stamp, T_world_cam):
         body = camera_body(T_world_cam)

@@ -32,7 +32,7 @@ def node(monkeypatch):
 
 
 def render(anchor=True, robot=True):
-    cfg, robot_tags, anchor_tags = load_tags(TAGS)
+    cfg, robot_tags, anchor_tags, _ = load_tags(TAGS)
     scene = Scene(K)
     if anchor:
         scene.add_tag_world(10, cfg['anchor_tag_size'], T_WORLD_CAM, anchor_tags[10])
@@ -100,3 +100,81 @@ def test_grey_images_are_accepted(node):
     node.subs['/camera_info'](fake_ros.camera_info(K))
     node.subs['/image_raw'](fake_ros.image(render()[:, :, 0], stamp=2.0, encoding='mono8'))
     assert node.pubs['/eye/robot_fix'].last is not None
+
+
+# --- obstacle grid from box tags (B3) ----------------------------------------------------------
+
+T_BOX_CAM = look_at([0.7, -0.6, 0.75], [0.3, 0.3, 0.0])      # sees anchor 10 and the box at once
+BOX_XY = (0.5, 0.4)
+
+
+def render_box(anchor=True, box=True):
+    cfg, _, anchor_tags, boxes = load_tags(TAGS)
+    scene = Scene(K)
+    if anchor:
+        scene.add_tag_world(10, cfg['anchor_tag_size'], T_BOX_CAM, anchor_tags[10])
+    if box:
+        top = make_T(rot_z(math.radians(30)), [*BOX_XY, boxes[20]['height']])
+        scene.add_tag_world(20, cfg['box_tag_size'], T_BOX_CAM, top)
+    return scene.render()
+
+
+def grid_array(msg):
+    return np.array(msg.data, dtype=np.int8).reshape(msg.info.height, msg.info.width)
+
+
+def feed(node, stamp, **what):
+    node.subs['/image_raw'](fake_ros.image(render_box(**what), stamp=stamp))
+
+
+def test_publishes_one_grid_with_the_box_then_waits_then_forgets_it(node):
+    grids = node.pubs['/eye/obstacle_grid']
+    node.subs['/camera_info'](fake_ros.camera_info(K))
+
+    feed(node, 10.25)                                              # anchor and box
+    assert len(grids.sent) == 1
+    msg = grids.last
+    assert msg.header.frame_id == 'world'
+    assert (msg.header.stamp.sec, msg.header.stamp.nanosec) == (10, 250000000)    # capture time
+    assert (msg.info.width, msg.info.height, msg.info.resolution) == (80, 60, 0.025)
+    assert (msg.info.origin.position.x, msg.info.origin.position.y) == (0.0, 0.0)
+    assert len(msg.data) == 80 * 60
+    data = grid_array(msg)
+    assert set(np.unique(data)) == {0, 100}
+    assert data[int(BOX_XY[1] / 0.025), int(BOX_XY[0] / 0.025)] == 100     # row-major: [iy, ix]
+    assert (data == 100).sum() * 0.025 ** 2 == pytest.approx(0.2 * 0.2, rel=0.2)
+    ys, xs = np.nonzero(data == 100)
+    assert abs((xs.mean() + 0.5) * 0.025 - BOX_XY[0]) < 0.02 and abs((ys.mean() + 0.5) * 0.025 - BOX_XY[1]) < 0.02
+
+    feed(node, 10.35)                                              # 0.1 s later: too soon
+    assert len(grids.sent) == 1
+
+    feed(node, 10.85, box=False)                                   # one missed detection: still held
+    assert len(grids.sent) == 2
+    assert np.array_equal(grid_array(grids.last), data)
+
+    feed(node, 13.0, box=False)                                    # 2.75 s since the box was seen
+    assert len(grids.sent) == 3
+    assert np.all(grid_array(grids.last) == 0)
+    assert (grids.last.header.stamp.sec, grids.last.header.stamp.nanosec) == (13, 0)
+
+
+def test_a_box_seen_between_grids_is_not_lost(node):
+    grids = node.pubs['/eye/obstacle_grid']
+    node.subs['/camera_info'](fake_ros.camera_info(K))
+    feed(node, 5.0, box=False)
+    assert np.all(grid_array(grids.last) == 0)
+    feed(node, 5.2)                                                # seen, but too soon to publish
+    assert len(grids.sent) == 1
+    feed(node, 5.6, box=False)                                     # next grid: the box is held
+    assert (grid_array(grids.last) == 100).sum() > 0
+
+
+def test_no_grid_without_a_camera_pose(node):
+    node.subs['/camera_info'](fake_ros.camera_info(K))
+    feed(node, 1.0, anchor=False)
+    assert node.pubs['/eye/obstacle_grid'].last is None
+    feed(node, 2.0, box=False)                                     # an anchor: now there is a pose
+    assert len(node.pubs['/eye/obstacle_grid'].sent) == 1
+    feed(node, 4.0, anchor=False)                                  # the pose is 2 s old: stale again
+    assert len(node.pubs['/eye/obstacle_grid'].sent) == 1

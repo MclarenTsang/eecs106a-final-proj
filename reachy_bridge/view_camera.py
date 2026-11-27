@@ -67,7 +67,7 @@ class TagChecker:
         from eye_perception.tag_pipeline import load_tags
 
         cam = load_camera_yaml(camera_yaml)
-        cfg, robot_tags, anchor_tags = load_tags(tags_yaml)
+        cfg, robot_tags, anchor_tags, _ = load_tags(tags_yaml)
         self.K, self.dist, self.size = cam["K"], cam["dist"], (cam["width"], cam["height"])
         self.sizes = {i: float(cfg["robot_tag_size"]) for i in robot_tags}
         self.sizes.update({i: float(cfg["anchor_tag_size"]) for i in anchor_tags})

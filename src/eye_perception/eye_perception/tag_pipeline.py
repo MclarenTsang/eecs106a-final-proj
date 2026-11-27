@@ -1,9 +1,10 @@
 """One camera frame in, camera pose and robot fix out (B2). No ROS: perception_node wraps it.
 
-    pipeline = TagPipeline(*load_tags('config/tags.yaml'))
+    pipeline = TagPipeline(*load_tags('config/tags.yaml')[:3])
     result = pipeline.process(image, stamp, K, dist)
     result.camera   T_world_cam (OpenCV optical frame) if an anchor was seen in THIS frame
     result.fix      Fix(tag_id, pose=(x, y, yaw), cov=3x3) or None
+    result.boxes    {id: T_world_box} for the box tags seen, once a camera pose is known (B3)
 
 The camera pose is remembered between frames, so the robot can still be located
 while no anchor is in view, but only for `camera_pose_max_age` seconds: once the
@@ -21,14 +22,19 @@ from eye_perception.tag_localizer import (anchor_transform, best_robot_fix, came
 
 
 def load_tags(path):
-    """Read tags.yaml into (cfg, {id: T_robot_tag}, {id: T_world_tag})."""
+    """Read tags.yaml into (cfg, {id: T_robot_tag}, {id: T_world_tag}, {id: {w, h, height}})."""
     with open(path) as f:
         cfg = yaml.safe_load(f)
     robot = {int(i): robot_tag_transform(t['side'], cfg['robot_tag_offset'], t['z'])
              for i, t in cfg['robot_tags'].items()}
     anchors = {int(i): anchor_transform(t['x'], t['y'], t['yaw'])
                for i, t in cfg['anchor_tags'].items()}
-    return cfg, robot, anchors
+    return cfg, robot, anchors, box_table(cfg)
+
+
+def box_table(cfg):
+    """The box tags of tags.yaml: {id: {'w', 'h', 'height'}} in metres."""
+    return {int(i): {k: float(v) for k, v in b.items()} for i, b in cfg['box_tags'].items()}
 
 
 @dataclass
@@ -45,6 +51,7 @@ class FrameResult:
     ids: set = field(default_factory=set)      # every known tag id detected this frame
     unknown: set = field(default_factory=set)  # detected ids that are not in tags.yaml
     stale_camera: bool = False  # robot tags seen but no usable camera pose
+    boxes: dict = field(default_factory=dict)  # {id: T_world_box} for the box tags seen
 
 
 class TagPipeline:
@@ -57,6 +64,8 @@ class TagPipeline:
         self.robot_size = float(cfg['robot_tag_size'])
         self.anchor_size = float(cfg['anchor_tag_size'])
         self.tag_z = {int(i): float(t['z']) for i, t in cfg['robot_tags'].items()}
+        self.box_tags = box_table(cfg)
+        self.box_size = float(cfg['box_tag_size'])
         self.detector = Detector(cfg['dictionary'])
         self.camera_pose_max_age = camera_pose_max_age
         self.max_tilt = max_tilt
@@ -75,7 +84,8 @@ class TagPipeline:
         """image BGR or grey; stamp the capture time in seconds; K, dist from /camera_info."""
         found = self.detector.detect(image)
         out = FrameResult()
-        out.unknown = {i for i in found if i not in self.anchor_tags and i not in self.robot_tags}
+        out.unknown = {i for i in found if i not in self.anchor_tags and i not in self.robot_tags
+                       and i not in self.box_tags}
         out.ids = set(found) - out.unknown
 
         anchors = []
@@ -87,6 +97,14 @@ class TagPipeline:
         if T_world_cam is not None:
             self.T_world_cam, self.camera_stamp = T_world_cam, stamp
             out.camera = T_world_cam
+
+        cam = self.camera_pose(stamp)
+        for i in found.keys() & self.box_tags.keys():
+            T = tag_pose(found[i], self.box_size, K, dist)
+            if T is not None and cam is not None:
+                T_world_box = cam @ T
+                T_world_box[2, 3] -= self.box_tags[i]['height']   # the tag is on the top face
+                out.boxes[i] = T_world_box
 
         robots = []
         for i in found.keys() & self.robot_tags.keys():
