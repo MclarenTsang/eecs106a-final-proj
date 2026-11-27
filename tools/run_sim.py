@@ -266,7 +266,8 @@ def main():
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--runs', type=int, default=1, help='repeat with seeds seed..seed+runs-1')
     parser.add_argument('--height', type=float, help='camera height above the floor (m)')
-    parser.add_argument('--no-lidar', action='store_true', help='disable LiDAR speed scaling')
+    parser.add_argument('--no-lidar', action='store_true',
+                        help='disable the LiDAR: speed scaling and the costmap layer')
     parser.add_argument('--no-recovery', action='store_true', help='disable the stuck recovery')
     parser.add_argument('--tracker', action='store_true',
                         help="turn the head with head_tracker.py instead of the simulator's own")

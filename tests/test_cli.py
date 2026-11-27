@@ -4,11 +4,13 @@ import pytest
 import compare_controllers
 import fit_params
 import run_sim
+import stack
 
 pytest.importorskip('matplotlib')
 
 
 def test_run_sim_plots_and_records(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(stack, 'LidarMap', lambda *args, **kwargs: None)   # let the box bite
     plot, record = tmp_path / 'run.png', tmp_path / 'run.npz'
     monkeypatch.setattr('sys.argv', ['run_sim.py', '--scenario', 'stuck', '--plot', str(plot),
                                      '--record', str(record)])

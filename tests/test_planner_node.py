@@ -94,3 +94,32 @@ def test_no_route_publishes_an_empty_path(node):
     node.subs['/replan_request'](fake_ros.pose_array(across))
     assert node.pubs['/plan'].last.poses == []               # empty path = stop
     assert any(level == 'warn' and 'no route' in text for level, text in node.logger.lines)
+
+
+def box_ahead_scan(distance=1.2, half_width=0.2):
+    """A /scan from the start pose (facing +x) that sees a flat obstacle across the route."""
+    ranges = np.full(360, np.inf)
+    for i in range(360):
+        angle = np.deg2rad(i if i < 180 else i - 360)
+        if abs(angle) < np.pi / 2 and abs(distance * np.tan(angle)) <= half_width:
+            ranges[i] = distance / np.cos(angle)
+    return fake_ros.scan(ranges)
+
+
+def test_scan_adds_lidar_hits_to_the_costmap_and_the_plan_goes_round(node):
+    start(node)
+    ix, iy = int((START[0] + 1.2) / RES), int(START[1] / RES)
+    before = np.array(node.pubs['/costmap'].last.data).reshape(free_floor().shape)
+    assert before[iy, ix] != 100                              # the eye says free floor
+    plans_before = len(node.pubs['/plan'].sent)
+    node.subs['/scan'](box_ahead_scan())
+    after = np.array(node.pubs['/costmap'].last.data).reshape(free_floor().shape)
+    assert after[iy, ix] == 100                               # the LiDAR says box
+    assert len(node.pubs['/plan'].sent) == plans_before + 1   # the straight route was blocked
+    pts = plan_points(node.pubs['/plan'].last)
+    assert np.allclose(pts[-1], GOAL) and np.abs(pts[:, 1] - 1.0).max() > 0.2   # now goes round
+
+
+def test_scan_before_a_grid_or_a_pose_is_ignored(node):
+    node.subs['/scan'](box_ahead_scan())                      # nothing to put it on yet
+    assert not node.pubs['/costmap'].sent and node.lidar is None

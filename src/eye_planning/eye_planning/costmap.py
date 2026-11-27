@@ -1,18 +1,34 @@
 """Costmap helpers. Pure numpy, no ROS.
 
-BASELINE: one layer (the eye's obstacle grid, remembered between frames),
-inflated by the robot radius.
+Layers: the eye's obstacle grid (remembered between frames) and, when given one, LidarMap, a
+log-odds map built from /scan at the fused pose. Both are inflated by the robot radius.
 
 Still to do (workstream D, see SPEC 6.5 and 6.8):
-  TODO LiDAR layer: log-odds map from /scan rays cast from /state.
-  TODO unknown cells should only be passable once the LiDAR has cleared them.
+  TODO unknown cells should only be passable once the LiDAR has cleared them (SPEC 6.5). Not
+       done: it leaves the robot with no route to a goal it has not seen yet, so it needs
+       frontier replanning first (issue #17). Unknown cells stay passable.
   TODO a smooth cost falloff instead of the single soft ring used here.
 """
+import math
 from dataclasses import dataclass
 
 import numpy as np
 
 FREE, OCCUPIED, UNKNOWN = 0, 100, -1
+
+# Log-odds steps for one scan, the clamp, and the probability thresholds (SPEC 6.8).
+# One hit marks a cell occupied; two passes clear it. A cell seen free for a long time still
+# takes a few hits to flip, which keeps range noise from flickering the wall.
+HIT, MISS, CLAMP = 1.0, 0.45, 3.0
+OCCUPIED_ABOVE = math.log(0.7 / 0.3)
+FREE_BELOW = math.log(0.3 / 0.7)
+# A LiDAR hit this close (m) to a box the eye marks is not added: it is that box, shifted by the
+# heading error of the pose it was traced from (4 degrees at 2 m is 14 cm, but hits are seen
+# mostly within 1 m: about 7 cm, plus a few cm of position error).
+EYE_COVERS = 0.125
+# Every scan, everything is forgotten a little: a hit nobody sees again (a box that was moved
+# out of sight) fades in about 8 s at 5 Hz, and the planner stops routing around a ghost.
+DECAY = 0.97
 
 
 @dataclass
@@ -32,6 +48,61 @@ class Grid:
     def inside(self, ix, iy):
         ny, nx = self.data.shape
         return 0 <= ix < nx and 0 <= iy < ny
+
+
+class LidarMap:
+    """Log-odds occupancy from LiDAR scans, on the same cells as the eye's grid.
+
+    0 is unknown. Each scan lowers the cells its beams pass through and raises the cell each
+    beam ends in, and fades everything a little (DECAY). The LiDAR resolves what the eye
+    cannot: boxes behind other boxes (SPEC 6.8, mapping).
+    """
+
+    def __init__(self, shape, resolution, origin=(0.0, 0.0)):
+        self.shape = tuple(shape)
+        self.resolution = resolution
+        self.origin = tuple(origin)
+        self.logodds = np.zeros(self.shape)
+        ny, nx = self.shape
+        self._x, self._y = np.meshgrid(origin[0] + (np.arange(nx) + 0.5) * resolution,
+                                       origin[1] + (np.arange(ny) + 0.5) * resolution)
+
+    def update(self, pose, ranges, angle_increment, range_min, range_max, angle_min=0.0):
+        """Add one scan taken at `pose` (x, y, yaw in W; the LiDAR sits on the axle).
+
+        Beam i points at angle_min + i * angle_increment from the robot's heading and the scan
+        goes all the way round. `inf` (or beyond range_max) means free up to range_max and no
+        hit; NaN and ranges below range_min are ignored.
+
+        Done per cell, not per ray: a cell takes the range of the beam nearest its bearing, so
+        no cell between two beams is skipped. Far from the robot the beams are further apart
+        than a cell, so tracing only the cells each ray crosses would leave holes.
+        """
+        ranges = np.asarray(ranges, dtype=float)
+        n, res = len(ranges), self.resolution
+        valid = ~np.isnan(ranges) & (ranges >= range_min)
+        hit = valid & (ranges < range_max)
+        # Where the free space along each beam stops: a cell short of the hit, or range_max.
+        reach = np.where(valid, np.where(hit, ranges, range_max + res), -np.inf)
+
+        dx, dy = self._x - pose[0], self._y - pose[1]
+        turns = (np.arctan2(dy, dx) - pose[2] - angle_min) % (2 * math.pi) / angle_increment
+        beam = np.rint(turns).astype(int) % n
+        delta = np.where(np.hypot(dx, dy) < reach[beam] - res, -MISS, 0.0)
+
+        angle = pose[2] + angle_min + np.arange(n)[hit] * angle_increment
+        ix = np.floor((pose[0] + ranges[hit] * np.cos(angle) - self.origin[0]) / res).astype(int)
+        iy = np.floor((pose[1] + ranges[hit] * np.sin(angle) - self.origin[1]) / res).astype(int)
+        ny, nx = self.shape
+        inside = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+        delta[iy[inside], ix[inside]] = HIT          # once per scan, however many beams end here
+        self.logodds = np.clip(self.logodds * DECAY + delta, -CLAMP, CLAMP)
+
+    def occupied(self):
+        return self.logodds > OCCUPIED_ABOVE
+
+    def free(self):
+        return self.logodds < FREE_BELOW
 
 
 def remember(memory, new):
@@ -72,14 +143,19 @@ def mark(marks, grid, points):
 
 
 def build_cost(grid, robot_radius=0.105, margin=0.075, soft=0.12, soft_cost=3.0, unknown_cost=2.0,
-               extra=None):
+               extra=None, lidar=None):
     """Returns (blocked, cost): where the robot centre may not go, and the price of each other cell.
 
     `extra` is an optional boolean mask of more occupied cells, e.g. from mark().
+    `lidar` is an optional LidarMap. Its hits count as occupied. Unknown cells stay passable.
     """
     occupied = grid.data == OCCUPIED
     if extra is not None and extra.shape == occupied.shape:
         occupied = occupied | extra
+    if lidar is not None:
+        # Hits next to a box the eye marks would thicken it and close the gaps between boxes.
+        seen_by_eye = inflate(grid.data == OCCUPIED, EYE_COVERS / grid.resolution, border=False)
+        occupied = occupied | (lidar.occupied() & ~seen_by_eye)
     hard = (robot_radius + margin) / grid.resolution
     blocked = inflate(occupied, hard)
     near = inflate(occupied, hard + soft / grid.resolution) & ~blocked

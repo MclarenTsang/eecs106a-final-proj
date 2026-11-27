@@ -29,7 +29,7 @@ from eye_control.safety import (CommandLimiter, clearance, forward_clearance,  #
                                 lidar_points, speed_scale)
 from eye_estimation.ekf import PoseEKF, odom_delta  # noqa: E402
 from eye_planning.astar import path_blocked, plan  # noqa: E402
-from eye_planning.costmap import Grid, build_cost, mark, remember  # noqa: E402
+from eye_planning.costmap import Grid, LidarMap, build_cost, mark, remember  # noqa: E402
 
 CONTROL_PERIOD = 0.05              # 20 Hz, same as controller_node
 
@@ -53,6 +53,7 @@ class Stack:
         self.prev_odom = None
         self.memory = self.grid = self.marks = self.blocked = self.cost = None
         self.cells = self.points = None
+        self.lidar = None                          # LidarMap, made with the first grid
         self.scan = None
         self.scale, self.rear = 1.0, math.inf
         self.replans = self.accepted = self.rejected = self.resets = 0
@@ -87,13 +88,18 @@ class Stack:
     def on_grid(self, data, resolution, origin=(0.0, 0.0)):
         self.memory = remember(self.memory, np.asarray(data, dtype=np.int8))
         self.grid = Grid(self.memory, resolution, tuple(origin))
+        if self.use_lidar and (self.lidar is None or self.lidar.shape != self.memory.shape):
+            self.lidar = LidarMap(self.memory.shape, resolution, origin)
+        self._update_plan()
+
+    def _update_plan(self):
         self._build_cost()
         if self.ekf.ready and (self.cells is None or path_blocked(self.cells, self.blocked)):
             self.replan()
 
     def _build_cost(self):
         self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
-                                             extra=self.marks)
+                                             extra=self.marks, lidar=self.lidar)
 
     def replan(self):
         if self.goal is None:
@@ -115,7 +121,8 @@ class Stack:
 
     # controller_node ------------------------------------------------------------------------
 
-    def on_scan(self, ranges, angle_min=0.0, angle_increment=None, range_min=0.12):
+    def on_scan(self, ranges, angle_min=0.0, angle_increment=None, range_min=0.12,
+                range_max=3.5):
         self.scan = (np.asarray(ranges, dtype=float), angle_min, angle_increment, range_min)
         if self.use_lidar:
             front = forward_clearance(ranges, range_min=range_min, angle_min=angle_min,
@@ -123,6 +130,10 @@ class Stack:
             self.scale = speed_scale(front, self.stop_distance, self.slow_distance)
             self.rear = clearance(ranges, math.pi, range_min=range_min, angle_min=angle_min,
                                   angle_increment=angle_increment)
+            if self.lidar is not None and self.ekf.ready:          # planner_node's /scan
+                self.lidar.update(self.ekf.x, ranges, angle_increment or 2 * math.pi / len(ranges),
+                                  range_min, range_max, angle_min)
+                self._update_plan()
 
     def control(self, t, dt=CONTROL_PERIOD):
         """One controller tick. Returns (v, w), or None before the first pose."""
