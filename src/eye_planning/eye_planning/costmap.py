@@ -4,9 +4,9 @@ Layers: the eye's obstacle grid (remembered between frames) and, when given one,
 log-odds map built from /scan at the fused pose. Both are inflated by the robot radius.
 
 Still to do (workstream D, see SPEC 6.5 and 6.8):
-  TODO feed LidarMap from /scan in planner_node and tools/stack.py. Not wired yet: with unknown
-       cells blocked until the LiDAR clears them, a goal the robot has not seen has no route,
-       so the robot never starts (issue #17).
+  TODO unknown cells should only be passable once the LiDAR has cleared them (SPEC 6.5). Not
+       done: it leaves the robot with no route to a goal it has not seen yet, so it needs
+       frontier replanning first (issue #17). Unknown cells stay passable.
   TODO a smooth cost falloff instead of the single soft ring used here.
 """
 import math
@@ -22,6 +22,13 @@ FREE, OCCUPIED, UNKNOWN = 0, 100, -1
 HIT, MISS, CLAMP = 1.0, 0.45, 3.0
 OCCUPIED_ABOVE = math.log(0.7 / 0.3)
 FREE_BELOW = math.log(0.3 / 0.7)
+# A LiDAR hit this close (m) to a box the eye marks is not added: it is that box, shifted by the
+# heading error of the pose it was traced from (4 degrees at 2 m is 14 cm, but hits are seen
+# mostly within 1 m: about 7 cm, plus a few cm of position error).
+EYE_COVERS = 0.125
+# Every scan, everything is forgotten a little: a hit nobody sees again (a box that was moved
+# out of sight) fades in about 8 s at 5 Hz, and the planner stops routing around a ghost.
+DECAY = 0.97
 
 
 @dataclass
@@ -47,8 +54,8 @@ class LidarMap:
     """Log-odds occupancy from LiDAR scans, on the same cells as the eye's grid.
 
     0 is unknown. Each scan lowers the cells its beams pass through and raises the cell each
-    beam ends in. The LiDAR resolves what the eye cannot: boxes behind other boxes, and the
-    floor behind them (SPEC 6.8, mapping).
+    beam ends in, and fades everything a little (DECAY). The LiDAR resolves what the eye
+    cannot: boxes behind other boxes (SPEC 6.8, mapping).
     """
 
     def __init__(self, shape, resolution, origin=(0.0, 0.0)):
@@ -69,7 +76,7 @@ class LidarMap:
 
         Done per cell, not per ray: a cell takes the range of the beam nearest its bearing, so
         no cell between two beams is skipped. Far from the robot the beams are further apart
-        than a cell, and a map with holes in it would block the planner (see build_cost).
+        than a cell, so tracing only the cells each ray crosses would leave holes.
         """
         ranges = np.asarray(ranges, dtype=float)
         n, res = len(ranges), self.resolution
@@ -89,7 +96,7 @@ class LidarMap:
         ny, nx = self.shape
         inside = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
         delta[iy[inside], ix[inside]] = HIT          # once per scan, however many beams end here
-        self.logodds = np.clip(self.logodds + delta, -CLAMP, CLAMP)
+        self.logodds = np.clip(self.logodds * DECAY + delta, -CLAMP, CLAMP)
 
     def occupied(self):
         return self.logodds > OCCUPIED_ABOVE
@@ -140,15 +147,15 @@ def build_cost(grid, robot_radius=0.105, margin=0.075, soft=0.12, soft_cost=3.0,
     """Returns (blocked, cost): where the robot centre may not go, and the price of each other cell.
 
     `extra` is an optional boolean mask of more occupied cells, e.g. from mark().
-    `lidar` is an optional LidarMap. Its hits count as occupied, and a cell the eye has never
-    seen is blocked until the LiDAR has seen it free (SPEC 6.5). Without it, unknown cells
-    are passable.
+    `lidar` is an optional LidarMap. Its hits count as occupied. Unknown cells stay passable.
     """
     occupied = grid.data == OCCUPIED
     if extra is not None and extra.shape == occupied.shape:
         occupied = occupied | extra
     if lidar is not None:
-        occupied = occupied | lidar.occupied() | ((grid.data == UNKNOWN) & ~lidar.free())
+        # Hits next to a box the eye marks would thicken it and close the gaps between boxes.
+        seen_by_eye = inflate(grid.data == OCCUPIED, EYE_COVERS / grid.resolution, border=False)
+        occupied = occupied | (lidar.occupied() & ~seen_by_eye)
     hard = (robot_radius + margin) / grid.resolution
     blocked = inflate(occupied, hard)
     near = inflate(occupied, hard + soft / grid.resolution) & ~blocked

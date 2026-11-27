@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 import run_sim
+import stack
 
 SCENARIOS = ['floor', 'realistic', 'replan', 'occlusion', 'low_camera', 'stuck', 'hidden_box']
 
@@ -38,7 +39,14 @@ def test_dropped_box_forces_a_new_route():
     assert inside(np.array(undisturbed['log']['truth']), box).any()
 
 
+@pytest.fixture
+def eye_only_costmap(monkeypatch):
+    """The costmap without its LiDAR layer, so a box the eye misses surprises the robot."""
+    monkeypatch.setattr(stack, 'LidarMap', lambda *args, **kwargs: None)
+
+
 @pytest.mark.parametrize('controller', ['pure_pursuit', 'feedback_lin'])
+@pytest.mark.usefixtures('eye_only_costmap')
 def test_stuck_robot_backs_off_and_gets_there(controller):
     """A box the eye misses blocks the route. Without recovery the LiDAR stop parks the robot."""
     result = run_sim.run('stuck', controller, seed=0)
@@ -47,6 +55,16 @@ def test_stuck_robot_backs_off_and_gets_there(controller):
     assert not parked['success'] and not parked['collided'], brief(parked)
 
 
+@pytest.mark.parametrize('controller', ['pure_pursuit', 'feedback_lin'])
+@pytest.mark.parametrize('scenario', ['stuck', 'hidden_box'])
+def test_lidar_layer_routes_round_a_box_the_eye_misses(scenario, controller):
+    """With the LiDAR in the costmap the box is avoided before the LiDAR stop has to act."""
+    result = run_sim.run(scenario, controller, seed=0)
+    assert result['success'] and result['recoveries'] == 0, brief(result)
+    assert result['min_clearance'] > 0.0, brief(result)
+
+
+@pytest.mark.usefixtures('eye_only_costmap')
 def test_commands_stay_inside_the_limits_in_a_full_run():
     result = run_sim.run('stuck', seed=1)
     lim = result['stack'].lim

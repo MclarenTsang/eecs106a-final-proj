@@ -26,7 +26,7 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 | `/eye/obstacle_grid` | `OccupancyGrid` | perception | planner |
 | `/eye/head_cmd` | `std_msgs/Float64` | head tracker | Reachy bridge or simulator |
 | `/odom` | `Odometry` | TurtleBot or simulator | EKF |
-| `/scan` | `LaserScan` | TurtleBot or simulator | controller (later: costmap, scan matching) |
+| `/scan` | `LaserScan` | TurtleBot or simulator | controller, planner (LiDAR layer of the costmap; later: scan matching) |
 | `/state` | `Odometry` | EKF | planner, controller, head tracker |
 | `/costmap` | `OccupancyGrid` | planner | RViz, logging |
 | `/plan` | `Path` | planner | controller |
@@ -63,7 +63,7 @@ first camera fix arrives.
 **`/replan_request`** Sent by the controller after it was stuck behind the LiDAR stop and backed
 away. The poses (only positions are used) are the LiDAR hits in front of the robot, in `world`.
 The planner marks those cells blocked for the rest of the run and plans a new path. An empty array
-just asks for a replan. Stand-in until the costmap has a LiDAR layer (D1).
+just asks for a replan. Stand-in until the costmap's LiDAR layer (D1) is proven on hardware.
 
 **`/goal`** In `world`. RViz's "2D Goal Pose" tool publishes to `/goal_pose` by default. Change it to
 `/goal` in the Tool Properties panel.

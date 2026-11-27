@@ -252,23 +252,52 @@ def test_build_cost_without_a_lidar_map_is_what_it_was():
     assert not blocked[5, 10]                                     # unknown is passable
 
 
-def test_unknown_cells_are_blocked_until_the_lidar_has_seen_them_free():
+def test_lidar_hits_block_cells_the_eye_calls_free_or_unknown():
     from eye_planning.costmap import LidarMap
     data = np.full((40, 60), UNKNOWN, dtype=np.int8)
-    data[:, :10] = FREE                                           # all the eye knows: a strip
+    data[:, :30] = FREE
     data[20, 5] = OCCUPIED
     grid = Grid(data, 0.05)
     lidar = LidarMap(data.shape, 0.05)
     blocked, _ = build_cost(grid, lidar=lidar)
-    assert blocked[30, 50]                                        # never seen by either
-    assert not blocked[10, 3] and blocked[20, 5]                  # the eye's free floor and box
+    assert not blocked[30, 50] and not blocked[10, 20]            # unknown stays passable
     pose = (1.5, 1.0, 0.0)
     for _ in range(2):
         lidar.update(pose, np.full(360, np.inf), BEAMS, 0.12, 3.5)
+    assert lidar.free()[20, 5]
     blocked, _ = build_cost(grid, lidar=lidar)
-    assert not blocked[30, 50]                                    # the LiDAR saw it free
     assert blocked[20, 5]                                         # the LiDAR cannot unsee a box
+    lidar = LidarMap(data.shape, 0.05)
     lidar.update(pose, np.full(360, 0.3), BEAMS, 0.12, 3.5)       # a ring of hits 0.3 m out
     blocked, _ = build_cost(grid, lidar=lidar)
-    assert blocked[int(1.0 / 0.05), int(1.8 / 0.05)]              # a hit blocks a cell the eye
-    assert data[int(1.0 / 0.05), int(1.8 / 0.05)] == UNKNOWN      # had no opinion about
+    assert blocked[int(1.0 / 0.05), int(1.8 / 0.05)] and blocked[int(1.0 / 0.05), 36]
+    assert data[20, 36] == UNKNOWN and data[20, 25] == FREE       # one cell unknown, one free
+
+
+def test_lidar_hits_beside_an_eye_box_are_that_box_and_are_not_added():
+    from eye_planning.costmap import LidarMap
+    data = np.zeros((40, 60), dtype=np.int8)
+    data[18:24, 40:46] = OCCUPIED                                 # the eye's box
+    grid = Grid(data, 0.05)
+    plain, _ = build_cost(grid)
+    lidar = LidarMap(data.shape, 0.05)
+    lidar.logodds[21, 38] = 3.0                                   # a hit 1 cell off the box
+    blocked, _ = build_cost(grid, lidar=lidar)
+    assert np.array_equal(blocked, plain)
+    lidar.logodds[21, 30] = 3.0                                   # a hit 10 cells away
+    blocked, _ = build_cost(grid, lidar=lidar)
+    assert blocked[21, 30] and not np.array_equal(blocked, plain)
+
+
+def test_lidar_forgets_a_hit_that_nothing_sees_again():
+    from eye_planning.costmap import LidarMap
+    lidar = LidarMap((80, 120), 0.025)
+    pose = (1.5, 1.0, 0.0)
+    near = np.full(360, np.inf)
+    near[:30] = 0.5                                               # a hit ahead
+    lidar.update(pose, near, BEAMS, 0.12, 3.5)
+    ahead = (int(1.0 / 0.025), int(2.0 / 0.025))
+    assert lidar.occupied()[ahead]
+    for _ in range(60):                                           # then no beam reaches that cell
+        lidar.update(pose, np.full(360, np.nan), BEAMS, 0.12, 3.5)
+    assert not lidar.occupied()[ahead]
