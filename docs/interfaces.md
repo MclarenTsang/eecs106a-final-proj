@@ -21,7 +21,7 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 
 | Topic | Type | From | To |
 |---|---|---|---|
-| `/eye/robot_fix` | `PoseWithCovarianceStamped` | perception | EKF |
+| `/eye/robot_fix` | `PoseWithCovarianceStamped` | perception | EKF, head tracker |
 | `/eye/camera_pose` | `PoseStamped` | perception | head tracker, logging |
 | `/eye/obstacle_grid` | `OccupancyGrid` | perception | planner |
 | `/eye/head_cmd` | `std_msgs/Float64` | head tracker | Reachy bridge or simulator |

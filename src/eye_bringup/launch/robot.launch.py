@@ -32,7 +32,7 @@ def generate_launch_description():
              parameters=[{'tags_file': tags}]),
         Node(package='eye_estimation', executable='ekf_node', output='screen', parameters=[params]),
         Node(package='eye_estimation', executable='head_tracker_node', output='screen',
-             parameters=[params]),
+             parameters=[params, {'tags_file': tags}]),
         Node(package='eye_planning', executable='planner_node', output='screen',
              parameters=[params]),
         Node(package='eye_control', executable='controller_node', output='screen',

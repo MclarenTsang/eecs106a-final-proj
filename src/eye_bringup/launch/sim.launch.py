@@ -17,6 +17,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
     params = os.path.join(get_package_share_directory('eye_bringup'), 'config', 'params.yaml')
+    tags = os.path.join(get_package_share_directory('eye_perception'), 'config', 'tags.yaml')
     scenario = LaunchConfiguration('scenario')
     eye_mode = LaunchConfiguration('eye_mode')
 
@@ -43,6 +44,6 @@ def generate_launch_description():
         Node(package='eye_control', executable='controller_node', output='screen',
              parameters=[params, {'controller': LaunchConfiguration('controller')}]),
         Node(package='eye_estimation', executable='head_tracker_node', output='screen',
-             parameters=[params],
+             parameters=[params, {'tags_file': tags}],
              condition=IfCondition(PythonExpression(["'", eye_mode, "' == 'commanded'"]))),
     ])
