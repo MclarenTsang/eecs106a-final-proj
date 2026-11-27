@@ -57,11 +57,13 @@ def scene_of(sim):
 
 def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         use_lidar=True, overrides=None, recovery=True, record=False, tracker=False,
-        scan_matching=SCAN_MATCHING):
+        scan_matching=SCAN_MATCHING, ekf_inputs='full'):
     """One closed-loop run. Returns a dict of metrics plus the logged trajectories.
 
     `tracker`: turn the head with HeadTracker (what head_tracker_node runs) instead of the
     simulator's built-in 'auto' head.
+    `ekf_inputs`: what the pose estimate is made of, for the ablation (tools/ablation.py):
+    'full', 'odom' (first camera fix, then odometry alone) or 'camera' (no odometry).
     """
     cfg = build_config(scenario, overrides)
     next_head, v_odom = 0.0, 0.0
@@ -72,7 +74,7 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         anchors = np.array(head.anchors)
     sim = Simulator(cfg, seed)
     stack = Stack(cfg.goal, controller, robot_radius=cfg.robot.radius, use_lidar=use_lidar,
-                  recovery=recovery, scan_matching=scan_matching)
+                  recovery=recovery, scan_matching=scan_matching, ekf_inputs=ekf_inputs)
     rec = Recording(meta=dict(source='simulator', scenario=scenario, seed=seed,
                               controller=controller, scan_matching=scan_matching)) if record else None
 

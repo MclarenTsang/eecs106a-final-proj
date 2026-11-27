@@ -40,12 +40,14 @@ class Stack:
 
     def __init__(self, goal, controller='pure_pursuit', robot_radius=0.105, margin=0.075,
                  use_lidar=True, recovery=True, limits=None, v_cruise=0.18,
-                 stop_distance=0.20, slow_distance=0.50, scan_matching=SCAN_MATCHING):
+                 stop_distance=0.20, slow_distance=0.50, scan_matching=SCAN_MATCHING,
+                 ekf_inputs='full'):
         self.goal = None if goal is None else np.asarray(goal, dtype=float)   # None: no planning
         self.lim = limits or Limits()
         self.robot_radius, self.margin = robot_radius, margin
         self.use_lidar = use_lidar
-        self.scan_matching = scan_matching
+        self.ekf_inputs = ekf_inputs               # 'full', 'odom' or 'camera': the ablation (C5)
+        self.scan_matching = scan_matching and ekf_inputs == 'full'   # else a third input
         self.stop_distance, self.slow_distance = stop_distance, slow_distance
 
         self.ekf = PoseEKF()
@@ -66,7 +68,7 @@ class Stack:
     # ekf_node -------------------------------------------------------------------------------
 
     def on_odom(self, pose, stamp=None):
-        if self.prev_odom is not None and self.ekf.ready:
+        if self.prev_odom is not None and self.ekf.ready and self.ekf_inputs != 'camera':
             self.ekf.predict(odom_delta(self.prev_odom, pose), stamp)
         self.prev_odom = np.array(pose, dtype=float)
 
@@ -76,6 +78,12 @@ class Stack:
             self.ekf.reset(pose, cov)
             if self.grid is not None:
                 self.replan()                      # planner_node replans on the first pose
+            return True
+        if self.ekf_inputs == 'odom':
+            return False                           # the first fix was the only one
+        if self.ekf_inputs == 'camera':
+            self.ekf.reset(pose, cov)              # nothing to fuse with: the fix is the state
+            self.accepted += 1
             return True
         resets = self.ekf.resets
         if self.ekf.update(pose, cov, stamp):

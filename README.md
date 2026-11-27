@@ -67,6 +67,7 @@ unchanged against either.
 | `tools/run_sim.py` | E | Mclaren | The whole loop with no ROS. |
 | `tools/replay.py` | E | Mclaren | Plays a recording (from the simulator or a ROS bag) through the same stack. |
 | `tools/compare_controllers.py`, `tools/fit_params.py` | E | Mclaren | Controller comparison figure; measures the simulator's numbers from a recording. |
+| `tools/ablation.py` | C | Mclaren | Pose-estimate ablation figure (C5): full, no scan matching, odometry only, camera only, no LiDAR. |
 
 **Tasks are GitHub issues**, one per task, labelled by workstream. To claim one, assign yourself.
 Search for `TODO(B)`, `TODO(C)`, `TODO(D)` to find where your workstream starts in the code.
