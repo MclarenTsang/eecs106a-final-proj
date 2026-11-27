@@ -61,6 +61,7 @@ unchanged against either.
 | `src/eye_perception` | B · Perception | Mclaren (B1, B2, B3) | Tag detection, camera pose and robot fixes working on synthetic images (B2), on both OpenCV APIs. Obstacle grid from tagged boxes (B3) works on synthetic frames. Not yet run on real images. Tag-free obstacles (B5) are a skeleton. |
 | `tools/calibrate_camera.py` | B | Mclaren | Checkerboard calibration to `camera.yaml` (B1). The checked-in `camera.yaml` is a placeholder until it's run on Reachy's camera. |
 | `tools/perception_check.py` | B | Mclaren | Runs perception on saved frames (`view_camera.py --record`) and checks tag ranges against a tape (B1) and fixes against a checkpoint (B2). |
+| `tools/make_tags.py` | A | Mclaren | Print-ready tag sheets from `tags.yaml` (300 dpi PNG, one per id, with the size and a 100 mm ruler to check the print scale). The tags are not printed or measured yet (A4). |
 | `reachy_bridge` | A · Hardware, integration | Mclaren, with Sam | Connects to the robot and reads the head angle. No camera stream or ROS side yet. |
 | `src/eye_bringup` | A | Mclaren, with Sam | `sim.launch.py` works. `robot.launch.py` is untested. |
 | `tools/run_sim.py` | E | Mclaren | The whole loop with no ROS. |
