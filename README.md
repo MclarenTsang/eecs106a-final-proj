@@ -56,7 +56,7 @@ unchanged against either.
 |---|---|---|---|
 | `src/eye_sim` | E · Simulator | Mclaren | Working. Six scenarios. Numbers are guesses until measured (E4). |
 | `src/eye_control` | E · Control | Mclaren | Working: pure pursuit, feedback linearization, LiDAR stop, speed and acceleration limits, recovery when stuck. |
-| `src/eye_estimation` | C · Estimation, head tracking | open | Working baseline EKF and head tracker. No delay compensation yet. |
+| `src/eye_estimation` | C · Estimation, head tracking | open | Working EKF (late camera fixes applied at their capture time) and baseline head tracker. |
 | `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. No LiDAR layer yet. |
 | `src/eye_perception` | B · Perception | Mclaren (B1, B2) | Tag detection, camera pose and robot fixes working on synthetic images (B2), on both OpenCV APIs. Not yet run on real images. Obstacle grid (B3/B5) is a skeleton. |
 | `tools/calibrate_camera.py` | B | Mclaren | Checkerboard calibration to `camera.yaml` (B1). The checked-in `camera.yaml` is a placeholder until it's run on Reachy's camera. |

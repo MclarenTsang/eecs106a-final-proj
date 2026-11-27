@@ -53,7 +53,7 @@ def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radiu
         if stream == 'odom':
             if odom_only and not stack.ekf.ready:
                 stack.ekf.reset(item['pose'], ODOM_ONLY_COV)
-            stack.on_odom(item['pose'])
+            stack.on_odom(item['pose'], t)
         elif stream == 'fix':
             log['fixes'].append(np.asarray(item['pose'])[:2])
             stack.on_fix(item['pose'], item['cov'], float(item['stamp']))

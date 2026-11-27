@@ -1,7 +1,7 @@
 """Every node's logic wired together in one process, the way sim.launch.py wires the ROS nodes.
 
     stack = Stack(goal=(2.7, 1.7))
-    stack.on_odom(pose)                 # /odom
+    stack.on_odom(pose, stamp)          # /odom
     stack.on_fix(pose, cov, stamp)      # /eye/robot_fix
     stack.on_scan(ranges)               # /scan
     stack.on_grid(data, resolution)     # /eye/obstacle_grid
@@ -60,9 +60,9 @@ class Stack:
 
     # ekf_node -------------------------------------------------------------------------------
 
-    def on_odom(self, pose):
+    def on_odom(self, pose, stamp=None):
         if self.prev_odom is not None and self.ekf.ready:
-            self.ekf.predict(odom_delta(self.prev_odom, pose))
+            self.ekf.predict(odom_delta(self.prev_odom, pose), stamp)
         self.prev_odom = np.array(pose, dtype=float)
 
     def on_fix(self, pose, cov, stamp=None):

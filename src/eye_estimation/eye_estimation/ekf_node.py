@@ -48,7 +48,8 @@ class EkfNode(Node):
     def on_odom(self, msg):
         odom = pose_of(msg.pose.pose)
         if self.prev_odom is not None and self.ekf.ready:
-            self.ekf.predict(odom_delta(self.prev_odom, odom))
+            stamp = msg.header.stamp.sec + 1e-9 * msg.header.stamp.nanosec
+            self.ekf.predict(odom_delta(self.prev_odom, odom), stamp)
         self.prev_odom = odom
         if self.ekf.ready:
             self.publish(msg, odom)
@@ -61,9 +62,17 @@ class EkfNode(Node):
         if not self.ekf.ready:
             self.ekf.reset(z, R)
             self.get_logger().info(f'first fix: ({z[0]:.2f}, {z[1]:.2f}, {math.degrees(z[2]):.0f} deg)')
-        elif not self.ekf.update(z, R, stamp):
-            self.gated += 1
-            self.get_logger().warn(f'{self.gated} fixes gated out so far', throttle_duration_sec=5.0)
+        else:
+            late = self.ekf.late
+            if self.ekf.update(z, R, stamp):
+                return
+            if self.ekf.late > late:
+                self.get_logger().warn(f'{self.ekf.late} fixes older than the odometry history so far',
+                                       throttle_duration_sec=5.0)
+            else:
+                self.gated += 1
+                self.get_logger().warn(f'{self.gated} fixes gated out so far',
+                                       throttle_duration_sec=5.0)
 
     def publish(self, odom_msg, odom):
         x, y, th = map(float, self.ekf.x)
