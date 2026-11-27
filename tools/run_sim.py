@@ -71,7 +71,7 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         cmd = None
 
         if out.odom is not None:
-            stack.on_odom(out.odom.pose)
+            stack.on_odom(out.odom.pose, out.odom.stamp)
             if rec is not None:
                 rec.add('odom', out.t, pose=out.odom.pose, twist=(out.odom.v, out.odom.w))
                 rec.add('truth', out.t, pose=out.truth)
