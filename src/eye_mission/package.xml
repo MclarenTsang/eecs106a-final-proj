@@ -7,6 +7,8 @@
   <maintainer email="MclarenTsang@users.noreply.github.com">EECS C106A Fa26 team</maintainer>
   <license>TODO: License declaration</license>
 
+  <exec_depend>eye_estimation</exec_depend>
+
   <test_depend>python3-pytest</test_depend>
 
   <export>
