@@ -22,9 +22,10 @@ FREE, OCCUPIED, UNKNOWN = 0, 100, -1
 HIT, MISS, CLAMP = 1.0, 0.45, 3.0
 OCCUPIED_ABOVE = math.log(0.7 / 0.3)
 FREE_BELOW = math.log(0.3 / 0.7)
-# A LiDAR hit this close (m) to a box the eye marks is not added: it is that box, shifted by the
-# heading error of the pose it was traced from (4 degrees at 2 m is 14 cm, but hits are seen
-# mostly within 1 m: about 7 cm, plus a few cm of position error).
+# A LiDAR hit this close (m) to a box the eye marks, or to the arena edge, is not added: it is
+# that box (or the wall), shifted by the heading error of the pose it was traced from (4 degrees
+# at 2 m is 14 cm, but hits are seen mostly within 1 m: about 7 cm, plus a few cm of position
+# error).
 EYE_COVERS = 0.125
 # Every scan, everything is forgotten a little: a hit nobody sees again (a box that was moved
 # out of sight) fades in about 8 s at 5 Hz, and the planner stops routing around a ghost.
@@ -163,8 +164,10 @@ def build_cost(grid, robot_radius=0.105, margin=0.075, soft=0.12, soft_cost=3.0,
         occupied = occupied | extra
     if lidar is not None:
         # Hits next to a box the eye marks would thicken it and close the gaps between boxes.
-        seen_by_eye = inflate(grid.data == OCCUPIED, EYE_COVERS / grid.resolution, border=False)
-        occupied = occupied | (lidar.occupied() & ~seen_by_eye)
+        # The same goes for the arena edge, which is already blocked: hits on a wall there
+        # closed the last gap beside it and the planner replanned on every scan (`replan`).
+        covered = inflate(grid.data == OCCUPIED, EYE_COVERS / grid.resolution)
+        occupied = occupied | (lidar.occupied() & ~covered)
     hard = (robot_radius + margin) / grid.resolution
     blocked = inflate(occupied, hard)
     near = inflate(occupied, hard + soft / grid.resolution) & ~blocked

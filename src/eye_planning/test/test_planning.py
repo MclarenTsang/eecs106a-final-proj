@@ -289,6 +289,19 @@ def test_lidar_hits_beside_an_eye_box_are_that_box_and_are_not_added():
     assert blocked[21, 30] and not np.array_equal(blocked, plain)
 
 
+def test_lidar_hits_at_the_arena_edge_are_the_wall_and_are_not_added():
+    from eye_planning.costmap import LidarMap
+    grid = Grid(np.zeros((40, 60), dtype=np.int8), 0.05)
+    plain, _ = build_cost(grid)
+    lidar = LidarMap(grid.data.shape, 0.05)
+    lidar.logodds[1, 30] = lidar.logodds[20, 58] = 3.0            # hits 1 cell inside the edge
+    blocked, _ = build_cost(grid, lidar=lidar)
+    assert np.array_equal(blocked, plain)                         # the edge is no thicker
+    lidar.logodds[4, 30] = 3.0                                    # 4 cells in: not the wall
+    blocked, _ = build_cost(grid, lidar=lidar)
+    assert blocked[7, 30] and not plain[7, 30]
+
+
 def test_lidar_forgets_a_hit_that_nothing_sees_again():
     from eye_planning.costmap import LidarMap
     lidar = LidarMap((80, 120), 0.025)
