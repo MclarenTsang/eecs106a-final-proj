@@ -1,6 +1,7 @@
 import numpy as np
 
-from eye_planning.astar import astar, line_clear, path_blocked, plan, resample, shortcut
+from eye_planning.astar import (astar, line_cells, line_clear, path_blocked, plan, resample,
+                                shortcut)
 from eye_planning.costmap import FREE, OCCUPIED, UNKNOWN, Grid, build_cost, inflate, remember
 
 
@@ -103,11 +104,29 @@ def test_line_clear_is_conservative_about_corners():
 
 def test_shortcut_keeps_corners_that_are_needed_and_drops_the_rest():
     blocked = np.zeros((6, 6), dtype=bool)
-    assert shortcut([(0, 0), (1, 0), (2, 0), (3, 1), (4, 2), (5, 3)], blocked) == [(0, 0), (5, 3)]
+    cost = np.ones((6, 6))
+    staircase = [(0, 0), (1, 0), (2, 0), (3, 1), (4, 2), (5, 3)]
+    assert shortcut(staircase, blocked, cost) == [(0, 0), (5, 3)]
     blocked[1:, 3] = True                                 # a wall with a gap at the bottom row
     raw = [(0, 5), (1, 4), (2, 3), (2, 2), (2, 1), (2, 0), (3, 0), (4, 0)]
-    assert shortcut(raw, blocked)[0] == (0, 5) and shortcut(raw, blocked)[-1] == (4, 0)
-    assert len(shortcut(raw, blocked)) > 2
+    corners = shortcut(raw, blocked, cost)
+    assert corners[0] == (0, 5) and corners[-1] == (4, 0) and len(corners) > 2
+
+
+def test_shortcut_does_not_cut_through_a_soft_cost_band_the_path_went_round():
+    blocked = np.zeros((12, 12), dtype=bool)
+    cost = np.ones((12, 12))
+    cost[3:9, 5:7] = 3.0                                  # a soft band, 2 cells wide, rows 3 to 8
+    start, goal = (0, 6), (11, 6)
+    raw = astar(blocked, cost, start, goal)
+    assert not any(cost[iy, ix] > 1 for ix, iy in raw)    # A* went round the band
+    corners = shortcut(raw, blocked, cost)
+    assert len(corners) > 2
+    assert not any(cost[iy, ix] > 1 for ix, iy in sum((line_cells(a, b) for a, b in
+                                                       zip(corners[:-1], corners[1:])), []))
+    # With the band gone the same two ends are joined by a single straight line.
+    flat = np.ones((12, 12))
+    assert shortcut(astar(blocked, flat, start, goal), blocked, flat) == [start, goal]
 
 
 def test_resample_spaces_points_and_keeps_corners():

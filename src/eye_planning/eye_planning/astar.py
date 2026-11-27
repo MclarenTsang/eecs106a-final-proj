@@ -109,13 +109,26 @@ def line_clear(blocked, a, b):
     return not path_blocked(line_cells(a, b), blocked)
 
 
-def shortcut(cells, blocked):
-    """Drop every A* cell that a straight, clear line can skip. Keeps the first and last."""
+def line_cost(cost, a, b):
+    """What driving the straight line between the centres of cells a and b costs, priced like
+    A*'s steps but at the dearest cell the line touches, so it never hides a soft-ring clip."""
+    return math.dist(a, b) * max(cost[iy, ix] for ix, iy in line_cells(a, b))
+
+
+def shortcut(cells, blocked, cost):
+    """Drop every A* cell that a straight, clear line can skip, unless the line costs more than
+    the A* stretch it replaces (it would cut through a soft ring A* went round). Keeps the
+    first and last."""
+    # paid[k]: what A* paid to get from cells[0] to cells[k]
+    paid = [0.0]
+    for (ax, ay), (bx, by) in zip(cells[:-1], cells[1:]):
+        paid.append(paid[-1] + math.hypot(bx - ax, by - ay) * cost[by, bx])
     out = [cells[0]]
     i = 0
     while i < len(cells) - 1:
         j = len(cells) - 1
-        while j > i + 1 and not line_clear(blocked, cells[i], cells[j]):
+        while j > i + 1 and not (line_clear(blocked, cells[i], cells[j]) and
+                                 line_cost(cost, cells[i], cells[j]) <= paid[j] - paid[i] + 1e-9):
             j -= 1                         # cells[i + 1] is always reachable: A* stepped there
         out.append(cells[j])
         i = j
@@ -149,7 +162,7 @@ def plan(grid, blocked, cost, start_xy, goal_xy):
     cells = astar(blocked, cost, start, goal)
     if cells is None:
         return None, None
-    corners = shortcut(cells, blocked)
+    corners = shortcut(cells, blocked, cost)
     points = [grid.to_world(ix, iy) for ix, iy in corners]
     if cells[0] == start:
         points[0] = tuple(start_xy)
