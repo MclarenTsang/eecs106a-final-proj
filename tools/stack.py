@@ -29,7 +29,7 @@ from eye_control.safety import (CommandLimiter, clearance, forward_clearance,  #
                                 lidar_points, speed_scale)
 from eye_estimation.ekf import PoseEKF, odom_delta  # noqa: E402
 from eye_estimation.scan_match import match, occupied_points  # noqa: E402
-from eye_planning.astar import path_blocked, plan  # noqa: E402
+from eye_planning.astar import plan, replan_due  # noqa: E402
 from eye_planning.costmap import Grid, LidarMap, build_cost, mark, remember  # noqa: E402
 
 CONTROL_PERIOD = 0.05              # 20 Hz, same as controller_node
@@ -58,6 +58,7 @@ class Stack:
         self.prev_odom = None
         self.memory = self.grid = self.marks = self.blocked = self.cost = None
         self.cells = self.points = None
+        self.strikes = 0                           # updates in a row with the path blocked
         self.lidar = None                          # LidarMap, made with the first grid
         self.scan = None
         self.scale, self.rear = 1.0, math.inf
@@ -106,7 +107,14 @@ class Stack:
 
     def _update_plan(self):
         self._build_cost()
-        if self.ekf.ready and (self.cells is None or path_blocked(self.cells, self.blocked)):
+        if not self.ekf.ready:
+            return
+        if self.cells is None:
+            self.replan()
+            return
+        due, self.strikes = replan_due(self.grid, self.blocked, self.points, self.ekf.x[:2],
+                                       self.strikes)
+        if due:
             self.replan()
 
     def _build_cost(self):
@@ -117,6 +125,7 @@ class Stack:
         if self.goal is None:
             return
         self.cells, self.points = plan(self.grid, self.blocked, self.cost, self.ekf.x[:2], self.goal)
+        self.strikes = 0
         self.ctrl.set_path(self.points)
         if self.recovery is not None:
             self.recovery.new_path()

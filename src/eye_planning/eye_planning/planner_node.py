@@ -8,7 +8,9 @@ Subscribes   /eye/obstacle_grid (OccupancyGrid in `world`)   what the eye sees
                                                              for the rest of the run, replan
              /scan (LaserScan)                               LiDAR rays, traced from the latest
                                                              /state into a LidarMap
-Publishes    /plan (Path)        a new path whenever the goal changes or the old path is blocked.
+Publishes    /plan (Path)        a new path whenever the goal changes or the old path is blocked
+                                 within 1 m ahead of the robot, or on two cost updates in a row
+                                 (astar.replan_due).
                                  An empty path means "no route": the controller stops.
              /costmap            what the planner is planning on, for RViz
              /lidar_map          the LiDAR layer as occupancy probability, after each scan is added
@@ -25,7 +27,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 
-from eye_planning.astar import path_blocked, plan
+from eye_planning.astar import plan, replan_due
 from eye_planning.costmap import UNKNOWN, Grid, LidarMap, build_cost, mark, remember
 
 
@@ -35,10 +37,13 @@ class PlannerNode(Node):
         super().__init__('planner_node')
         self.robot_radius = self.declare_parameter('robot_radius', 0.105).value
         self.margin = self.declare_parameter('margin', 0.075).value
+        self.k = self.declare_parameter('k', 3.0).value
+        self.lam = self.declare_parameter('lam', 0.08).value
         self.use_lidar = self.declare_parameter('use_lidar', True).value
         self.memory = self.grid = self.blocked = self.cost = self.marks = None
         self.lidar = self.last_grid = None
-        self.xy = self.yaw = self.goal = self.cells = None
+        self.xy = self.yaw = self.goal = self.cells = self.points = None
+        self.strikes = 0
         self.frame = 'world'
 
         self.plan_pub = self.create_publisher(Path, '/plan', 10)
@@ -86,10 +91,14 @@ class PlannerNode(Node):
 
     def update_costmap(self):
         self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
-                                             extra=self.marks, lidar=self.lidar)
+                                             self.k, self.lam, extra=self.marks, lidar=self.lidar)
         self.publish_costmap(self.last_grid)
-        if self.cells is None or path_blocked(self.cells, self.blocked):
-            self.replan('path blocked' if self.cells else 'no path yet')
+        if self.cells is None:
+            self.replan('no path yet')
+            return
+        due, self.strikes = replan_due(self.grid, self.blocked, self.points, self.xy, self.strikes)
+        if due:
+            self.replan('path blocked')
 
     def on_replan_request(self, msg):
         if self.grid is None:
@@ -98,13 +107,15 @@ class PlannerNode(Node):
         if points:
             self.marks = mark(self.marks, self.grid, points)
             self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
-                                                 extra=self.marks, lidar=self.lidar)
+                                                 self.k, self.lam, extra=self.marks,
+                                                 lidar=self.lidar)
         self.replan(f'controller stuck, {len(points)} LiDAR points marked')
 
     def replan(self, why):
         if self.grid is None or self.xy is None or self.goal is None:
             return
         self.cells, points = plan(self.grid, self.blocked, self.cost, self.xy, self.goal)
+        self.points, self.strikes = points, 0
         msg = Path()
         msg.header.frame_id = self.frame
         msg.header.stamp = self.get_clock().now().to_msg()

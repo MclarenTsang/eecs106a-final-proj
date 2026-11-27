@@ -23,7 +23,8 @@ python tools/run_sim.py --scenario realistic --record run.npz   # save the senso
 ```
 
 Each run prints one line: reached or not, time, goal error, EKF error, closest approach to a box,
-number of replans, number of fixes, and the number of recoveries if there were any.
+number of replans, how long the planner took to produce a new path after a box was moved (when
+the scenario moves one), number of fixes, and the number of recoveries if there were any.
 
 **With ROS.** Real nodes, real topics, real time.
 

@@ -7,7 +7,6 @@ Still to do (workstream D, see SPEC 6.5 and 6.8):
   TODO unknown cells should only be passable once the LiDAR has cleared them (SPEC 6.5). Not
        done: it leaves the robot with no route to a goal it has not seen yet, so it needs
        frontier replanning first (issue #17). Unknown cells stay passable.
-  TODO a smooth cost falloff instead of the single soft ring used here.
 """
 import math
 from dataclasses import dataclass
@@ -152,9 +151,15 @@ def mark(marks, grid, points):
     return marks
 
 
-def build_cost(grid, robot_radius=0.105, margin=0.075, soft=0.12, soft_cost=3.0, unknown_cost=2.0,
+def build_cost(grid, robot_radius=0.105, margin=0.075, k=3.0, lam=0.08, unknown_cost=2.0,
                extra=None, lidar=None):
     """Returns (blocked, cost): where the robot centre may not go, and the price of each other cell.
+
+    Beyond the blocked zone a cell costs 1 + k * exp(-d / lam), d being its distance from the zone's
+    edge: the dearest cells are next to it and the price is gone within about 3 * lam. d is
+    measured from the zone, not the obstacle, so k is the extra price at the zone's edge whatever
+    the robot's size. k * lam = 0.24 m is what the old flat ring added (2 over 0.12 m). Unknown
+    cells cost `unknown_cost` times more.
 
     `extra` is an optional boolean mask of more occupied cells, e.g. from mark().
     `lidar` is an optional LidarMap. Its hits count as occupied. Unknown cells stay passable.
@@ -168,10 +173,15 @@ def build_cost(grid, robot_radius=0.105, margin=0.075, soft=0.12, soft_cost=3.0,
         # closed the last gap beside it and the planner replanned on every scan (`replan`).
         covered = inflate(grid.data == OCCUPIED, EYE_COVERS / grid.resolution)
         occupied = occupied | (lidar.occupied() & ~covered)
-    hard = (robot_radius + margin) / grid.resolution
-    blocked = inflate(occupied, hard)
-    near = inflate(occupied, hard + soft / grid.resolution) & ~blocked
+    blocked = inflate(occupied, (robot_radius + margin) / grid.resolution)
     cost = np.ones(grid.data.shape)
-    cost[near] = soft_cost
+    # One ring per step beyond the zone, steps alternating up-down-left-right and with diagonals:
+    # each is a cell wide in a straight line and at most 6 % more on the diagonals, and much
+    # cheaper than inflating the obstacles by a bigger disc for every ring.
+    inner = blocked
+    for step in range(1, math.ceil(3 * lam / grid.resolution) + 1):
+        outer = inflate(inner, 1.0 if step % 2 else 1.5, border=False)
+        cost[outer & ~inner] = 1.0 + k * math.exp(-step * grid.resolution / lam)
+        inner = outer
     cost[grid.data == UNKNOWN] *= unknown_cost
     return blocked, cost

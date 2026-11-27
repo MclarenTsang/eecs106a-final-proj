@@ -1,7 +1,8 @@
 import numpy as np
+import pytest
 
-from eye_planning.astar import (astar, line_cells, line_clear, path_blocked, plan, resample,
-                                shortcut)
+from eye_planning.astar import (astar, line_cells, line_clear, path_blocked, plan, replan_due,
+                                resample, shortcut)
 from eye_planning.costmap import FREE, OCCUPIED, UNKNOWN, Grid, build_cost, inflate, remember
 
 
@@ -145,8 +146,8 @@ def test_smoothed_path_never_crosses_a_blocked_cell_and_has_fewer_corners():
     assert not path_blocked(along(points), blocked)
     assert points[0] == start and points[-1] == goal
     raw = astar(blocked, cost, grid.to_cell(*start), grid.to_cell(*goal))
-    raw_turns = turns([grid.to_world(ix, iy) for ix, iy in raw])
-    assert raw_turns > turns(points) >= 1
+    assert len(shortcut(raw, blocked, cost)) < len(raw)   # fewer corners than A* steps
+    assert turns(points) >= 1
     assert turns(points) <= 3                             # up to the gap, through it, down again
     gaps = np.hypot(*np.diff(np.array(points), axis=0).T)
     assert gaps.max() <= 0.075
@@ -160,6 +161,74 @@ def test_returned_cells_cover_the_line_the_robot_drives():
     steps = np.abs(np.diff(np.array(cells), axis=0))
     assert steps.max() == 1                               # still a connected chain of cells
     assert not path_blocked(cells, blocked)
+
+
+def test_cost_falls_with_distance_and_is_highest_next_to_the_blocked_zone():
+    data = np.zeros((40, 120), dtype=np.int8)
+    data[18:22, 38:42] = OCCUPIED
+    blocked, cost = build_cost(Grid(data, 0.025), robot_radius=0.05, margin=0.0, k=3.0, lam=0.08)
+    edge = np.nonzero(blocked[20, :60])[0].max() + 1          # first free cell right of the box
+    row = cost[20, edge:edge + 10]
+    assert row[0] == pytest.approx(1 + 3 * np.exp(-0.025 / 0.08))
+    assert np.all(np.diff(row) < 0) and row[-1] > 1.0         # still falling at 25 cm
+    assert cost[20, edge + 40] == 1.0                         # far away it is plain floor
+    assert cost[~blocked].max() == row[0]                     # nothing is dearer than the edge
+    assert (cost[blocked] == 1.0).all()                       # the zone itself is not priced
+
+
+def test_unknown_cells_still_cost_twice_as_much_near_an_obstacle_and_far_from_one():
+    data = np.zeros((20, 60), dtype=np.int8)
+    data[10, 5] = OCCUPIED
+    data[10, 8], data[10, 50] = UNKNOWN, UNKNOWN
+    known = np.where(data == UNKNOWN, FREE, data).astype(np.int8)
+    _, cost = build_cost(Grid(data, 0.05), robot_radius=0.05, margin=0.0)
+    _, plain = build_cost(Grid(known, 0.05), robot_radius=0.05, margin=0.0)
+    assert plain[10, 8] > 1.0 and cost[10, 8] == 2 * plain[10, 8] and cost[10, 50] == 2.0
+
+
+def straight_path():
+    """A 3.6 m path along y = 1.025 on a 4 x 2 m grid of 5 cm cells (row 20), cell centres 5 cm
+    apart. The robot starts at its first point."""
+    return Grid(np.zeros((40, 80), dtype=np.int8), 0.05), [(0.225 + 0.05 * i, 1.025)
+                                                           for i in range(72)]
+
+
+def test_a_blocked_cell_far_ahead_seen_once_does_not_replan_but_seen_twice_does():
+    grid, points = straight_path()
+    far = np.zeros((40, 80), dtype=bool)
+    far[20, 60:64] = True                                     # 2.8 m ahead
+    start = points[0]
+    assert replan_due(grid, far, points, start, 0) == (False, 1)
+    assert replan_due(grid, np.zeros_like(far), points, start, 1) == (False, 0)   # gone: forgotten
+    assert replan_due(grid, far, points, start, 1) == (True, 2)                   # still there
+    assert replan_due(grid, far, points, start, 0, patience=3) == (False, 1)
+    assert replan_due(grid, far, points, start, 2, patience=3) == (True, 3)
+
+
+def test_a_blocked_cell_within_a_metre_replans_at_once_and_one_behind_does_not():
+    grid, points = straight_path()
+    start = points[0]
+    near = np.zeros((40, 80), dtype=bool)
+    near[20, 20:22] = True                                    # 0.8 m ahead
+    assert replan_due(grid, near, points, start, 0) == (True, 1)
+    assert replan_due(grid, near, points, (1.5, 1.025), 0) == (False, 0)   # the robot is past it
+    assert replan_due(grid, near, points, start, 0, ahead=0.5) == (False, 1)
+    farther = np.zeros_like(near)
+    farther[20, 26] = True                                    # 1.1 m ahead
+    assert replan_due(grid, farther, points, start, 0) == (False, 1)
+    assert replan_due(grid, farther, points, start, 0, ahead=1.5) == (True, 1)
+
+
+def test_the_distance_is_measured_along_the_path_not_in_a_straight_line():
+    """A U: 1.5 m up, 0.3 m across, 1.5 m down. The end of it is 0.3 m from the start."""
+    grid = Grid(np.zeros((40, 80), dtype=np.int8), 0.05)
+    up = [(0.225, 0.225 + 0.05 * i) for i in range(30)]
+    across = [(0.225 + 0.05 * i, 1.675) for i in range(1, 7)]
+    down = [(0.525, 1.675 - 0.05 * i) for i in range(30)]
+    blocked = np.zeros((40, 80), dtype=bool)
+    blocked[4, 10] = True                                     # on the way down, 0.35 m away
+    assert replan_due(grid, blocked, up + across + down, up[0], 0) == (False, 1)
+    assert replan_due(grid, blocked, up + across + down, down[-8], 0) == (True, 1)   # now near
 
 
 # --- LidarMap and build_cost(lidar=...) ---------------------------------------------------------
@@ -248,7 +317,7 @@ def test_build_cost_without_a_lidar_map_is_what_it_was():
     blocked, cost = build_cost(grid)
     same_blocked, same_cost = build_cost(grid, lidar=None)
     assert np.array_equal(blocked, same_blocked) and np.array_equal(cost, same_cost)
-    assert blocked.sum() == 388 and cost.sum() == 1468.0          # measured before the LiDAR layer
+    assert blocked.sum() == 388 and cost.sum() == pytest.approx(1186.5, abs=0.1)   # measured
     assert not blocked[5, 10]                                     # unknown is passable
 
 

@@ -11,6 +11,8 @@ import heapq
 import math
 from collections import deque
 
+import numpy as np
+
 SQRT2 = math.sqrt(2.0)
 SPACING = 0.05                 # m, between the points plan() hands to the controller
 NEIGHBOURS = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
@@ -79,6 +81,24 @@ def path_blocked(cells, blocked):
     return any(blocked[iy, ix] for ix, iy in cells)
 
 
+def replan_due(grid, blocked, points, xy, strikes, ahead=1.0, patience=2):
+    """Whether the path `points` (plan()'s second value) needs replanning, and the new `strikes`.
+
+    Replan when a blocked cell lies within `ahead` m of the robot at `xy`, measured along the
+    path from its nearest point, or when the rest of the path has been blocked on `patience`
+    updates in a row. A blocked cell further off may be noise or about to be cleared. `strikes` is
+    that count: pass back what this returned, and set it to 0 whenever you replan.
+    """
+    pts = np.asarray(points, dtype=float)
+    pts = pts[np.argmin(np.hypot(*(pts - xy).T)):]
+    along = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))))
+    cells = [grid.to_cell(*p) for p in pts]
+    first = next((a for a, (ix, iy) in zip(along, cells) if blocked[iy, ix]), None)
+    if first is None:
+        return False, 0
+    return first <= ahead or strikes + 1 >= patience, strikes + 1
+
+
 def line_cells(a, b):
     """Every cell the straight line between the centres of cells a and b touches, in order.
 
@@ -111,13 +131,15 @@ def line_clear(blocked, a, b):
 
 def line_cost(cost, a, b):
     """What driving the straight line between the centres of cells a and b costs, priced like
-    A*'s steps but at the dearest cell the line touches, so it never hides a soft-ring clip."""
-    return math.dist(a, b) * max(cost[iy, ix] for ix, iy in line_cells(a, b))
+    A*'s steps: its length times the mean cost of the cells it touches. Pricing it at the dearest
+    cell was fine for one flat soft ring but refuses every shortcut near a smooth falloff."""
+    cells = line_cells(a, b)
+    return math.dist(a, b) * sum(cost[iy, ix] for ix, iy in cells) / len(cells)
 
 
 def shortcut(cells, blocked, cost):
     """Drop every A* cell that a straight, clear line can skip, unless the line costs more than
-    the A* stretch it replaces (it would cut through a soft ring A* went round). Keeps the
+    the A* stretch it replaces (it would cut through a costly stretch A* went round). Keeps the
     first and last."""
     # paid[k]: what A* paid to get from cells[0] to cells[k]
     paid = [0.0]
