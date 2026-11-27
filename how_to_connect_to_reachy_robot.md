@@ -123,7 +123,7 @@ much faster there, and it keeps this Linux `.venv` away from any Windows one.
 **4. See the camera on your laptop.** Copy the bridge onto the robot and start it there with the
 robot's SDK Python (plain `python` fails with `No module named 'cv2'`):
 
-    scp reachy_bridge/bridge.py reachy_bridge/protocol.py pollen@<robot-ip>:~/
+    scp reachy_bridge/bridge.py reachy_bridge/pipeline.py reachy_bridge/protocol.py pollen@<robot-ip>:~/
     ssh -t pollen@<robot-ip> /venvs/apps_venv/bin/python bridge.py
 
 Keep the `-t`. Without it, Ctrl-C closes SSH but leaves `bridge.py` running on the robot. The next
@@ -139,7 +139,12 @@ quit. The bridge serves one viewer at a time, so a second one waits until the fi
 
 Measured from WSL on 2026-11-22: 1280×720 JPEG frames of about 96 KiB at about **4 frames per
 second**. Also, **the robot's clock was about 7.5 s behind the laptop's**. Frame timestamps come from
-the robot's clock, so fix the time sync before using them for delay compensation.
+the robot's clock.
+
+Both have fixes waiting to be tried on the robot (2026-11-25). The bridge now prints where its time
+goes every 5 s, and `view_camera.py` prints the frame rate, the robot's clock offset and each frame's
+true age. Copy `pipeline.py` across with the other two files, as above. What to do with the numbers
+is in [reachy_bridge/README.md](reachy_bridge/README.md#frame-rate-and-clock).
 
 WSL's default networking reaches the robot with no extra setup. The TurtleBot is different:
 ROS 2 discovery from WSL will need mirrored networking (`networkingMode=mirrored` under `[wsl2]` in

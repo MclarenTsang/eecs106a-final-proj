@@ -1,0 +1,199 @@
+"""The bridge's frame loop: grab, encode and send in separate threads. No SDK or OpenCV here.
+
+    serve(robot, conn, encode, workers=2)
+
+`robot` needs get_frame() (an image, or None if none is ready), head_yaw() (rad)
+and head_cmd(pan). `encode(image)` returns JPEG bytes. bridge.py passes the real
+Reachy and cv2; the tests pass fakes.
+
+Why threads: the first bridge did everything in one loop per frame (grab, JPEG
+encode, read the head pose, send) and managed about 4 frames per second on the
+robot. Now:
+
+  grab thread      get_frame() as fast as the camera gives frames; keeps only the newest
+  yaw thread       reads the head pose 20 times a second, so a slow read never holds a frame
+  encode threads   each takes the newest frame nobody has taken, encodes it and sends it.
+                   cv2.imencode releases the GIL, so two of them encode two frames at once
+                   on the robot's 4 cores
+  command thread   head commands and clock-sync replies
+
+A frame that finishes encoding after a newer one has been sent is dropped, so the
+viewer never goes backwards. Every `stats_period` seconds serve() prints how long
+each stage takes, which shows where the time goes on the real robot.
+"""
+import socket
+import threading
+import time
+from collections import defaultdict
+
+import protocol
+
+YAW_PERIOD = 0.05                  # s between head pose reads
+
+
+class Stats:
+    """Thread-safe timings and counts, reported and reset every period."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._reset()
+
+    def _reset(self):
+        self.seconds = defaultdict(float)
+        self.counts = defaultdict(int)
+        self.since = time.monotonic()
+
+    def time(self, name, seconds):
+        with self._lock:
+            self.seconds[name] += seconds
+            self.counts[name] += 1
+
+    def count(self, name):
+        with self._lock:
+            self.counts[name] += 1
+
+    def report(self):
+        """One line, e.g. 'sent 14.8 fps (dropped 0.2) | grab 31 ms, encode 120 ms, send 9 ms'."""
+        with self._lock:
+            elapsed = max(time.monotonic() - self.since, 1e-9)
+            seconds, counts = dict(self.seconds), dict(self.counts)
+            self._reset()
+        rate = counts.get('sent', 0) / elapsed
+        dropped = counts.get('dropped', 0) / elapsed
+        stages = ', '.join(f'{name} {1000 * seconds[name] / counts[name]:.0f} ms'
+                           for name in ('grab', 'yaw', 'encode', 'send') if counts.get(name))
+        return f'sent {rate:.1f} fps (dropped {dropped:.1f}) | {stages or "no frames"}'
+
+
+class LatestFrame:
+    """Holds only the newest frame. Each frame is handed to one encoder at most."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._item = None              # (seq, image, stamp, yaw)
+        self._seq = 0
+        self._taken = 0
+
+    def put(self, image, stamp, yaw):
+        with self._cond:
+            self._seq += 1
+            self._item = (self._seq, image, stamp, yaw)
+            self._cond.notify()
+
+    def take(self, stop, timeout=0.2):
+        """The newest frame no one has taken yet, or None if `stop` is set or none came in time."""
+        with self._cond:
+            fresh = self._cond.wait_for(
+                lambda: stop.is_set() or (self._item is not None and self._item[0] > self._taken),
+                timeout)
+            if stop.is_set() or not fresh:
+                return None
+            self._taken = self._item[0]
+            return self._item
+
+
+class Sender:
+    """Serialises everything written to the socket, and drops frames that would go backwards."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self._lock = threading.Lock()
+        self.last_seq = 0
+
+    def frame(self, seq, header, payload):
+        """Send a frame unless a newer one already went. Returns True if sent."""
+        with self._lock:
+            if seq <= self.last_seq:
+                return False
+            self.conn.sendall(protocol.pack(dict(header, seq=seq), payload))
+            self.last_seq = seq
+            return True
+
+    def control(self, header):
+        with self._lock:
+            self.conn.sendall(protocol.pack(header))
+
+
+def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log=print):
+    """Stream frames to one client until it disconnects. Raises ConnectionError when it does."""
+    stop = threading.Event()
+    errors = []
+    latest = LatestFrame()
+    sender = Sender(conn)
+    stats = Stats()
+    yaw = [0.0]
+
+    def guarded(fn):
+        def run():
+            try:
+                fn()
+            except Exception as err:        # noqa: BLE001  any failure ends this client
+                errors.append(err)
+            finally:
+                stop.set()
+        return run
+
+    def grab():
+        while not stop.is_set():
+            # Stamped just before the read, as close to capture as the SDK lets us get.
+            t = clock()
+            start = time.monotonic()
+            image = robot.get_frame()
+            if image is None:
+                time.sleep(0.005)
+                continue
+            stats.time('grab', time.monotonic() - start)
+            latest.put(image, t, yaw[0])
+
+    def poll_yaw():
+        while not stop.is_set():
+            start = time.monotonic()
+            yaw[0] = float(robot.head_yaw())
+            stats.time('yaw', time.monotonic() - start)
+            stop.wait(YAW_PERIOD)
+
+    def encode_and_send():
+        while not stop.is_set():
+            item = latest.take(stop)
+            if item is None:
+                continue
+            seq, image, stamp, head_yaw = item
+            start = time.monotonic()
+            jpeg = encode(image)
+            stats.time('encode', time.monotonic() - start)
+            if jpeg is None:
+                continue
+            start = time.monotonic()
+            if sender.frame(seq, {'type': 'frame', 'stamp': stamp, 'head_yaw': head_yaw}, jpeg):
+                stats.time('send', time.monotonic() - start)
+                stats.count('sent')
+            else:
+                stats.count('dropped')
+
+    def listen():
+        while not stop.is_set():
+            header, _ = protocol.receive(conn)
+            if header['type'] == 'head_cmd':
+                robot.head_cmd(header['pan'])
+            elif header['type'] == 'sync_req':
+                sender.control({'type': 'sync_rep', 't0': header['t0'], 't1': clock()})
+
+    threads = [threading.Thread(target=guarded(fn), daemon=True, name=name)
+               for name, fn in [('grab', grab), ('yaw', poll_yaw)]
+               + [(f'encode{i}', encode_and_send) for i in range(max(1, workers))]]
+    # The listener blocks in recv(); it ends when the caller closes the socket.
+    listener = threading.Thread(target=guarded(listen), daemon=True, name='listen')
+    for thread in threads + [listener]:
+        thread.start()
+
+    period = stats_period if stats_period and stats_period > 0 else None
+    while not stop.wait(period if period else 0.5):
+        if period:
+            log(stats.report())
+    for thread in threads:
+        thread.join(timeout=2.0)
+
+    err = errors[0] if errors else None
+    if isinstance(err, (ConnectionError, OSError, socket.timeout)) or err is None:
+        raise ConnectionError(f'client gone: {err}')
+    raise err
