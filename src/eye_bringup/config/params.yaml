@@ -31,6 +31,10 @@ controller_node:
 
 head_tracker_node:
   ros__parameters:
-    base_facing: 1.5708       # direction Reachy's base faces in W (rad)
+    base_facing: 1.5708       # direction Reachy's base faces in W (rad): the starting value, then
+                              # re-estimated from /eye/camera_pose once the command is steady
     deadband_deg: 15.0
-    pan_limit_deg: 155.0
+    pan_limit_deg: 155.0      # the command stays 10 deg inside this
+    view_width_deg: 75.0      # horizontal field of view the robot and an anchor are kept inside.
+                              # TODO(B1) the measured value
+    # tags_file (path to tags.yaml, for the anchors) is set in the launch files

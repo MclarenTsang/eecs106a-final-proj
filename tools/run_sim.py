@@ -17,13 +17,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import numpy as np  # noqa: E402
 
-from stack import CONTROL_PERIOD, Stack  # noqa: E402  (also sets up the package paths)
+from stack import CONTROL_PERIOD, ROOT, Stack  # noqa: E402  (also sets up the package paths)
 from recording import Recording  # noqa: E402
 from eye_control.controllers import CONTROLLERS  # noqa: E402
+from eye_estimation.head_tracker import HeadTracker, load_anchors  # noqa: E402
 from eye_sim.scenarios import SCENARIOS  # noqa: E402
 from eye_sim.simulator import SimConfig, Simulator  # noqa: E402
 
 SUCCESS_RADIUS = 0.10              # m, the Floor-tier criterion
+HEAD_PERIOD = 0.1                  # 10 Hz, same as head_tracker_node
+TAGS = os.path.join(ROOT, 'src', 'eye_perception', 'config', 'tags.yaml')
 
 
 def distance_to_path(path, p):
@@ -53,9 +56,19 @@ def scene_of(sim):
 
 
 def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
-        use_lidar=True, overrides=None, recovery=True, record=False):
-    """One closed-loop run. Returns a dict of metrics plus the logged trajectories."""
+        use_lidar=True, overrides=None, recovery=True, record=False, tracker=False):
+    """One closed-loop run. Returns a dict of metrics plus the logged trajectories.
+
+    `tracker`: turn the head with HeadTracker (what head_tracker_node runs) instead of the
+    simulator's built-in 'auto' head.
+    """
     cfg = build_config(scenario, overrides)
+    next_head, v_odom = 0.0, 0.0
+    if tracker:
+        cfg.eye.mode = 'commanded'
+        head = HeadTracker(deadband=cfg.eye.deadband, limit=cfg.eye.pan_limit,
+                           anchors=load_anchors(TAGS), view=cfg.eye.hfov)
+        anchors = np.array(head.anchors)
     sim = Simulator(cfg, seed)
     stack = Stack(cfg.goal, controller, robot_radius=cfg.robot.radius, use_lidar=use_lidar,
                   recovery=recovery)
@@ -71,11 +84,14 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         cmd = None
 
         if out.odom is not None:
+            v_odom = out.odom.v
             stack.on_odom(out.odom.pose, out.odom.stamp)
             if rec is not None:
                 rec.add('odom', out.t, pose=out.odom.pose, twist=(out.odom.v, out.odom.w))
                 rec.add('truth', out.t, pose=out.truth)
         for fix in out.fixes:
+            if tracker:
+                head.on_fix(sim.t)
             log['fixes'].append(fix.pose[:2])
             stack.on_fix(fix.pose, fix.cov, fix.stamp)
             if rec is not None:
@@ -88,6 +104,14 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
             stack.on_grid(out.grid.data, out.grid.resolution, out.grid.origin)
             if rec is not None:
                 rec.add('grid', out.t, stamp=out.grid.stamp, data=out.grid.data)
+
+        if tracker and sim.t >= next_head:
+            next_head += HEAD_PERIOD
+            eye = sim.eye
+            if eye.in_view(anchors).any():         # perception only publishes the camera pose then
+                head.on_camera(sim.t, eye.axis)
+            sim.eye.pan_cmd = head.update(sim.t, stack.ekf.x if stack.ekf.ready else None,
+                                          v_odom, eye.xy)
 
         if stack.ekf.ready and sim.t >= next_control:
             next_control += CONTROL_PERIOD
@@ -244,6 +268,8 @@ def main():
     parser.add_argument('--height', type=float, help='camera height above the floor (m)')
     parser.add_argument('--no-lidar', action='store_true', help='disable LiDAR speed scaling')
     parser.add_argument('--no-recovery', action='store_true', help='disable the stuck recovery')
+    parser.add_argument('--tracker', action='store_true',
+                        help="turn the head with head_tracker.py instead of the simulator's own")
     parser.add_argument('--plot', metavar='FILE', help='save a picture of the last run')
     parser.add_argument('--record', metavar='FILE', help='save the last run for tools/replay.py')
     args = parser.parse_args()
@@ -252,7 +278,8 @@ def main():
     results = []
     for seed in range(args.seed, args.seed + args.runs):
         r = run(args.scenario, args.controller, seed, use_lidar=not args.no_lidar,
-                overrides=overrides, recovery=not args.no_recovery, record=bool(args.record))
+                overrides=overrides, recovery=not args.no_recovery, record=bool(args.record),
+                tracker=args.tracker)
         results.append(r)
         print(f'seed {seed}: {summary_line(r)}')
     if args.runs > 1:

@@ -103,6 +103,11 @@ class CameraInfo(Msg):
                          d=[], k=[0.0] * 9)
 
 
+class Float64(Msg):
+    def __init__(self, data=0.0):
+        super().__init__(data=data)
+
+
 class CvBridge:
     def imgmsg_to_cv2(self, msg, desired_encoding='passthrough'):
         return msg.data
@@ -186,6 +191,8 @@ def _modules(params):
                                  PoseWithCovarianceStamped=PoseWithCovarianceStamped, Twist=Twist),
         'nav_msgs': types.ModuleType('nav_msgs'),
         'nav_msgs.msg': Msg(Odometry=Odometry, Path=Path, OccupancyGrid=OccupancyGrid),
+        'std_msgs': types.ModuleType('std_msgs'),
+        'std_msgs.msg': Msg(Float64=Float64),
         'sensor_msgs': types.ModuleType('sensor_msgs'),
         'sensor_msgs.msg': Msg(LaserScan=LaserScan, Image=Image, CameraInfo=CameraInfo),
         'cv_bridge': Msg(CvBridge=CvBridge),
