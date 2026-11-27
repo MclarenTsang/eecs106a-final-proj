@@ -11,6 +11,10 @@ Gets Reachy Mini's camera into ROS and ROS's head commands into Reachy. Owner: w
 - The robot's clock was about 7.5 s behind the laptop's, and frame stamps use the robot's clock.
 - Head commands have not been tried.
 
+**Since then (2026-11-25, not yet run on the robot):** the frame loop is threaded
+(`pipeline.py`) and prints per-stage timings, and the laptop side measures the robot's clock offset.
+Both are tested with fakes only. See [Frame rate and clock](#frame-rate-and-clock).
+
 ## Why it is not a ROS package
 
 ROS 2 Humble runs on Python 3.10. The Reachy Mini SDK needs a newer Python. So the SDK lives in its
@@ -24,9 +28,10 @@ Reachy Mini SDK  <->  bridge.py (Python 3.11+)  <== TCP 8106 ==>  ROS node (Pyth
 
 | File | What it is |
 |---|---|
-| `protocol.py` | The wire format. Standard library only, so both sides import the same file. Tested. |
-| `bridge.py` | SDK side: sends JPEG frames with capture time and head yaw, obeys head commands. Untested. |
-| `view_camera.py` | Laptop side, for testing: shows the frames the bridge sends. Takes the robot's IP. |
+| `protocol.py` | The wire format, plus `ClockSync` for the robot's clock offset. Standard library only, so both sides import the same file. Tested. |
+| `pipeline.py` | The bridge's frame loop: grab, encode and send in separate threads, with timing stats. No SDK or OpenCV in it. Tested with fakes. |
+| `bridge.py` | SDK side: connects to Reachy and runs `pipeline.py` with the real camera and OpenCV. Obeys head commands. |
+| `view_camera.py` | Laptop side, for testing: shows the frames, and prints frame rate, clock offset and frame age. Takes the robot's IP. |
 | `requirements.txt` | For the bridge's own virtual environment. |
 
 ## Run
@@ -35,10 +40,39 @@ Reachy Mini SDK  <->  bridge.py (Python 3.11+)  <== TCP 8106 ==>  ROS node (Pyth
 Full steps, including Windows/WSL, are in [how_to_connect_to_reachy_robot.md](../how_to_connect_to_reachy_robot.md):
 
 ```bash
-scp reachy_bridge/bridge.py reachy_bridge/protocol.py pollen@<robot-ip>:~/
+scp reachy_bridge/bridge.py reachy_bridge/pipeline.py reachy_bridge/protocol.py pollen@<robot-ip>:~/
 ssh -t pollen@<robot-ip> /venvs/apps_venv/bin/python bridge.py   # robot's SDK Python; no --reachy-ip
 python reachy_bridge/view_camera.py <robot-ip>          # on your laptop, to check frames arrive
 ```
+
+## Frame rate and clock
+
+**Frame rate.** The first bridge did everything in one loop per frame: grab, encode a 720p JPEG on
+the robot's small computer, read the head pose, send. That gave about 4 frames per second, and
+nothing showed which step was slow. Now each step has its own thread, and the bridge prints a line
+every 5 s:
+
+    sent 14.8 fps (dropped 0.2) | grab 33 ms, yaw 4 ms, encode 120 ms, send 9 ms
+
+What to do with that line:
+
+| Slowest stage | Try |
+|---|---|
+| `encode` | `--encoders 3` (the robot has 4 cores), or `--quality 70`. `--scale 0.5` is fastest but shrinks the tags, which perception needs large. |
+| `send` | The Wi-Fi is the limit. Lower `--quality`, or move the router closer. |
+| `grab` near 33 ms | That's the camera's own 30 fps: as good as it gets. |
+| `yaw` | A slow daemon. It no longer holds frames up; it only makes `head_yaw` staler. |
+
+**Clock.** Frame stamps come from the robot's clock. The laptop now pings the bridge once a second
+(`sync_req` / `sync_rep`) and `protocol.ClockSync` works out the offset the way NTP does, to within
+half the quickest round trip. `view_camera.py` prints it with the true frame age:
+
+    14.6 fps | robot clock -7.512 s (±4 ms) | frame age 182 ms
+
+The frame age is the capture-to-laptop delay workstream C needs (SPEC 6.3). The ROS node that
+publishes `/image_raw` (still to write) should stamp each image with
+`sync.to_local(header['stamp'])`, so the EKF never sees the robot's clock. Fixing the robot's own
+clock (NTP or chrony on the robot) is still worth doing, but the stamps no longer depend on it.
 
 **On a laptop.** Connecting and head commands work anywhere, including plain Windows. Receiving the
 camera on a laptop needs extra GStreamer setup; see [Camera](#camera).
@@ -124,8 +158,11 @@ since newer SDKs bring their own GStreamer.
 
 ## Still to do
 
-1. Run `bridge.py` on the robot and fix every line marked `CHECK`.
+1. Run `bridge.py` on the robot and fix every line marked `CHECK`. Read the stats line and tune
+   `--encoders` / `--quality` (see the table above).
 2. Write the ROS side: a node that connects to the socket, publishes `/image_raw` and `/camera_info`
-   with the frame's capture time as the header stamp, and forwards `/eye/head_cmd` to the bridge.
+   with the frame's capture time, converted with `ClockSync.to_local`, as the header stamp, and
+   forwards `/eye/head_cmd` to the bridge.
 3. Calibrate the camera (Lab 4 method) and fill in `/camera_info`.
-4. Measure the capture-to-ROS delay (film a clock) and report it to workstream C.
+4. Report the frame age from `view_camera.py` to workstream C. Filming a clock checks it, since the
+   frame age only counts from when the bridge stamped the frame.

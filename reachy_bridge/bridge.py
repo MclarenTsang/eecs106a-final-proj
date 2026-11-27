@@ -4,8 +4,15 @@
     python bridge.py --reachy-ip <robot-ip>         # on a laptop: needs the camera extra, see README
     REACHY_IP=<robot-ip> python bridge.py           # same, from the environment
 
-SKELETON for workstream A. Connecting and reading the head pose work against the
-robot (daemon 1.3.0, SDK 1.3.0). Lines still marked CHECK have not been run on it.
+SKELETON for workstream A. Connecting, reading the head pose and streaming the
+camera work against the robot (daemon 1.3.0, SDK 1.3.0). Lines still marked CHECK
+have not been run on it.
+
+The frame loop itself is in pipeline.py: grabbing, encoding and sending run in
+separate threads, and a stats line every few seconds shows where the time goes.
+
+    python bridge.py --encoders 3 --stats 2       # more encode threads, report every 2 s
+    python bridge.py --scale 0.5                  # 640x360: faster, but tags get smaller
 
 The SDK version must match the robot's daemon version (see requirements.txt).
 Read the robot's version from http://<robot-ip>:8000/api/daemon/status.
@@ -20,14 +27,13 @@ import inspect
 import json
 import os
 import socket
-import threading
-import time
 
 import cv2
 import numpy as np
 from reachy_mini import ReachyMini
 from reachy_mini.utils import create_head_pose
 
+import pipeline
 import protocol
 
 JPEG_QUALITY = 85
@@ -79,29 +85,35 @@ def head_yaw(mini):
     return float(np.arctan2(T[1, 0], T[0, 0]))
 
 
-def listen_for_commands(conn, mini):
-    while True:
-        header, _ = protocol.receive(conn)
-        if header['type'] == 'head_cmd':
-            # TODO(A) pan beyond the head's own yaw range needs body_yaw as well.
-            # CHECK on the robot. In SDK 1.3.0 goto_target's body_yaw defaults to 0.0,
-            # so each call also turns the body back to 0.
-            mini.goto_target(head=create_head_pose(yaw=header['pan'], degrees=False),
-                             duration=0.3)
+class Robot:
+    """What pipeline.serve() needs from the Reachy, on top of the SDK."""
+
+    def __init__(self, mini):
+        self.mini = mini
+
+    def get_frame(self):
+        return self.mini.media.get_frame()           # BGR numpy array, or None if none is ready
+
+    def head_yaw(self):
+        return head_yaw(self.mini)
+
+    def head_cmd(self, pan):
+        # TODO(A) pan beyond the head's own yaw range needs body_yaw as well.
+        # CHECK on the robot. In SDK 1.3.0 goto_target's body_yaw defaults to 0.0,
+        # so each call also turns the body back to 0.
+        self.mini.goto_target(head=create_head_pose(yaw=pan, degrees=False), duration=0.3)
 
 
-def serve(mini, conn):
-    threading.Thread(target=listen_for_commands, args=(conn, mini), daemon=True).start()
-    while True:
-        stamp = time.time()                          # as close to capture as we can get
-        frame = mini.media.get_frame()               # CHECK BGR numpy array, or None (WebRTC on a remote laptop)
-        if frame is None:
-            time.sleep(0.005)
-            continue
-        ok, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-        if ok:
-            conn.sendall(protocol.pack({'type': 'frame', 'stamp': stamp, 'head_yaw': head_yaw(mini)},
-                                       jpeg.tobytes()))
+def jpeg_encoder(quality=JPEG_QUALITY, scale=1.0):
+    """encode(image) -> JPEG bytes, or None if OpenCV refuses the image."""
+    params = [cv2.IMWRITE_JPEG_QUALITY, int(quality)]
+
+    def encode(image):
+        if scale != 1.0:
+            image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        ok, jpeg = cv2.imencode('.jpg', image, params)
+        return jpeg.tobytes() if ok else None
+    return encode
 
 
 def main():
@@ -109,19 +121,32 @@ def main():
     parser.add_argument('--reachy-ip', default=os.environ.get('REACHY_IP'),
                         help="robot's IP address when running on a laptop (default: $REACHY_IP; "
                              "leave unset when running on the robot)")
+    parser.add_argument('--encoders', type=int, default=2,
+                        help='threads encoding frames at once (default: 2)')
+    parser.add_argument('--quality', type=int, default=JPEG_QUALITY,
+                        help=f'JPEG quality 1-100 (default: {JPEG_QUALITY})')
+    parser.add_argument('--scale', type=float, default=1.0,
+                        help='shrink frames before encoding, e.g. 0.5 (default: 1, full size)')
+    parser.add_argument('--stats', type=float, default=5.0,
+                        help='seconds between timing reports, 0 for none (default: 5)')
     args = parser.parse_args()
 
     server = socket.create_server(('0.0.0.0', protocol.PORT))
     print(f'connecting to Reachy at {args.reachy_ip or "(SDK defaults: local daemon if on the robot)"}')
+    encode = jpeg_encoder(args.quality, args.scale)
     with connect(args.reachy_ip) as mini:
+        robot = Robot(mini)
         print(f'waiting for the ROS side on port {protocol.PORT}')
         while True:
             conn, addr = server.accept()
             print(f'connected: {addr}')
             try:
-                serve(mini, conn)
+                pipeline.serve(robot, conn, encode, workers=args.encoders,
+                               stats_period=args.stats)
             except (ConnectionError, OSError) as err:
                 print(f'disconnected: {err}')
+            except Exception as err:                # noqa: BLE001  keep serving the next client
+                print(f'client failed: {err!r}')
             finally:
                 conn.close()
 
