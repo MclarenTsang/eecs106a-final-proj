@@ -1,6 +1,6 @@
 import numpy as np
 
-from eye_planning.astar import astar, path_blocked, plan
+from eye_planning.astar import astar, line_clear, path_blocked, plan, resample, shortcut
 from eye_planning.costmap import FREE, OCCUPIED, UNKNOWN, Grid, build_cost, inflate, remember
 
 
@@ -70,9 +70,6 @@ def test_marks_block_cells_that_the_eye_shows_free():
     assert blocked[20, 20] and blocked[20, 23] and not blocked[20, 30]
     plain, _ = build_cost(grid)
     assert not plain[20, 20]
-
-
-from eye_planning.astar import line_clear, resample, shortcut  # noqa: E402
 
 
 def turns(points, tol=1e-3):
