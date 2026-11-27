@@ -75,4 +75,7 @@ The navigation stack has not run on the real robots yet. The TurtleBot does not 
 
 - Do not change a topic in [docs/interfaces.md](docs/interfaces.md) without telling the team.
 - Run `pytest` before you push.
-- No passwords, IP addresses or other secrets in the repo.
+- No passwords, IP addresses or other secrets in the repo. One exception: a robot's factory default
+  login that the vendor publishes, such as Reachy's in
+  [how_to_connect_to_reachy_robot.md](how_to_connect_to_reachy_robot.md). Never a password we set
+  ourselves, and never a Wi-Fi password.
