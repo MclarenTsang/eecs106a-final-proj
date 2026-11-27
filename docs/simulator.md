@@ -91,6 +91,28 @@ The `.npz` format is in [recording.py](../tools/recording.py). `tools/fit_params
 measures rates, limits, noise and delay from a recording, for
 [setup.md, "Measured numbers"](setup.md#5-measured-numbers).
 
+## Ablation
+
+What is each input to the pose estimate worth? `tools/ablation.py` runs ten seeds of `realistic`
+and `occlusion` for five cases and saves the figure below (about a minute):
+
+```bash
+python tools/ablation.py                                  # writes docs/img/ablation_sim.png
+python tools/ablation.py --seeds 2 --out /tmp/quick.png
+```
+
+![RMS estimate error per case and position error over time](img/ablation_sim.png)
+
+The robot drives on each ablated estimate, so a case also shows how many of the runs reached the
+goal. `run_sim.run` and `Stack` take `ekf_inputs='full'` (the default), `'odom'` (the first camera
+fix, then odometry alone) or `'camera'` (no odometry: each fix replaces the estimate). Both also
+turn scan matching off. The other cases use the existing switches `scan_matching=False` and
+`use_lidar=False`.
+
+With the camera alone the estimate freezes whenever a box hides the robot, and the robot drives on
+it, so those runs mostly do not reach the goal and their RMS is large. A run that does not reach
+the goal lasts until the 120 s timeout, so its RMS counts the whole time the robot sat still.
+
 ## What is modelled
 
 **Robot** ([robot.py](../src/eye_sim/eye_sim/robot.py)). Unicycle with TurtleBot3 Burger limits
