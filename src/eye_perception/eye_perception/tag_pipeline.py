@@ -58,7 +58,8 @@ class FrameResult:
 class TagPipeline:
 
     def __init__(self, cfg, robot_tags, anchor_tags, camera_pose_max_age=1.0,
-                 max_tilt=math.radians(20.0), pixel_noise=1.5, heading_noise=math.radians(2.0)):
+                 max_tilt=math.radians(20.0), pixel_noise=1.5, heading_noise=math.radians(2.0),
+                 max_camera_roll=math.radians(45.0)):
         self.cfg = cfg
         self.robot_tags = robot_tags
         self.anchor_tags = anchor_tags
@@ -72,6 +73,7 @@ class TagPipeline:
         self.max_tilt = max_tilt
         self.pixel_noise = pixel_noise
         self.heading_noise = heading_noise
+        self.max_camera_roll = max_camera_roll
         self.T_world_cam = None
         self.camera_stamp = None
 
@@ -91,10 +93,10 @@ class TagPipeline:
 
         anchors = []
         for i in found.keys() & self.anchor_tags.keys():
-            T = tag_pose(found[i], self.anchor_size, K, dist)
-            if T is not None:
-                anchors.append((T, self.anchor_tags[i], area_px(found[i])))
-        T_world_cam = camera_from_anchors(anchors)
+            cands = [T for T, _ in tag_poses(found[i], self.anchor_size, K, dist)]
+            if cands:
+                anchors.append((cands, self.anchor_tags[i], area_px(found[i])))
+        T_world_cam = camera_from_anchors(anchors, self.max_camera_roll)
         if T_world_cam is not None:
             self.T_world_cam, self.camera_stamp = T_world_cam, stamp
             out.camera = T_world_cam

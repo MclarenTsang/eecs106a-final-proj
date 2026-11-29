@@ -22,6 +22,7 @@ Parameters
   tags_file            path to tags.yaml (required)
   camera_pose_max_age  s; keep using the last camera pose this long with no anchor in view
   max_tilt_deg         reject robot solves tipped further than this (mirror-pose guard)
+  max_camera_roll_deg  reject anchor solves that roll the camera further than this (same guard)
   pixel_noise          px, heading_noise_deg: inputs to the stand-in fix covariance
   arena_width, arena_height   m; the grid covers exactly this, origin at the arena corner (2.0, 1.5)
   grid_resolution      m per cell (0.025)
@@ -61,7 +62,8 @@ class PerceptionNode(Node):
             camera_pose_max_age=self.declare_parameter('camera_pose_max_age', 1.0).value,
             max_tilt=math.radians(self.declare_parameter('max_tilt_deg', 20.0).value),
             pixel_noise=self.declare_parameter('pixel_noise', 1.5).value,
-            heading_noise=math.radians(self.declare_parameter('heading_noise_deg', 2.0).value))
+            heading_noise=math.radians(self.declare_parameter('heading_noise_deg', 2.0).value),
+            max_camera_roll=math.radians(self.declare_parameter('max_camera_roll_deg', 45.0).value))
         self.arena = (self.declare_parameter('arena_width', 2.0).value,
                       self.declare_parameter('arena_height', 1.5).value)
         self.resolution = self.declare_parameter('grid_resolution', 0.025).value
