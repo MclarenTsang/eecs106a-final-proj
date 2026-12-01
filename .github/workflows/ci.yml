@@ -42,9 +42,10 @@ jobs:
         run: |
           source /opt/ros/humble/setup.bash
           source install/setup.bash
+          export ROS_LOCALHOST_ONLY=1
           ros2 launch eye_bringup sim.launch.py scenario:=floor &
           sim_pid=$!
-          trap 'kill -INT "$sim_pid" 2>/dev/null || true' EXIT
-          timeout 45 ros2 topic echo /state --once
-          timeout 45 ros2 topic echo /costmap --once --field info
-          timeout 45 ros2 topic echo /cmd_vel --once
+          trap 'kill -TERM "$sim_pid" 2>/dev/null || true' EXIT
+          timeout 45 ros2 topic echo /state nav_msgs/msg/Odometry --once
+          timeout 45 ros2 topic echo /costmap nav_msgs/msg/OccupancyGrid --once --field info
+          timeout 45 ros2 topic echo /cmd_vel geometry_msgs/msg/Twist --once
