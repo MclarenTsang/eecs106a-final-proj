@@ -9,7 +9,8 @@ Made by `tools/run_sim.py --record FILE` or, from a ROS bag, by
 `tools/bag_to_recording.py`.
 
 Arrival time is when the message reached the laptop. A fix or grid also has a
-`stamp`, the time its image was captured, which is earlier (SPEC 6.3).
+`stamp`, the time its image was captured. Odometry and scan stamps use their
+acquisition time when present, and fall back to arrival time for older files.
 """
 import json
 from dataclasses import dataclass, field
@@ -18,8 +19,8 @@ import numpy as np
 
 STREAMS = {
     # name: per-item fields
-    'odom': ('pose', 'twist'),
-    'scan': ('ranges',),
+    'odom': ('pose', 'twist', 'stamp'),
+    'scan': ('ranges', 'stamp'),
     'fix': ('stamp', 'pose', 'cov'),
     'grid': ('stamp', 'data'),
     'cmd': ('cmd',),
@@ -34,6 +35,7 @@ class Recording:
     scan_angle_min: float = 0.0
     scan_angle_increment: float = None     # None: 2 pi / number of beams
     scan_range_min: float = 0.12
+    scan_range_max: float = 3.5
     grid_resolution: float = 0.025
     grid_origin: tuple = (0.0, 0.0)
 
@@ -47,6 +49,8 @@ class Recording:
         d['t'].append(float(t))
         d['seq'].append(self._seq)
         self._seq += 1
+        if stream in ('odom', 'scan'):
+            values.setdefault('stamp', t)
         for key in STREAMS[stream]:
             d[key].append(np.asarray(values[key]))
 
@@ -68,7 +72,7 @@ class Recording:
                     arrays[f'{name}.{key}'] = np.asarray(values)
         info = dict(meta=self.meta, scan_angle_min=self.scan_angle_min,
                     scan_angle_increment=self.scan_angle_increment,
-                    scan_range_min=self.scan_range_min,
+                    scan_range_min=self.scan_range_min, scan_range_max=self.scan_range_max,
                     grid_resolution=self.grid_resolution, grid_origin=list(self.grid_origin))
         arrays['info'] = np.array(json.dumps(info))
         np.savez_compressed(filename, **arrays)
@@ -80,6 +84,7 @@ class Recording:
             rec = cls(meta=info['meta'], scan_angle_min=info['scan_angle_min'],
                       scan_angle_increment=info['scan_angle_increment'],
                       scan_range_min=info['scan_range_min'],
+                      scan_range_max=info.get('scan_range_max', 3.5),
                       grid_resolution=info['grid_resolution'],
                       grid_origin=tuple(info['grid_origin']))
             for key in z.files:
@@ -87,6 +92,10 @@ class Recording:
                     continue
                 name, field_name = key.split('.', 1)
                 rec.data[name][field_name] = list(z[key])
+            for name in ('odom', 'scan'):
+                d = rec.data[name]
+                if not d['stamp']:
+                    d['stamp'] = list(d['t'])
             rec._seq = 1 + max((max(d['seq']) for d in rec.data.values() if d['seq']), default=-1)
         return rec
 

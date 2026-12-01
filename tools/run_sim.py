@@ -76,7 +76,8 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
     stack = Stack(cfg.goal, controller, robot_radius=cfg.robot.radius, use_lidar=use_lidar,
                   recovery=recovery, scan_matching=scan_matching, ekf_inputs=ekf_inputs)
     rec = Recording(meta=dict(source='simulator', scenario=scenario, seed=seed,
-                              controller=controller, scan_matching=scan_matching)) if record else None
+                              controller=controller, scan_matching=scan_matching,
+                              ekf_inputs=ekf_inputs)) if record else None
 
     cmd, next_control, reached_at = None, 0.0, None
     replans_seen, new_paths = 0, []          # when each new path came out of the planner
@@ -91,7 +92,8 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
             v_odom = out.odom.v
             stack.on_odom(out.odom.pose, out.odom.stamp)
             if rec is not None:
-                rec.add('odom', out.t, pose=out.odom.pose, twist=(out.odom.v, out.odom.w))
+                rec.add('odom', out.t, stamp=out.odom.stamp,
+                        pose=out.odom.pose, twist=(out.odom.v, out.odom.w))
                 rec.add('truth', out.t, pose=out.truth)
         for fix in out.fixes:
             if tracker:
@@ -101,7 +103,8 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
             if rec is not None:
                 rec.add('fix', out.t, stamp=fix.stamp, pose=fix.pose, cov=fix.cov)
         if out.scan is not None:
-            stack.on_scan(out.scan.ranges, range_min=cfg.lidar.range_min, stamp=out.t)
+            stack.on_scan(out.scan.ranges, range_min=cfg.lidar.range_min,
+                          range_max=cfg.lidar.range_max, stamp=out.t)
             if rec is not None:
                 rec.add('scan', out.t, ranges=out.scan.ranges)
         if out.grid is not None:
@@ -150,6 +153,7 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         rec.meta.update(scene)
         rec.grid_resolution = cfg.eye.grid_resolution
         rec.scan_range_min = cfg.lidar.range_min
+        rec.scan_range_max = cfg.lidar.range_max
     return dict(
         scenario=scenario, controller=controller, seed=seed,
         success=bool(reached_at is not None and final_error < SUCCESS_RADIUS

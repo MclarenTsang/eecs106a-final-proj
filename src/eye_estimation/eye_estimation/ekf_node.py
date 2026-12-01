@@ -114,7 +114,7 @@ class EkfNode(Node):
         _, points, resolution = before[-1]
         pose, cov, _ = match(msg.ranges, start[0], points, resolution, msg.range_min, msg.angle_min,
                              msg.angle_increment)
-        if pose is not None and not self.ekf.update(pose, cov, stamp):
+        if pose is not None and not self.ekf.update(pose, cov, stamp, allow_reset=False):
             self.get_logger().info('scan match gated out', throttle_duration_sec=5.0)
 
     def publish(self, odom_msg, odom):

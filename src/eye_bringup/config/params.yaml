@@ -27,6 +27,7 @@ controller_node:
     alpha_max: 5.0            # rad/s^2
     v_reverse: 0.08           # m/s, only used to back away during recovery
     use_lidar: true
+    scan_timeout: 0.5        # stop when scans are missing or stale
     stop_distance: 0.20       # LiDAR range straight ahead at which the robot stops
     slow_distance: 0.50       # ...and at which it starts to slow down
     recovery: true            # back away and replan when the LiDAR stop holds the robot still

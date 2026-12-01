@@ -167,7 +167,7 @@ def resample(points, spacing):
     return out
 
 
-def plan(grid, blocked, cost, start_xy, goal_xy):
+def plan(grid, blocked, cost, start_xy, goal_xy, *, unknown=None):
     """World-coordinate wrapper. Returns (cells, points) or (None, None).
 
     The exact start and goal replace the first and last cell centres, so the
@@ -181,7 +181,26 @@ def plan(grid, blocked, cost, start_xy, goal_xy):
     goal = grid.to_cell(*goal_xy)
     if not grid.inside(*start) or not grid.inside(*goal):
         return None, None
-    cells = astar(blocked, cost, start, goal)
+    if unknown is None:
+        cells = astar(blocked, cost, start, goal)
+    else:
+        if unknown[start[1], start[0]]:
+            return None, None
+        known_blocked = blocked | unknown
+        cells = None if unknown[goal[1], goal[0]] else astar(known_blocked, cost, start, goal)
+        if cells is None:
+            # Follow the permissive route only as far as it remains observed.
+            route = astar(blocked, cost, start, goal)
+            if route is None or known_blocked[route[0][1], route[0][0]]:
+                return None, None
+            cells = [route[0]]
+            for cell in route[1:]:
+                if not line_clear(known_blocked, cells[-1], cell):
+                    break
+                cells.append(cell)
+            if len(cells) == 1:
+                return None, None
+        blocked = known_blocked
     if cells is None:
         return None, None
     corners = shortcut(cells, blocked, cost)

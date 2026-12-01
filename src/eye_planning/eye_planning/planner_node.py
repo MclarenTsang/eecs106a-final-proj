@@ -28,7 +28,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 
 from eye_planning.astar import plan, replan_due
-from eye_planning.costmap import UNKNOWN, Grid, LidarMap, build_cost, mark, remember
+from eye_planning.costmap import Grid, LidarMap, build_cost, mark, remember, unknown_cells
 
 
 class PlannerNode(Node):
@@ -40,6 +40,8 @@ class PlannerNode(Node):
         self.k = self.declare_parameter('k', 3.0).value
         self.lam = self.declare_parameter('lam', 0.08).value
         self.use_lidar = self.declare_parameter('use_lidar', True).value
+        self.require_clearance = self.declare_parameter('require_lidar_clearance', False).value
+        self.unknown = None
         self.memory = self.grid = self.blocked = self.cost = self.marks = None
         self.lidar = self.last_grid = None
         self.xy = self.yaw = self.goal = self.cells = self.points = None
@@ -82,7 +84,8 @@ class PlannerNode(Node):
 
     def on_scan(self, msg):
         """Add the scan to the LiDAR map at the latest /state (LiDAR offset 0) and re-plan on it."""
-        if self.lidar is None or self.xy is None:
+        if (self.lidar is None or self.xy is None or not msg.ranges or
+                not math.isfinite(msg.angle_increment) or not msg.angle_increment):
             return
         self.lidar.update((*self.xy, self.yaw), np.asarray(msg.ranges, dtype=float),
                           msg.angle_increment, msg.range_min, msg.range_max, msg.angle_min)
@@ -92,12 +95,19 @@ class PlannerNode(Node):
     def update_costmap(self):
         self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
                                              self.k, self.lam, extra=self.marks, lidar=self.lidar)
+        unknown = unknown_cells(self.grid, self.lidar) if self.require_clearance else None
+        seen_changed = self.require_clearance and not np.array_equal(self.unknown, unknown)
+        self.unknown = unknown
         self.publish_costmap(self.last_grid)
         if self.cells is None:
             self.replan('no path yet')
             return
-        due, self.strikes = replan_due(self.grid, self.blocked, self.points, self.xy, self.strikes)
-        if due:
+        blocked = self.blocked if self.unknown is None else self.blocked | self.unknown
+        due, self.strikes = replan_due(self.grid, blocked, self.points, self.xy, self.strikes)
+        if (seen_changed and math.dist(self.xy, self.points[-1]) < 0.12 and
+                math.dist(self.points[-1], self.goal) > self.grid.resolution):
+            self.replan('new observations near the end of the known route')
+        elif due:
             self.replan('path blocked')
 
     def on_replan_request(self, msg):
@@ -114,7 +124,8 @@ class PlannerNode(Node):
     def replan(self, why):
         if self.grid is None or self.xy is None or self.goal is None:
             return
-        self.cells, points = plan(self.grid, self.blocked, self.cost, self.xy, self.goal)
+        self.cells, points = plan(self.grid, self.blocked, self.cost, self.xy, self.goal,
+                                  unknown=self.unknown)
         self.points, self.strikes = points, 0
         msg = Path()
         msg.header.frame_id = self.frame
@@ -141,7 +152,7 @@ class PlannerNode(Node):
 
     def publish_costmap(self, source):
         out = np.clip((self.cost - 1.0) * 20.0, 0, 99).astype(np.int8)
-        out[self.grid.data == UNKNOWN] = -1
+        out[unknown_cells(self.grid, self.lidar)] = -1
         out[self.blocked] = 100
         msg = OccupancyGrid()
         msg.header = source.header

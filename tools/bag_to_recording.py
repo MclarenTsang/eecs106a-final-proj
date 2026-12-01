@@ -63,6 +63,11 @@ def convert(bag_dir):
     return convert_messages(read_bag(bag_dir), source=f'bag {name}')
 
 
+def capture_seconds(msg, origin, arrival):
+    stamp = seconds(msg.header.stamp)
+    return stamp - origin if stamp else arrival
+
+
 def convert_messages(messages, source='bag'):
     """Build a Recording from (topic, message, receive time in ns). No ROS needed."""
     rec = Recording(meta=dict(source=source))
@@ -77,7 +82,8 @@ def convert_messages(messages, source='bag'):
 
         if topic == '/odom':
             p = msg.pose.pose
-            rec.add('odom', t, pose=(p.position.x, p.position.y, yaw(p.orientation)),
+            rec.add('odom', t, stamp=capture_seconds(msg, t0, t),
+                    pose=(p.position.x, p.position.y, yaw(p.orientation)),
                     twist=(msg.twist.twist.linear.x, msg.twist.twist.angular.z))
         elif topic == '/sim/ground_truth':
             p = msg.pose.pose
@@ -87,11 +93,12 @@ def convert_messages(messages, source='bag'):
                 rec.scan_angle_min = float(msg.angle_min)
                 rec.scan_angle_increment = float(msg.angle_increment)
                 rec.scan_range_min = float(msg.range_min)
+                rec.scan_range_max = float(msg.range_max)
                 scan_set = True
             r = np.asarray(msg.ranges, dtype=np.float32)
             # Drivers report "no return" as 0, nan or inf. The stack wants inf.
             r[~np.isfinite(r) | (r < msg.range_min) | (r > msg.range_max)] = np.inf
-            rec.add('scan', t, ranges=r)
+            rec.add('scan', t, ranges=r, stamp=capture_seconds(msg, t0, t))
         elif topic == '/eye/robot_fix':
             p = msg.pose.pose
             c = np.asarray(msg.pose.covariance).reshape(6, 6)[np.ix_((0, 1, 5), (0, 1, 5))]

@@ -18,6 +18,7 @@ runs odometry only: the EKF starts at the first odometry pose, so `world` is
 the odometry frame.
 """
 import argparse
+import csv
 import math
 import os
 import sys
@@ -35,7 +36,7 @@ ODOM_ONLY_COV = np.diag([1e-6, 1e-6, 1e-6])
 
 
 def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radius=0.105,
-           use_lidar=True, scan_matching=None):
+           use_lidar=True, scan_matching=None, ekf_inputs=None):
     """Feed a Recording through a Stack. Returns a result dict shaped like run_sim.run()'s.
 
     `scan_matching` None: as the recording was made (run_sim stores it), else the Stack default.
@@ -45,9 +46,14 @@ def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radiu
         goal = meta['goal']
     if scan_matching is None:
         scan_matching = meta.get('scan_matching', SCAN_MATCHING)
+    ekf_inputs = ekf_inputs or meta.get('ekf_inputs', 'full')
+    no_camera = rec.count('fix') == 0
+    if no_camera and ekf_inputs == 'camera':
+        raise ValueError('camera-only replay requires recorded camera fixes')
+    if no_camera:
+        ekf_inputs = 'odom'
     stack = Stack(goal, controller, robot_radius=robot_radius, recovery=recovery,
-                  use_lidar=use_lidar, scan_matching=scan_matching)
-    odom_only = rec.count('fix') == 0
+                  use_lidar=use_lidar, scan_matching=scan_matching, ekf_inputs=ekf_inputs)
     log = dict(t=[], est=[], truth=[], fixes=[], cmd_t=[], cmd=[], track_err=[])
 
     events = list(rec.events())
@@ -56,15 +62,15 @@ def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radiu
     next_control = events[0][0]
     for i, (t, stream, item) in enumerate(events):
         if stream == 'odom':
-            if odom_only and not stack.ekf.ready:
+            if no_camera and not stack.ekf.ready:
                 stack.ekf.reset(item['pose'], ODOM_ONLY_COV)
-            stack.on_odom(item['pose'], t)
+            stack.on_odom(item['pose'], float(item['stamp']))
         elif stream == 'fix':
             log['fixes'].append(np.asarray(item['pose'])[:2])
             stack.on_fix(item['pose'], item['cov'], float(item['stamp']))
         elif stream == 'scan':
             stack.on_scan(item['ranges'], rec.scan_angle_min, rec.scan_angle_increment,
-                          rec.scan_range_min, stamp=t)
+                          rec.scan_range_min, rec.scan_range_max, stamp=float(item['stamp']))
         elif stream == 'grid':
             stack.on_grid(item['data'], rec.grid_resolution, rec.grid_origin)
 
@@ -94,9 +100,9 @@ def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radiu
     return dict(
         scene=scene, log=log, path=stack.points, grid=stack.grid, stack=stack,
         marks=marked_points(stack) if stack.grid is not None else None,
-        success=None, time=duration, est_rms=est_rms, odom_only=odom_only,
+        success=None, time=duration, est_rms=est_rms, odom_only=ekf_inputs == 'odom',
         replans=stack.replans, fixes_used=stack.accepted, fixes_gated=stack.rejected,
-        status='odometry only' if odom_only else 'replayed',
+        status={'odom': 'odometry only', 'camera': 'camera only', 'full': 'replayed'}[ekf_inputs],
         title=f"replay ({meta.get('source', 'recording')}"
               f"{', ' + meta['scenario'] if 'scenario' in meta else ''}) / {controller}",
     )
@@ -114,6 +120,22 @@ def compare_commands(rec, result):
     return np.sqrt(np.mean((c_new - at) ** 2, axis=0))
 
 
+def checkpoint_rms(log, filename):
+    """Measure RMS position error at CSV checkpoints t,x,y in recording seconds/metres."""
+    with open(filename, newline='', encoding='utf-8-sig') as handle:
+        rows = [(float(row['t']), float(row['x']), float(row['y']))
+                for row in csv.DictReader(handle)]
+    if not rows or not np.all(np.isfinite(rows)):
+        raise ValueError('checkpoints must contain finite t,x,y measurements')
+    t, x, y = np.asarray(rows).T
+    timeline = np.asarray(log['t'])
+    if not len(timeline) or np.any((t < timeline[0]) | (t > timeline[-1])):
+        raise ValueError('every checkpoint must be within the estimated part of the recording')
+    est = np.asarray(log['est'])
+    error = (np.interp(t, timeline, est[:, 0]) - x) ** 2 + (np.interp(t, timeline, est[:, 1]) - y) ** 2
+    return float(np.sqrt(error.mean())), len(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('recording', help='.npz from run_sim.py --record or bag_to_recording.py')
@@ -122,14 +144,18 @@ def main():
                         help="goal in world (default: the recording's)")
     parser.add_argument('--no-recovery', action='store_true')
     parser.add_argument('--no-lidar', action='store_true')
+    parser.add_argument('--ekf-inputs', choices=['full', 'odom', 'camera'],
+                        help='use all sensors, odometry after the first fix, or camera fixes only')
     parser.add_argument('--scan-matching', action=argparse.BooleanOptionalAction,
                         help="default: as the recording was made")
     parser.add_argument('--plot', metavar='FILE', help='save the run_sim picture of the replay')
+    parser.add_argument('--checkpoints', metavar='CSV', help='measured t,x,y points to score')
     args = parser.parse_args()
 
     rec = Recording.load(args.recording)
     result = replay(rec, args.controller, args.goal, recovery=not args.no_recovery,
-                    use_lidar=not args.no_lidar, scan_matching=args.scan_matching)
+                    use_lidar=not args.no_lidar, scan_matching=args.scan_matching,
+                    ekf_inputs=args.ekf_inputs)
     counts = ', '.join(f'{rec.count(s)} {s}' for s in ('odom', 'scan', 'fix', 'grid', 'cmd'))
     print(f"{args.recording}: {result['time']:.1f} s, {counts}")
     if result['odom_only']:
@@ -141,6 +167,12 @@ def main():
     if diff is not None:
         print(f'replayed vs recorded commands: RMS difference v {diff[0]:.3f} m/s, '
               f'w {diff[1]:.3f} rad/s')
+    if args.checkpoints:
+        try:
+            error, count = checkpoint_rms(result['log'], args.checkpoints)
+        except (ValueError, KeyError, OSError) as exc:
+            parser.error(str(exc))
+        print(f'checkpoint RMS position error: {error * 100:.2f} cm ({count} points)')
     if args.plot:
         save_plot(result, args.plot)
         print(f'saved {args.plot}')

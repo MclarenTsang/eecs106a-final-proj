@@ -86,3 +86,11 @@ Shared values live in [src/eye_bringup/config/params.yaml](../src/eye_bringup/co
 Tag IDs, sizes and positions live in
 [src/eye_perception/config/tags.yaml](../src/eye_perception/config/tags.yaml). The tag layout there
 is a placeholder until the tags are stuck on and measured.
+
+
+### Reachy head telemetry
+
+The ROS TCP client publishes `/eye/head_yaw` as `geometry_msgs/Vector3Stamped`. Its `vector.z`
+holds the SDK head yaw in radians relative to the Reachy base. The header matches the image
+stamp and optical frame ID. With a measured Reachy pan pivot and a recent anchor observation,
+perception uses this yaw to bridge a short anchor dropout. The fallback assumes a fixed pan pivot and constant camera pitch and roll.

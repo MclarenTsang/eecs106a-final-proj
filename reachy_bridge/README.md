@@ -2,7 +2,7 @@
 
 Gets Reachy Mini's camera into ROS and ROS's head commands into Reachy. Owner: workstream A.
 
-**Status: skeleton.** Tested against the robot from a Windows laptop on 2026-11-22 (robot daemon
+**Hardware connection notes.** Tested against the robot from a Windows laptop on 2026-11-22 (robot daemon
 1.3.0, SDK 1.3.0):
 - From the laptop: connecting by IP and reading the head pose work.
 - **Camera, end to end:** `bridge.py` running on the robot, with `view_camera.py` in WSL, shows the
@@ -18,7 +18,8 @@ Both are tested with fakes only. See [Frame rate and clock](#frame-rate-and-cloc
 ## Why it is not a ROS package
 
 ROS 2 Humble runs on Python 3.10. The Reachy Mini SDK needs a newer Python. So the SDK lives in its
-own process and talks to ROS over a local TCP socket. `COLCON_IGNORE` keeps colcon out of this folder.
+own process and talks to ROS over a TCP socket. Colcon installs the shared protocol module from
+this directory. The robot still runs the SDK separately.
 
 ```
 Reachy Mini SDK  <->  bridge.py (Python 3.11+)  <== TCP 8106 ==>  ROS node (Python 3.10)  <->  topics
@@ -70,7 +71,7 @@ half the quickest round trip. `view_camera.py` prints it with the true frame age
     14.6 fps | robot clock -7.512 s (±4 ms) | frame age 182 ms
 
 The frame age is the capture-to-laptop delay workstream C needs (SPEC 6.3). The ROS node that
-publishes `/image_raw` (still to write) should stamp each image with
+publishes `/image_raw` and stamps each image with
 `sync.to_local(header['stamp'])`, so the EKF never sees the robot's clock. Fixing the robot's own
 clock (NTP or chrony on the robot) is still worth doing, but the stamps no longer depend on it.
 
@@ -156,13 +157,16 @@ will need mirrored networking. That isn't written up or tested yet.
 If the robot is updated past 1.3.0, redo step 2 with the new pin. Step 3 may then be unnecessary,
 since newer SDKs bring their own GStreamer.
 
-## Still to do
+## ROS client
 
-1. Run `bridge.py` on the robot and fix every line marked `CHECK`. Read the stats line and tune
-   `--encoders` / `--quality` (see the table above).
-2. Write the ROS side: a node that connects to the socket, publishes `/image_raw` and `/camera_info`
-   with the frame's capture time, converted with `ClockSync.to_local`, as the header stamp, and
-   forwards `/eye/head_cmd` to the bridge.
-3. Calibrate the camera (Lab 4 method) and fill in `/camera_info`.
-4. Report the frame age from `view_camera.py` to workstream C. Filming a clock checks it, since the
-   frame age only counts from when the bridge stamped the frame.
+Copy the whole reachy_bridge directory to the robot so the shared protocol package is available.
+Start the bridge on Reachy and run the base-station launch command in
+[Hardware bring-up](../docs/setup.md#4-the-real-robots). The ROS client uses the shared socket
+protocol, estimates the clock offset, publishes `/image_raw` with matching `/camera_info` and
+`/eye/head_yaw`, and relays `/eye/head_cmd`. Supply the measured camera YAML at the same
+resolution as the bridge output. A frame with a different resolution is dropped.
+
+The frame timestamp comes from the bridge's camera read. Clock sync corrects the machine
+offset. A recorded clock is still needed to measure buffering between exposure and read.
+Verify sustained frame rate, timestamp age, and the positive yaw direction on the robot.
+Test small head turns before checking combined body and head motion.

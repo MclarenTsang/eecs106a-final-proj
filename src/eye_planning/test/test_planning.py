@@ -383,3 +383,21 @@ def test_lidar_forgets_a_hit_that_nothing_sees_again():
     for _ in range(60):                                           # then no beam reaches that cell
         lidar.update(pose, np.full(360, np.nan), BEAMS, 0.12, 3.5)
     assert not lidar.occupied()[ahead]
+
+
+
+def test_lidar_clearing_advances_known_space_route():
+    from eye_planning.costmap import LidarMap, unknown_cells
+
+    grid = Grid(np.zeros((20, 24), dtype=np.int8), 0.1)
+    grid.data[:, 9:] = -1
+    lidar = LidarMap(grid.data.shape, grid.resolution)
+    blocked, cost = build_cost(grid, lidar=lidar)
+    start, goal = (0.45, 1.05), (1.85, 1.05)
+    _, route = plan(grid, blocked, cost, start, goal, unknown=unknown_cells(grid, lidar))
+    assert route[-1][0] < 0.9
+    lidar.logodds[7:14, 8:21] = -3
+    blocked, cost = build_cost(grid, lidar=lidar)
+    assert cost[10, 12] == 1.0
+    _, route = plan(grid, blocked, cost, start, goal, unknown=unknown_cells(grid, lidar))
+    assert route[-1] == goal

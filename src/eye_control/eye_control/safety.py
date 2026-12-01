@@ -29,7 +29,7 @@ def clearance(ranges, direction=0.0, cone=math.radians(30.0), range_min=0.12,
     ranges = np.asarray(ranges, dtype=float)
     off = beam_angles(len(ranges), angle_min, angle_increment) - direction
     off = (off + math.pi) % (2 * math.pi) - math.pi
-    valid = (np.abs(off) <= cone) & np.isfinite(ranges) & (ranges > range_min)
+    valid = (np.abs(off) <= cone) & np.isfinite(ranges) & (ranges >= range_min)
     return float(ranges[valid].min()) if valid.any() else math.inf
 
 

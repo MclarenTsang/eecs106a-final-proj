@@ -3,10 +3,8 @@
 Layers: the eye's obstacle grid (remembered between frames) and, when given one, LidarMap, a
 log-odds map built from /scan at the fused pose. Both are inflated by the robot radius.
 
-Still to do (workstream D, see SPEC 6.5 and 6.8):
-  TODO unknown cells should only be passable once the LiDAR has cleared them (SPEC 6.5). Not
-       done: it leaves the robot with no route to a goal it has not seen yet, so it needs
-       frontier replanning first (issue #17). Unknown cells stay passable.
+Unknown cells cost more until LiDAR clears them. The planner can also require
+observed free space and approach the frontier in stages.
 """
 import math
 from dataclasses import dataclass
@@ -151,6 +149,11 @@ def mark(marks, grid, points):
     return marks
 
 
+def unknown_cells(grid, lidar=None):
+    unknown = grid.data == UNKNOWN
+    return unknown if lidar is None else unknown & ~lidar.free()
+
+
 def build_cost(grid, robot_radius=0.105, margin=0.075, k=3.0, lam=0.08, unknown_cost=2.0,
                extra=None, lidar=None):
     """Returns (blocked, cost): where the robot centre may not go, and the price of each other cell.
@@ -183,5 +186,5 @@ def build_cost(grid, robot_radius=0.105, margin=0.075, k=3.0, lam=0.08, unknown_
         outer = inflate(inner, 1.0 if step % 2 else 1.5, border=False)
         cost[outer & ~inner] = 1.0 + k * math.exp(-step * grid.resolution / lam)
         inner = outer
-    cost[grid.data == UNKNOWN] *= unknown_cost
+    cost[unknown_cells(grid, lidar)] *= unknown_cost
     return blocked, cost

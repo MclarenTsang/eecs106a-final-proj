@@ -1,0 +1,50 @@
+name: Navigation checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: python -m pip install numpy matplotlib pytest opencv-contrib-python pyyaml
+      - run: python -m pytest -q
+
+  ros-humble:
+    runs-on: ubuntu-22.04
+    container: ros:humble-ros-base
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ROS dependencies
+        run: |
+          apt-get update
+          rosdep update --rosdistro humble
+          rosdep install --from-paths src reachy_bridge --ignore-src --rosdistro humble -y
+      - name: Build and check installed launch files
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon build --symlink-install
+          source install/setup.bash
+          python3 -c 'import eye_bringup.reachy_bridge_node'
+          ros2 launch eye_bringup robot.launch.py --show-args
+      - name: Run the simulated ROS graph
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          ros2 launch eye_bringup sim.launch.py scenario:=floor &
+          sim_pid=$!
+          trap 'kill -INT "$sim_pid" 2>/dev/null || true' EXIT
+          timeout 45 ros2 topic echo /state --once
+          timeout 45 ros2 topic echo /costmap --once --field info
+          timeout 45 ros2 topic echo /cmd_vel --once

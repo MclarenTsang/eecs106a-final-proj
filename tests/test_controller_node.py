@@ -144,3 +144,25 @@ def test_stuck_robot_backs_off_and_sends_a_replan_request(make):
 
     node.subs['/plan'](fake_ros.path([(pose[0], pose[1]), (pose[0], 1.0)]))
     assert node.recovery.state == 'tracking'
+
+
+
+def test_requires_fresh_lidar_when_lidar_is_enabled(make):
+    node, clock = make(recovery=False)
+    node.subs['/plan'](fake_ros.path([(0., 0.), (2., 0.)]))
+
+    def tick():
+        node.subs['/state'](fake_ros.odometry(0., 0., 0.))
+        node.timers[0]()
+        clock.t += DT
+        return node.pubs['/cmd_vel'].last.linear.x
+
+    assert tick() == 0.0
+    node.subs['/scan'](fake_ros.scan([math.nan] * len(CLEAR)))
+    assert tick() == 0.0
+    node.subs['/scan'](fake_ros.scan(CLEAR))
+    assert tick() > 0.0
+    clock.t += 0.6
+    assert all(tick() == 0.0 for _ in range(5))
+    node.subs['/scan'](fake_ros.scan(CLEAR))
+    assert tick() > 0.0

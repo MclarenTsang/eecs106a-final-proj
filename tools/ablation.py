@@ -127,11 +127,14 @@ def save_figure(rows, scenarios, filename):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--seeds', type=int, default=10, help='seeds 0..N-1 per scenario and case')
+    parser.add_argument('--workers', type=int, default=4, help='parallel simulation workers')
     parser.add_argument('--out', default=os.path.join(run_sim.ROOT, 'docs', 'img',
                                                       'ablation_sim.png'))
     args = parser.parse_args()
 
-    rows = run_all(SCENARIOS, range(args.seeds))
+    if args.seeds < 1 or args.workers < 1:
+        parser.error('seeds and workers must be positive')
+    rows = run_all(SCENARIOS, range(args.seeds), workers=args.workers)
     print_table(rows, SCENARIOS)
     save_figure(rows, SCENARIOS, args.out)
     print(f'saved {args.out}')

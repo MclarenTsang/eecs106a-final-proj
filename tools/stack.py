@@ -169,7 +169,7 @@ class Stack:
                              lidar.resolution, range_min, angle_min, angle_increment)
         if pose is None:
             self.scans_unmatched += 1
-        elif self.ekf.update(pose, cov, stamp):
+        elif self.ekf.update(pose, cov, stamp, allow_reset=False):
             self.scans_used += 1
         else:
             self.scans_gated += 1

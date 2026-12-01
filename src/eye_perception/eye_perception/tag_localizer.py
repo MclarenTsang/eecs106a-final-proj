@@ -6,15 +6,13 @@ which maps points in frame b into frame a (same convention as the labs).
 ArUco tag frame: x to the right and y up when you read the tag, z out of the
 face toward the viewer.
 
-BASELINE (B2): the camera pose averages every visible anchor, weighted by pixel
-area. The robot fix comes from the single biggest robot tag whose solve leaves
-the robot upright. Tested on synthetic images (test_tag_detector.py,
+BASELINE (B2): the camera pose averages every visible anchor whose solve leaves
+the camera upright, weighted by pixel area. The robot fix comes from the single
+biggest robot tag whose solve leaves the robot upright. Tested on synthetic images (test_tag_detector.py,
 test_tag_pipeline.py); not yet on real ones.
 
-Still to do (workstream B, see SPEC 6.2):
-  TODO B4: fuse every visible robot tag (weight by pixel size), not just the biggest.
-  TODO B4: a covariance from the actual measurement. fix_covariance() is the
-       simulator's model, used as a stand-in until then.
+The largest valid tag seeds the joint floor-plane fit in tag_pipeline.py.
+fix_covariance() supplies a fallback when that fit is poorly conditioned.
 """
 import math
 
@@ -95,17 +93,38 @@ def mean_transform(transforms, weights):
     return make_T(R, t)
 
 
-def camera_from_anchors(seen):
+def camera_roll(T_world_cam):
+    """Roll of the camera about its view axis (rad): 0 when world up is straight up in the
+    image, pi when the camera is upside down. T_world_cam is in the OpenCV optical frame."""
+    up_x, up_y = T_world_cam[2, 0], T_world_cam[2, 1]       # world z along the image's x and y
+    return math.atan2(up_x, -up_y)
+
+
+def camera_from_anchors(seen, max_roll=math.radians(45.0)):
     """Camera pose in W from every anchor in view.
 
-    seen  list of (T_cam_tag, T_world_tag, weight); weight = the tag's pixel area works well,
-          because a bigger tag in the image gives a better solve.
-    Returns T_world_cam, or None if `seen` is empty.
+    seen      list of (candidates, T_world_tag, weight). candidates is one T_cam_tag or a list
+              of them, best first (tag_detector.tag_poses). weight = the tag's pixel area works
+              well, because a bigger tag in the image gives a better solve.
+    max_roll  reject solves that roll the camera further than this. A small or far floor tag
+              can solve to its mirror pose (the planar PnP ambiguity), which shows up as an
+              upside-down camera, so the next candidate gets a turn. Reachy's camera stays
+              level, so a big roll is never real.
+    Returns T_world_cam, or None if no anchor gives an upright camera.
     """
-    if not seen:
+    poses, weights = [], []
+    for candidates, T_world_tag, weight in seen:
+        if isinstance(candidates, np.ndarray) and candidates.shape == (4, 4):
+            candidates = [candidates]
+        for T_cam_tag in candidates:
+            T = camera_from_anchor(T_cam_tag, T_world_tag)
+            if abs(camera_roll(T)) <= max_roll:
+                poses.append(T)
+                weights.append(weight)
+                break
+    if not poses:
         return None
-    return mean_transform([camera_from_anchor(Tc, Tw) for Tc, Tw, _ in seen],
-                          [w for _, _, w in seen])
+    return mean_transform(poses, weights)
 
 
 def best_robot_fix(T_world_cam, seen, max_tilt=math.radians(20.0)):

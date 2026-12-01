@@ -10,7 +10,7 @@ Publishes    /cmd_vel (Twist)    never above the speed and acceleration limits
                                  sent after a recovery: the LiDAR hits the robot was stuck
                                  in front of. The planner keeps out of them and replans.
 
-The robot stops if the pose goes stale, if there is no path, or at the goal.
+The robot stops if the pose or required LiDAR gets stale, if there is no path, or at the goal.
 If the LiDAR stop holds it still for a few seconds it backs away and asks for
 a new path (recovery.py).
 """
@@ -28,8 +28,8 @@ from sensor_msgs.msg import LaserScan
 
 from eye_control.controllers import CONTROLLERS, Limits
 from eye_control.recovery import Recovery, RecoveryParams
-from eye_control.safety import (CommandLimiter, clearance, forward_clearance, lidar_points,
-                                speed_scale)
+from eye_control.safety import (CommandLimiter, beam_angles, clearance, forward_clearance,
+                                lidar_points, speed_scale)
 
 CONTROL_PERIOD = 0.05              # s
 STATE_TIMEOUT = 0.5                # s without a pose before the robot stops
@@ -59,6 +59,8 @@ class ControllerNode(Node):
         self.pose = None
         self.pose_time = 0.0
         self.scan = None
+        self.scan_time = None
+        self.scan_timeout = self.declare_parameter('scan_timeout', 0.5).value
         self.scale = 1.0
         self.rear = math.inf
         self.arrived = False
@@ -88,17 +90,32 @@ class ControllerNode(Node):
     def on_scan(self, msg):
         if not self.use_lidar:
             return
+        if (not msg.ranges or not math.isfinite(msg.angle_min) or
+                not math.isfinite(msg.angle_increment) or not msg.angle_increment):
+            self.scan_time = None
+            return
+        ranges = np.asarray(msg.ranges, dtype=float)
+        angles = np.abs(beam_angles(len(ranges), msg.angle_min, msg.angle_increment))
+        valid = np.isposinf(ranges) | (np.isfinite(ranges) & (ranges >= msg.range_min))
+        cone = math.radians(30)
+        if not np.any(valid & (angles <= cone)):
+            self.scan_time = None
+            return
         self.scan = msg
+        self.scan_time = time.monotonic()
         geometry = dict(range_min=msg.range_min, angle_min=msg.angle_min,
                         angle_increment=msg.angle_increment)
         self.scale = speed_scale(forward_clearance(msg.ranges, **geometry),
                                  self.stop_dist, self.slow_dist)
-        self.rear = clearance(msg.ranges, math.pi, **geometry)
+        rear_seen = np.any(valid & (angles >= math.pi - cone))
+        self.rear = clearance(msg.ranges, math.pi, **geometry) if rear_seen else 0.0
 
     def tick(self):
         v = w = 0.0                                     # zeros = stop
-        fresh = self.pose is not None and time.monotonic() - self.pose_time < STATE_TIMEOUT
-        if fresh and self.ctrl.path is not None:
+        now = time.monotonic()
+        pose_fresh = self.pose is not None and now - self.pose_time < STATE_TIMEOUT
+        scan_fresh = self.scan_time is not None and now - self.scan_time < self.scan_timeout
+        if pose_fresh and (scan_fresh or not self.use_lidar) and self.ctrl.path is not None:
             v, w, done = self.ctrl.compute(self.pose, self.scale)
             if done:
                 if not self.arrived:

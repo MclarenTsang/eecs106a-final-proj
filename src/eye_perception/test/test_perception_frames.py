@@ -147,3 +147,45 @@ def test_box_tags_need_a_camera_pose(setup):
     boxes = load_tags(TAGS)[3]
     r = pipe.process(box_frame(cfg, anchor_tags, boxes, anchor=False), 1.0, K)
     assert r.boxes == {} and r.unknown == set() and r.ids == {20}
+
+
+
+def test_joint_fit_uses_corners_from_two_tags():
+    import cv2
+    from eye_perception.tag_detector import object_points
+    from eye_perception.tag_localizer import inv_T, robot_tag_transform
+    from eye_perception.tag_pipeline import fit_floor_pose
+
+    K = camera_matrix()
+    T_world_cam = look_at([0.4, -1.0, 0.8], [0.6, 0.6, 0.0])
+    expected = np.array([0.6, 0.6, 1.1])
+    world_robot = make_T(rot_z(expected[2]), [*expected[:2], 0.0])
+    view = inv_T(T_world_cam) @ world_robot
+    size = 0.08
+    tags = []
+    for side in ['right', 'top']:
+        robot_tag = robot_tag_transform(side, 0.05, 0.25)
+        camera_tag = view @ robot_tag
+        rvec, _ = cv2.Rodrigues(camera_tag[:3, :3])
+        corners, _ = cv2.projectPoints(object_points(size), rvec, camera_tag[:3, 3], K, None)
+        tags.append((robot_tag, corners.reshape(4, 2)))
+    seed = expected + [0.04, -0.025, -0.12]
+    pose, cov = fit_floor_pose(seed, T_world_cam, tags, size, K, None, 1.5, 0.03)
+    assert np.allclose(pose, expected, atol=1e-6)
+    assert np.all(np.linalg.eigvalsh(cov) > 0)
+
+
+def test_moving_camera_uses_recent_yaw_about_measured_pivot():
+    from eye_perception.tag_pipeline import TagPipeline
+
+    pipeline = TagPipeline({'dictionary': 'DICT_5X5_250', 'robot_tag_size': 0.08,
+                            'anchor_tag_size': 0.15, 'robot_tags': {}},
+                           {}, {}, moving_camera=True, pan_pivot=[0.4, -0.6])
+    pipeline.T_world_cam = make_T(np.eye(3), [0.5, -0.6, 0.75])
+    pipeline.camera_stamp = 10.0
+    pipeline.anchor_yaw = 0.0
+    assert pipeline.camera_pose(10.4) is None
+    turned = pipeline.camera_pose(10.4, np.pi / 2)
+    assert np.allclose(turned[:3, 3], [0.4, -0.5, 0.75])
+    assert np.allclose(turned[:3, :3], rot_z(np.pi / 2))
+    assert pipeline.camera_pose(11.1, np.pi / 2) is None
