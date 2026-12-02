@@ -60,23 +60,22 @@ The planner also integrates individual scans into the LiDAR layer. Recovery mark
 python tools/compare_controllers.py           # 10 seeds x 6 scenarios x 2 controllers, about a minute
 ```
 
-Historical simulator comparison before the localization watchdog and camera-layout changes, with 10 seeds per scenario. Rerun the command above to measure the current revision.
+Simulator comparison with the localization watchdog enabled and ten seeds per scenario.
+Both controllers reached the goal in all five nominal scenarios. In the low-camera scenario,
+both stopped when the robot tag remained occluded.
 
 | | Pure pursuit | Feedback linearization |
 |---|---|---|
-| Reached the goal | 60/60 | 60/60 |
-| Path error, RMS | 2.0 cm | 1.5 cm |
-| Worst path error (replan scenario) | 8.7 cm | 4.0 cm |
-| Time to goal | 27.0 s | 28.5 s |
-| Turn-rate change, RMS (smoothness) | 1.07 rad/s² | 2.59 rad/s² |
+| Reached the goal | 50/60 | 50/60 |
+| Path error, RMS | 2.2 cm | 0.9 cm |
+| Worst path error (replan scenario) | 7.6 cm | 3.3 cm |
+| Time to goal | 24.1 s | 23.9 s |
+| Turn-rate change, RMS (smoothness) | 1.03 rad/s² | 1.71 rad/s² |
 
-**For the demo: pure pursuit.** Both are equally reliable and both stay far inside the 10 cm goal
-tolerance. Feedback linearization follows the path more tightly, most of all on sharp corners,
-where pure pursuit cuts inside by up to about 9 cm. But it works the steering about 2.4 times as
-hard. Jerky turning blurs the tags in Reachy's images, makes the wheels slip (worse odometry), and
-asks more of the head tracker. Pure pursuit is also a little faster. The planner already keeps
-7.5 cm of margin plus a cost that falls off smoothly around every box, which absorbs pure
-pursuit's corner cutting.
+**For the demo, use pure pursuit.** It matched the arrival count and had about 40% less RMS
+turn-rate change. Smoother turns help keep the tags sharp in Reachy's images and reduce demands
+on the head tracker. Feedback linearization tracked the path more tightly, especially on the
+replan layout. The planner uses a 7.5 cm margin and a soft cost around obstacles.
 
 Switch to `feedback_lin` for a layout with gaps much tighter than the simulated ones. This is a
 simulator result. Repeat it on the real robot once it drives (E3): the same course with each

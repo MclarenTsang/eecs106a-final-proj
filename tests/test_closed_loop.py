@@ -5,7 +5,7 @@ import pytest
 import run_sim
 import stack
 
-NAVIGABLE_SCENARIOS = ['floor', 'realistic', 'replan', 'occlusion', 'stuck']
+NAVIGABLE_SCENARIOS = ['floor', 'hidden_box', 'realistic', 'replan', 'occlusion', 'stuck']
 
 
 def inside(truth, box):
@@ -30,7 +30,6 @@ def test_reaches_the_goal(scenario, controller):
 @pytest.mark.parametrize('scenario, overrides', [
     ('realistic', {'eye': {'height': 0.75, 'y': -0.6, 'tag_z': 0.10}}),
     ('low_camera', None),
-    ('hidden_box', None),
 ])
 def test_persistent_geometric_occlusion_parks_the_robot(scenario, overrides):
     result = run_sim.run(scenario, seed=0, overrides=overrides, timeout=14.0)
@@ -41,12 +40,16 @@ def test_persistent_geometric_occlusion_parks_the_robot(scenario, overrides):
     assert result['time'] - nav.state_fix_stamp > 5.0
     assert (cmd[t >= nav.state_fix_stamp + 4.0] == 0.0).all()
     assert nav.state_stamp > result['time'] - 0.1 and nav.scan_stamp > result['time'] - 0.25
-    if scenario == 'hidden_box':
-        assert nav.replans > 1, brief(result)
-        box = result['sim'].world.boxes['hidden']
-        ix, iy = nav.grid.to_cell(box.cx, box.cy)
-        assert nav.memory[iy, ix] != 100 and nav.blocked[iy, ix]
-        assert not inside(np.array(nav.points), box).any()
+
+
+def test_hidden_box_requires_the_lidar_map_for_detection():
+    result = run_sim.run('hidden_box', seed=0)
+    nav = result['stack']
+    box = result['sim'].world.boxes['hidden']
+    ix, iy = nav.grid.to_cell(box.cx, box.cy)
+    assert result['success'] and nav.replans > 1, brief(result)
+    assert nav.memory[iy, ix] == -1 and nav.blocked[iy, ix]
+    assert not inside(np.array(nav.points), box).any()
 
 
 def test_dropped_box_forces_a_new_route():

@@ -197,21 +197,28 @@ def test_noisy_multitag_accuracy_and_covariance():
     pipeline = TagPipeline(cfg, tags, {})
     pipeline.T_world_cam, pipeline.camera_stamp = camera, 0.0
     rng = np.random.default_rng(106)
-    fused_errors, single_errors, mahal = [], [], []
+    fused_errors, largest_errors, mahal = [], [], []
+    single_errors = {i: [] for i in tags}
     for _ in range(100):
         noisy = {i: corners + rng.normal(0, 1.5, corners.shape) for i, corners in ideal.items()}
         best_id = max(noisy, key=lambda i: area_px(noisy[i]))
         pipeline.detector.detect = lambda image, found=noisy: found
         fused = pipeline.process(None, 0.0, K).fix
-        pipeline.detector.detect = lambda image, found={best_id: noisy[best_id]}: found
-        single = pipeline.process(None, 0.0, K).fix
-        assert fused is not None and single is not None
+        assert fused is not None
+        for i in tags:
+            pipeline.detector.detect = lambda image, found={i: noisy[i]}: found
+            single = pipeline.process(None, 0.0, K).fix
+            assert single is not None
+            single_errors[i].append(np.linalg.norm(single.pose[:2] - expected[:2]))
+            if i == best_id:
+                largest_errors.append(single_errors[i][-1])
         error = fused.pose - expected
         error[2] = math.remainder(error[2], 2 * math.pi)
         fused_errors.append(np.linalg.norm(error[:2]))
-        single_errors.append(np.linalg.norm(single.pose[:2] - expected[:2]))
         mahal.append(error @ np.linalg.solve(fused.cov, error))
-    assert np.mean(fused_errors) < np.mean(single_errors)
+    # Compare the practical largest-tag policy and the best fixed tag over all 100 trials.
+    assert np.mean(fused_errors) < min(np.mean(errors) for errors in single_errors.values())
+    assert np.mean(fused_errors) < np.mean(largest_errors)
     assert 1.5 <= np.mean(mahal) <= 6.0
 
 

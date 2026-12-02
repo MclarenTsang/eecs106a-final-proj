@@ -21,6 +21,12 @@
 
 ## What changed in software
 
+**Rehearsal results.** In ROS 2 Humble, the Floor run finished **0.63 cm** from the requested goal and held zero velocity commands for the last five seconds. A late-starting recorder retained the goal, and state and map updates continued to the end. Replay matched 1,508 live states at **0.39 cm position RMS difference**. Across 366 matching map timestamps, **15.57% of cell values differed**. These differences compare two software executions. Physical accuracy still requires the taped checkpoints below.
+
+The hardware launch also received matching **1280 × 720** colour images and camera calibration from a simulated Reachy TCP server. In the offline simulator, tracked Realistic, tracked Occlusion and Replan reached the goal on all nine runs with seeds 0–2. In Replan the moved box triggered a new path in **0.64–0.66 s**.
+
+For issue #10, 100 paired synthetic trials with 1.5-pixel corner noise gave **4.57 mm** mean position error with two tags and **5.99 mm** with the largest single tag. The mean squared Mahalanobis error was **3.13**, close to the expected value of three for x, y and yaw. The trial used a known camera pose. Taped checkpoints must establish accuracy with the real mounts, lens and anchors.
+
 | Original audit finding | Implemented behavior |
 |---|---|
 | First pan disconnected Reachy and the deployment copy omitted its protocol | The SDK adapter preserves the initial tilt and translation, applies bounded absolute yaw and keeps streaming. Copy the complete bridge directory using the command below. |
@@ -44,7 +50,14 @@
 
 ## What to run, and where
 
-Run from the repo root. Use a copy containing these fixes on the base station and Reachy. The original audited commit, `a962490`, predates them.
+Run from the repo root. For a fresh base-station checkout with Git and GitHub CLI, use the following commands. Save the printed revision with the run. The Reachy copy in step 3 comes from this checkout.
+
+```bash
+gh repo clone MclarenTsang/eecs106a-final-proj
+cd eecs106a-final-proj
+gh pr checkout 62
+git rev-parse HEAD
+```
 
 ### 1. Any laptop · before hardware
 
@@ -61,7 +74,7 @@ python tools/make_checkerboard.py --out checkerboard.png
 
 Print at actual size. Verify the 100 mm scale on the tags and measure the board square. Prepare two tagged-box layouts, tape axes/checkpoints, and bring a charged battery. Confirm tag mounting with the equipment owner.
 
-The nominal Realistic, Replan, Occlusion and Stuck simulations place the camera at world **(1.50, −0.25, 1.80) m**. At the original lower placement a box can hide the robot indefinitely, and the camera watchdog parks it. On hardware, check visibility along the full intended path at the available mounting height. Use the smaller fixed-head Floor layout first.
+The nominal Realistic, Replan, Occlusion and Stuck simulations place the camera at world **(1.50, −0.25, 1.80) m** and use the 0.25 m robot tag height. A stress test with a 0.75 m camera and a 0.10 m tag demonstrates a sustained blind spot and a watchdog stop. On hardware, measure the actual tag height and check visibility along the full path at the available camera height. Use the smaller fixed-head Floor layout first.
 
 ### 2. Ubuntu 22.04 base station · build and rehearse
 
@@ -76,6 +89,8 @@ ROS_DOMAIN_ID=73 ros2 launch eye_bringup sim.launch.py scenario:=floor
 ```
 
 Expect `first fix`, `planned … points`, then `goal reached`. Press Ctrl+C. For hardware, source both setup files in **each terminal**, join the driver's ROS domain and use the same LAN.
+
+For the automated arrival, stop and bag replay checks, run `ROS_DOMAIN_ID=73 bash tests/ros_navigation_smoke.sh` from the same sourced base-station shell after stopping the manual rehearsal.
 
 ### 3. Ember and Reachy · establish the two hardware connections
 
