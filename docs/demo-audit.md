@@ -46,7 +46,7 @@ For issue #10, 100 paired synthetic trials with 1.5-pixel corner noise gave **4.
 | 4 · Fixed-head Floor | Run a short measured goal, a blocked click and a moved box. Check RViz's box location and the measured final axle position. Count interventions and collisions. | Aim for ≥8/10 collision-free arrivals within 10 cm on each of two layouts. Save a clean video, bags, calibration files and timestamps for taped checkpoints. |
 | 5 · Realistic tier | Compare fixed vs active head, tagged vs untagged obstacles, and full vs ablated estimates. Measure 1/2/4 s occlusions, replan latency and error at each actual camera height. | Target ≥9/10 on each of three layouts and ≈5 cm checkpoint RMS. Record failures and the number attempted. Simulator height curves are predictions; use physical checkpoints to test them. |
 
-**GitHub, December 1.** There were 33 open issues. The next dependencies are Ember (#2), Reachy (#3), arena/tags and the first data drop (#5–7), and closed-loop bring-up (#30). Sensor, planning, controller and evaluation tickets still need their stated acceptance evidence (#8–11, #13–17, #20, #22–24, #29, #35–37). Team/network and final deliverables are tracked in #4, #25–26, #28 and #38–39. Voice/search/report (#31–34) is a separate extension. The branch already has an open bring-up PR; local fixes must be included in the revision deployed to both machines. [Open issues](https://github.com/MclarenTsang/eecs106a-final-proj/issues) · [Ember driver](https://github.com/MclarenTsang/eecs106a-final-proj/issues/2) · [Bring-up PR](https://github.com/MclarenTsang/eecs106a-final-proj/pull/62)
+**GitHub, December 1.** The audit counted 33 open issues. The next dependencies are Ember (#2), Reachy (#3), arena/tags and the first data drop (#5–7), and closed-loop bring-up (#30). Sensor, planning, controller and evaluation tickets still need their stated acceptance evidence (#8–11, #13–17, #20, #22–24, #29, #35–37). Team/network and final deliverables are tracked in #4, #25–26, #28 and #38–39. The navigation changes were merged through PR #62. Voice/search/report (#31–34) is a separate extension on `reach`. [Open issues](https://github.com/MclarenTsang/eecs106a-final-proj/issues) · [Ember driver](https://github.com/MclarenTsang/eecs106a-final-proj/issues/2) · [Bring-up PR](https://github.com/MclarenTsang/eecs106a-final-proj/pull/62)
 
 ## What to run, and where
 
@@ -191,10 +191,49 @@ done
 
 Prepare the CSV from tape and time-aligned video with columns `t,x,y` in seconds and metres. Zero is the first message retained by the converter. Confirm a nonzero `/goal` count for each one-goal bag or pass the measured `--goal X Y` to replay. Each mode uses the same physical trajectory. Score navigation success from the actual run.
 
+## Reach extension · voice-commanded find and report
+
+**On a laptop.** Use a separate checkout of `reach`. All **57 focused tests passed**, including ten seeded missions. The rehearsal detects a coloured object in a synthetic calibrated image, plans a goal 0.30 m beside it and checks simulated LiDAR returns toward it. With seed 0, the typed red-ball command finished **0.090 m** from the approach point and printed “I am at the red ball.” The CLI has no measured speaker bearing, so it goes directly to the scan state.
+
+```bash
+git clone --branch reach https://github.com/MclarenTsang/eecs106a-final-proj.git eecs106a-reach
+cd eecs106a-reach
+git rev-parse --short HEAD
+python -m pip install numpy pytest opencv-contrib-python pyyaml
+python -m pytest -q src/eye_mission tests/test_mission_sim.py
+python tools/rehearse_voice.py --text "find the red ball" --seed 0
+```
+
+**Recorded speech on the same laptop.** In Python 3.12, install the pinned recognizer and audio decoder and download the model once while online. Save a short command recording as `find-red-ball.wav`, then run the last command offline. Four synthesized WAVs named the red ball, blue ball, red box and blue box. All four produced the correct report and finished **9.0–9.3 cm** from the approach point (seed 0). The recognizer transcribed “Reachy” as “Ricci” once and preserved the target name. Live microphone accuracy and physical speaker playback remain to be measured.
+
+```bash
+python -m pip install -r requirements-voice.txt
+python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-tiny.en', revision='0d3d19a32d3338f10357c0889762bd8d64bbdeba', local_dir='models/tiny.en')"
+HF_HUB_OFFLINE=1 python tools/rehearse_voice.py --audio find-red-ball.wav --model-dir models/tiny.en --seed 0
+```
+
+**ROS 2 Humble on the Ubuntu base station.** In the separate `reach` checkout, run the rosdep and colcon build commands from step 2, source `install/setup.bash`, then run:
+
+```bash
+ROS_DOMAIN_ID=89 ROS_LOCALHOST_ONLY=1 python3 tests/ros_voice_rehearsal_smoke.py
+```
+
+This test uses synthetic ROS inputs and checks the isolated outputs `/eye/voice_goal`, `/eye/voice_head_cmd` and `/eye/voice_report`. The optional `/eye/voice_sound_bearing` takes an injected `std_msgs/Float64` angle in radians. Bringing this to the robots still requires a live microphone/bearing source, routing each goal to navigation, giving one node control of the head at a time, and sending the report to Reachy’s speaker.
+
+**Acceptance and what to record**
+
+| Where | Check | Passing evidence |
+|---|---|---|
+| Laptop microphone | Speak every supported target five times, with the speech model already installed and networking off. Try an ambiguous request. | At least 4/5 correct per target. Log end-of-speech to recognition latency and the response to ambiguity. |
+| Reachy parked | Clap at measured bearings, then trigger a spoken report. Record target and empty-arena frames under the demo lighting. | Direction within about 20°, audible speech from Reachy, each target within about 10 cm of its taped floor position, and no detections in empty frames. |
+| Both robots | First park a real target in Ember’s scan plane and check its return. Then film the request, turn to the speaker, search, approach, range confirmation, final gaze and audible report. Rehearse one missing target or blocked route. | Aim 0.30 m beside the object, confirm range within about 0.10 m of expected, and save the bag and video for each attempt. The Reach criterion is **3/5 filmed end-to-end missions** after Realistic passes its run count. |
+
+The project spec keeps Reach on its separate branch while the team films the navigation baseline. [Team spec](../SPEC.md) · [Audio](https://github.com/MclarenTsang/eecs106a-final-proj/issues/31) · [Target detection](https://github.com/MclarenTsang/eecs106a-final-proj/issues/32) · [Speech recognition](https://github.com/MclarenTsang/eecs106a-final-proj/issues/33) · [Mission](https://github.com/MclarenTsang/eecs106a-final-proj/issues/34)
+
 ## What is worth showing for an A+
 
 1. **First choice, one extra box move.** Film a tagged box entering the old path while there is still room to stop. Place RViz beside the floor video. Show the old route, the new route, measured replan latency, clearance and final error. The audience can see sensing, planning and control in one event.
 2. **Best return on one bag.** During a supervised run, briefly occlude Reachy's view for two seconds. Overlay camera-only, odometry-after-initialization and full EKF tracks through loss and reacquisition. Display errors against independent checkpoints. All three analyses can be done off-site.
-3. **Measure what active tracking buys.** Repeat a route with the head fixed and tracking. Report the fraction of frames yielding a fix and the longest blind interval. Alternatively, change camera height at a fixed taped range and compare measured error with the projection prediction. Defer the unimplemented voice/search/spoken-report mission.
+3. **Measure what active tracking buys.** Repeat a route with the head fixed and tracking. Report the fraction of frames yielding a fix and the longest blind interval. Alternatively, change camera height at a fixed taped range and compare measured error with the projection prediction. The Reach section above covers the separate voice mission.
 
 **Finish line.** The team's Floor bring-up guide targets at least 8/10 collision-free arrivals within 10 cm on each of two layouts and a clean video. The Realistic spec targets 9/10 on each of three layouts and about 5 cm checkpoint RMS, plus ablations and a height sweep. If hardware time runs out, publish the actual denominator, one failure analysis, the bag and a synchronized video. The final presentation and website should make clear which results came from each robot and which came from simulation. [Bring-up targets](setup.md) · [Project deliverables and tiers](../SPEC.md)
