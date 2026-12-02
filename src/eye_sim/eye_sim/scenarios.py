@@ -9,6 +9,10 @@ _REALISTIC_BOXES = [
     dict(name='b4', cx=0.5, cy=1.5, w=0.3, h=0.3),
 ]
 
+# Use a raised view close to the arena boundary for the nominal demos. The lower, farther
+# view in low_camera deliberately leaves a persistent blind spot behind the near box.
+_DEMO_EYE = dict(y=-0.25, height=1.8)
+
 SCENARIOS = {
     # Floor tier: small arena, whole thing in one fixed view.
     'floor': dict(
@@ -27,6 +31,7 @@ SCENARIOS = {
         boxes=_REALISTIC_BOXES,
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
     ),
     # A box is dropped into the path mid-run.
     'replan': dict(
@@ -39,6 +44,7 @@ SCENARIOS = {
         ],
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
         events=[dict(t=9.0, move_box=('drop', 1.75, 1.5))],
     ),
     # The eye sees nothing for 3 s mid-run.
@@ -47,6 +53,7 @@ SCENARIOS = {
         boxes=_REALISTIC_BOXES,
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
         events=[dict(t=6.0, blackout=3.0)],
     ),
     # A box the eye misses (no tag, say) sits on the planned route. The LiDAR stop
@@ -58,6 +65,21 @@ SCENARIOS = {
             dict(name='b3', cx=2.1, cy=0.7, w=0.3, h=0.6),
             dict(name='b4', cx=0.5, cy=1.5, w=0.3, h=0.3),
             dict(name='ghost', cx=1.55, cy=1.1, w=0.3, h=0.4, visible=False),
+        ],
+        start=(0.3, 0.3, 0.0),
+        goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
+    ),
+    # The taller near box hides a short box from the camera. LiDAR detects the
+    # hidden obstacle while the camera can still track the robot around it.
+    'hidden_box': dict(
+        arena=(3.0, 2.0),
+        boxes=[
+            dict(name='b1', cx=0.9, cy=0.6, w=0.3, h=0.5),
+            dict(name='b3', cx=2.1, cy=0.7, w=0.3, h=0.6),
+            dict(name='b4', cx=0.5, cy=1.5, w=0.3, h=0.3),
+            dict(name='front', cx=1.5, cy=0.5, w=0.4, h=0.2, height=0.45),
+            dict(name='hidden', cx=1.5, cy=1.35, w=0.3, h=0.3, height=0.15),
         ],
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),

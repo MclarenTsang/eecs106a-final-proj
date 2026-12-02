@@ -140,7 +140,7 @@ def test_publishes_one_grid_with_the_box_then_waits_then_forgets_it(node):
     assert (msg.info.origin.position.x, msg.info.origin.position.y) == (0.0, 0.0)
     assert len(msg.data) == 80 * 60
     data = grid_array(msg)
-    assert set(np.unique(data)) == {0, 100}
+    assert set(np.unique(data)) == {-1, 0, 100}
     assert data[int(BOX_XY[1] / 0.025), int(BOX_XY[0] / 0.025)] == 100     # row-major: [iy, ix]
     assert (data == 100).sum() * 0.025 ** 2 == pytest.approx(0.2 * 0.2, rel=0.2)
     ys, xs = np.nonzero(data == 100)
@@ -155,7 +155,7 @@ def test_publishes_one_grid_with_the_box_then_waits_then_forgets_it(node):
 
     feed(node, 13.0, box=False)                                    # 2.75 s since the box was seen
     assert len(grids.sent) == 3
-    assert np.all(grid_array(grids.last) == 0)
+    assert set(np.unique(grid_array(grids.last))) == {-1, 0}
     assert (grids.last.header.stamp.sec, grids.last.header.stamp.nanosec) == (13, 0)
 
 
@@ -163,7 +163,7 @@ def test_a_box_seen_between_grids_is_not_lost(node):
     grids = node.pubs['/eye/obstacle_grid']
     node.subs['/camera_info'](fake_ros.camera_info(K))
     feed(node, 5.0, box=False)
-    assert np.all(grid_array(grids.last) == 0)
+    assert set(np.unique(grid_array(grids.last))) == {-1, 0}
     feed(node, 5.2)                                                # seen, but too soon to publish
     assert len(grids.sent) == 1
     feed(node, 5.6, box=False)                                     # next grid: the box is held

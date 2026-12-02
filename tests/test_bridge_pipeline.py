@@ -33,12 +33,6 @@ class FakeRobot:
         self.commands.append(pan)
 
 
-class SlowYaw(FakeRobot):
-    def head_yaw(self):
-        time.sleep(0.2)                     # a sluggish daemon
-        return 0.1
-
-
 def slow_encoder(seconds):
     def encode(image):
         time.sleep(seconds)
@@ -85,22 +79,12 @@ class Bridge:
         self.thread.join(timeout=5.0)
 
 
-def fps(robot, encode_seconds, workers, seconds=2.0):
-    bridge = Bridge(robot, slow_encoder(encode_seconds), workers)
-    try:
-        bridge.frames(0.3)                  # let it get going
-        return len(bridge.frames(seconds)) / seconds
-    finally:
-        bridge.close()
-
-
 def test_frames_carry_stamp_yaw_and_increasing_numbers():
     bridge = Bridge(FakeRobot(yaw=0.25), slow_encoder(0.01), workers=3)
     try:
-        frames = bridge.frames(1.0)
+        frames = [bridge.next('frame') for _ in range(16)]
     finally:
         bridge.close()
-    assert len(frames) > 10
     seqs = [h['seq'] for h, _ in frames]
     stamps = [h['stamp'] for h, _ in frames]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)     # never backwards, no repeats
@@ -109,16 +93,43 @@ def test_frames_carry_stamp_yaw_and_increasing_numbers():
     assert all(len(p) == h['bytes'] == 16 for h, p in frames)
 
 
-def test_more_encoders_send_more_frames_when_encoding_is_the_bottleneck():
-    """The old single loop: one 100 ms encode per frame caps it near 10 fps."""
-    one = fps(FakeRobot(fps=60), 0.1, workers=1)
-    three = fps(FakeRobot(fps=60), 0.1, workers=3)
-    assert 6 < one < 12
-    assert three > 2.2 * one
+def test_encoder_workers_can_encode_concurrently():
+    """All three workers can start an encode while their peers are blocked."""
+    running = threading.Event()
+    barrier = threading.Barrier(3, action=running.set)
+
+    def encode(image):
+        if not running.is_set():
+            barrier.wait(timeout=5.0)
+        return bytes(image.ravel())
+
+    bridge = Bridge(FakeRobot(), encode, workers=3)
+    try:
+        assert running.wait(5.0)
+        header, payload = bridge.next('frame')
+        assert len(payload) == header['bytes'] == 16
+    finally:
+        bridge.close()
 
 
-def test_a_slow_head_pose_read_does_not_slow_the_frames():
-    assert fps(SlowYaw(fps=30), 0.005, workers=2, seconds=1.5) > 20
+def test_frames_arrive_while_the_head_pose_read_is_blocked():
+    reading_yaw = threading.Event()
+    release_yaw = threading.Event()
+
+    class BlockingYaw(FakeRobot):
+        def head_yaw(self):
+            reading_yaw.set()
+            release_yaw.wait(5.0)
+            return 0.1
+
+    bridge = Bridge(BlockingYaw(), slow_encoder(0.005))
+    try:
+        assert reading_yaw.wait(5.0)
+        header, _ = bridge.next('frame')
+        assert header['head_yaw'] is None
+    finally:
+        release_yaw.set()
+        bridge.close()
 
 
 def test_answers_clock_sync_with_its_own_clock():
@@ -141,8 +152,9 @@ def test_head_commands_reach_the_robot():
     robot = FakeRobot()
     bridge = Bridge(robot, slow_encoder(0.01))
     try:
-        bridge.client.sendall(protocol.pack({'type': 'head_cmd', 'pan': -0.7}))
-        bridge.frames(0.3)
+        bridge.client.sendall(protocol.pack({'type': 'head_cmd', 'pan': -0.7}) +
+                              protocol.sync_request())
+        bridge.next('sync_rep')  # The same listener processes both messages in order.
     finally:
         bridge.close()
     assert robot.commands == [-0.7]

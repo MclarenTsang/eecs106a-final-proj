@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import numpy as np  # noqa: E402
 
-from stack import CONTROL_PERIOD, ROOT, Stack  # noqa: E402  (also sets up the package paths)
+from stack import CONTROL_PERIOD, ROOT, SCAN_MATCHING, Stack  # noqa: E402  (also sets up the package paths)
 from recording import Recording  # noqa: E402
 from eye_control.controllers import CONTROLLERS  # noqa: E402
 from eye_estimation.head_tracker import HeadTracker, load_anchors  # noqa: E402
@@ -51,16 +51,21 @@ def scene_of(sim):
         arena=[sim.world.width, sim.world.height],
         boxes=[dict(name=b.name, cx=b.cx, cy=b.cy, w=b.w, h=b.h, visible=b.visible)
                for b in sim.world.boxes.values()],
-        eye=dict(x=eye.p.x, y=eye.p.y, axis=eye.axis, hfov=eye.p.hfov, range_max=eye.p.range_max),
+        eye=dict(x=eye.p.x, y=eye.p.y, height=eye.p.height, axis=eye.axis,
+                 hfov=eye.p.hfov, range_max=eye.p.range_max),
         start=list(sim.cfg.start), goal=list(sim.cfg.goal))
 
 
 def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
-        use_lidar=True, overrides=None, recovery=True, record=False, tracker=False):
+        use_lidar=True, overrides=None, recovery=True, record=False, tracker=False,
+        scan_matching=SCAN_MATCHING, ekf_inputs='full', margin=0.075,
+        require_lidar_clearance=False):
     """One closed-loop run. Returns a dict of metrics plus the logged trajectories.
 
     `tracker`: turn the head with HeadTracker (what head_tracker_node runs) instead of the
     simulator's built-in 'auto' head.
+    `ekf_inputs`: what the pose estimate is made of, for the ablation (tools/ablation.py):
+    'full', 'odom' (first camera fix, then odometry alone) or 'camera' (no odometry).
     """
     cfg = build_config(scenario, overrides)
     next_head, v_odom = 0.0, 0.0
@@ -71,11 +76,15 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         anchors = np.array(head.anchors)
     sim = Simulator(cfg, seed)
     stack = Stack(cfg.goal, controller, robot_radius=cfg.robot.radius, use_lidar=use_lidar,
-                  recovery=recovery)
+                  recovery=recovery, scan_matching=scan_matching, ekf_inputs=ekf_inputs,
+                  margin=margin, require_lidar_clearance=require_lidar_clearance)
     rec = Recording(meta=dict(source='simulator', scenario=scenario, seed=seed,
-                              controller=controller)) if record else None
+                              controller=controller, scan_matching=scan_matching,
+                              ekf_inputs=ekf_inputs, robot_radius=cfg.robot.radius, margin=margin,
+                              require_lidar_clearance=require_lidar_clearance)) if record else None
 
     cmd, next_control, reached_at = None, 0.0, None
+    replans_seen, new_paths = 0, []          # when each new path came out of the planner
     log = dict(t=[], truth=[], est=[], fixes=[], pan=[], cmd_t=[], cmd=[], track_err=[])
     min_clearance = math.inf
 
@@ -85,25 +94,31 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
 
         if out.odom is not None:
             v_odom = out.odom.v
-            stack.on_odom(out.odom.pose, out.odom.stamp)
+            stack.on_odom(out.odom.pose, out.odom.stamp, arrival=out.t)
             if rec is not None:
-                rec.add('odom', out.t, pose=out.odom.pose, twist=(out.odom.v, out.odom.w))
+                rec.add('odom', out.t, stamp=out.odom.stamp,
+                        pose=out.odom.pose, twist=(out.odom.v, out.odom.w))
                 rec.add('truth', out.t, pose=out.truth)
         for fix in out.fixes:
             if tracker:
                 head.on_fix(sim.t)
             log['fixes'].append(fix.pose[:2])
-            stack.on_fix(fix.pose, fix.cov, fix.stamp)
+            stack.on_fix(fix.pose, fix.cov, fix.stamp, arrival=out.t)
             if rec is not None:
                 rec.add('fix', out.t, stamp=fix.stamp, pose=fix.pose, cov=fix.cov)
         if out.scan is not None:
-            stack.on_scan(out.scan.ranges, range_min=cfg.lidar.range_min)
+            stack.on_scan(out.scan.ranges, range_min=cfg.lidar.range_min,
+                          range_max=cfg.lidar.range_max, stamp=out.scan.stamp, arrival=out.t)
             if rec is not None:
-                rec.add('scan', out.t, ranges=out.scan.ranges)
+                rec.add('scan', out.t, stamp=out.scan.stamp, ranges=out.scan.ranges)
         if out.grid is not None:
             stack.on_grid(out.grid.data, out.grid.resolution, out.grid.origin)
             if rec is not None:
                 rec.add('grid', out.t, stamp=out.grid.stamp, data=out.grid.data)
+        if stack.replans != replans_seen:
+            replans_seen = stack.replans
+            if stack.points is not None:         # a replan that found no route is not a new path
+                new_paths.append(out.t)
 
         if tracker and sim.t >= next_head:
             next_head += HEAD_PERIOD
@@ -113,8 +128,10 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
             sim.eye.pan_cmd = head.update(sim.t, stack.ekf.x if stack.ekf.ready else None,
                                           v_odom, eye.xy)
 
-        if stack.ekf.ready and sim.t >= next_control:
+        control_due = sim.t >= next_control - 1e-9
+        if control_due:
             next_control += CONTROL_PERIOD
+        if stack.ekf.ready and control_due:
             cmd = stack.control(sim.t)
             log['cmd_t'].append(sim.t)
             log['cmd'].append(cmd)
@@ -142,6 +159,7 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         rec.meta.update(scene)
         rec.grid_resolution = cfg.eye.grid_resolution
         rec.scan_range_min = cfg.lidar.range_min
+        rec.scan_range_max = cfg.lidar.range_max
     return dict(
         scenario=scenario, controller=controller, seed=seed,
         success=bool(reached_at is not None and final_error < SUCCESS_RADIUS
@@ -149,12 +167,24 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
         time=sim.t, final_error=final_error,
         est_rms=float(np.sqrt(np.nanmean(err ** 2))),
         min_clearance=float(min_clearance), collided=sim.robot.collided,
-        replans=stack.replans, fixes_used=stack.accepted, fixes_gated=stack.rejected,
+        replans=stack.replans, replan_delay=replan_delays(cfg.events, new_paths),
+        fixes_used=stack.accepted, fixes_gated=stack.rejected,
         resets=stack.resets, recoveries=stack.recovery.count if stack.recovery else 0,
         **command_metrics(log),
         log=log, sim=sim, stack=stack, path=stack.points, scene=scene, recording=rec,
         title=f"{scenario} / {controller} / seed {seed}",
     )
+
+
+def replan_delays(events, new_paths):
+    """Seconds from each move_box event to the next new path (SPEC 9), in event order. An event no
+    path follows is left out, so the list is empty for a scenario without one."""
+    delays = []
+    for moved in (e['t'] for e in events if 'move_box' in e):
+        later = [t for t in new_paths if t > moved + 1e-6]
+        if later:
+            delays.append(later[0] - moved)
+    return delays
 
 
 def command_metrics(log):
@@ -254,6 +284,7 @@ def summary_line(r):
             f"t={r['time']:5.1f}s  goal_err={100 * r['final_error']:4.1f}cm  "
             f"ekf_rms={100 * r['est_rms']:4.1f}cm  clearance={100 * r['min_clearance']:4.1f}cm  "
             f"replans={r['replans']}  fixes={r['fixes_used']}(+{r['fixes_gated']} gated)"
+            + (f"  replan_delay={np.mean(r['replan_delay']):.2f}s" if r.get('replan_delay') else '')
             + (f"  resets={r['resets']}" if r['resets'] else '')
             + (f"  recoveries={r['recoveries']}" if r['recoveries'] else '')
             + ('  COLLIDED' if r['collided'] else ''))
@@ -266,8 +297,14 @@ def main():
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--runs', type=int, default=1, help='repeat with seeds seed..seed+runs-1')
     parser.add_argument('--height', type=float, help='camera height above the floor (m)')
-    parser.add_argument('--no-lidar', action='store_true', help='disable LiDAR speed scaling')
+    parser.add_argument('--no-lidar', action='store_true',
+                        help='disable the LiDAR: speed scaling and the costmap layer')
+    parser.add_argument('--scan-matching', action=argparse.BooleanOptionalAction, default=SCAN_MATCHING,
+                        help='correct the EKF with LiDAR scan matching (needs the LiDAR layer)')
     parser.add_argument('--no-recovery', action='store_true', help='disable the stuck recovery')
+    parser.add_argument('--margin', type=float, default=0.075, help='extra planning clearance in metres')
+    parser.add_argument('--require-lidar-clearance', action='store_true',
+                        help='plan through observed space only')
     parser.add_argument('--tracker', action='store_true',
                         help="turn the head with head_tracker.py instead of the simulator's own")
     parser.add_argument('--plot', metavar='FILE', help='save a picture of the last run')
@@ -279,7 +316,8 @@ def main():
     for seed in range(args.seed, args.seed + args.runs):
         r = run(args.scenario, args.controller, seed, use_lidar=not args.no_lidar,
                 overrides=overrides, recovery=not args.no_recovery, record=bool(args.record),
-                tracker=args.tracker)
+                tracker=args.tracker, scan_matching=args.scan_matching, margin=args.margin,
+                require_lidar_clearance=args.require_lidar_clearance)
         results.append(r)
         print(f'seed {seed}: {summary_line(r)}')
     if args.runs > 1:

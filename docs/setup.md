@@ -11,14 +11,13 @@ git clone git@github.com:MclarenTsang/eecs106a-final-proj.git
 cd eecs106a-final-proj
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
-pip install numpy matplotlib pytest
-pytest
+pip install numpy matplotlib pytest opencv-contrib-python pyyaml
+python -m pytest
 python tools/run_sim.py --scenario realistic --plot run.png
 ```
 
 `pytest` at the repo root runs every package's tests. No install step: `conftest.py` sets the paths.
-The camera tests (tag detection, calibration) skip unless OpenCV is installed: add
-`pip install opencv-python pyyaml` to run them.
+OpenCV and PyYAML enable the perception and configuration tests. The GitHub Actions workflow builds the workspace and checks the ROS 2 Humble simulator topics.
 
 ## 2. ROS 2 Humble (lab machines, or Ubuntu 22.04)
 
@@ -26,7 +25,7 @@ The repo root is the colcon workspace, as in the labs.
 
 ```bash
 cd eecs106a-final-proj
-rosdep install --from-paths src --ignore-src -y     # first time only
+rosdep install --from-paths src reachy_bridge --ignore-src -y     # first time only
 colcon build --symlink-install
 source install/setup.bash
 ros2 launch eye_bringup sim.launch.py
@@ -64,13 +63,52 @@ not the code.
 Hardware lives at Sam's place. Login details and addresses are shared in the team chat, **never in
 this repo**.
 
-- TurtleBot: bring it up as in the labs, then `ros2 launch eye_bringup robot.launch.py`. This launch
-  file has not been run on hardware yet. **Check first:** our unit's Pi runs Ubuntu 20.04 with no
-  `/opt/ros`, plus a staff `ember-api` package in the home folder. It may not match the labs' ROS 2
-  Humble setup.
-- Reachy Mini: its SDK needs a newer Python than ROS 2 Humble has, so it runs in its own virtual
-  environment. Start with [how_to_connect_to_reachy_robot.md](../how_to_connect_to_reachy_robot.md),
-  which has a section for Windows (WSL). Then see [reachy_bridge/README.md](../reachy_bridge/README.md).
+### Bring-up and evaluation plan
+
+1. **Identify and connect the TurtleBot.** The supplied Pi is documented as Ubuntu 20.04 with a staff
+   `ember-api` package and no system ROS 2 installation. With the robot online, check the staff
+   package's drive, odometry and LiDAR interfaces and confirm the model with course staff. Use the
+   supported driver or build a bridge for that API. Before autonomous motion, verify that the driver
+   accepts `/cmd_vel`, publishes `/odom`, `/scan` and TF with the documented frames, and stops within
+   0.5 s if commands go away. Record the measured limits and sensor geometry below.
+2. **Prepare Reachy and the arena.** Start the TCP bridge using the SDK environment described in
+   [reachy_bridge/README.md](../reachy_bridge/README.md). Print and measure the checkerboard and tags,
+   use the deployment stream mode with focus locked, and save the measured intrinsics and tag
+   transforms as `camera.yaml` and `tags.yaml`. Verify the timestamps and tape-measure checks before
+   sending a goal.
+3. **Drive the fixed-camera Floor course.** With the TurtleBot driver and the Reachy TCP server
+   running, launch from the base station. The tracker is disabled by default and first-drive cruise
+   speed is 0.08 m/s.
+
+   ```bash
+   ros2 launch eye_bringup robot.launch.py reachy_host:=reachy-mini \
+     camera_file:=/path/to/camera.yaml tags_file:=/path/to/tags.yaml rviz:=true
+   ```
+
+   Both paths are required with Reachy. With an external calibrated `/camera_info` publisher,
+   omit `reachy_host` and `camera_file`, but still provide the measured `tags_file`. The files
+   checked into `src/eye_perception/config` contain placeholder values for synthetic bench tests;
+   select them explicitly only for those tests.
+
+   Verify `/image_raw`, `/camera_info`, `/eye/robot_fix`, `/eye/obstacle_grid`, `/odom`, `/scan` and
+   `/state`. Check `/state` at a taped checkpoint and confirm motion stops when either the pose or
+   LiDAR stream drops out. Start with a supervised short goal. Record the runs and a clean video,
+   then collect 10 trials on each of two layouts. The acceptance target is 8/10 per layout within
+   10 cm with no collision.
+4. **Enable the Realistic features.** Set `head_tracker:=true arena_width:=3.0 arena_height:=2.0`
+   for a measured 3 m by 2 m arena. Supply `reachy_pivot:=x,y` in world coordinates to enable the
+   short yaw-based fallback when anchors leave view. Supply `floor_reference:=/path/to/floor.png`
+   with a crop of unobstructed floor under test lighting to enable tag-free segmentation. Test
+   `require_lidar_clearance:=true` to route through observed free space and advance in stages
+   toward the edge of observations. It is opt-in for hardware commissioning.
+5. **Measure and report.** Record synchronized bags, tune from measured speeds and scan geometry,
+   confirm clicked goals in RViz, and run the 1, 2 and 4 s occlusion tests and the moved-box test.
+   Record 10 runs on each of three layouts with a 9/10 target and report checkpoint error. Use
+   `python tools/height_sweep.py` for the simulated baseline and repeat at measured camera heights.
+   Run `python tools/replay.py run.npz --ekf-inputs full`, then with `odom` and `camera`, to compare
+   estimates on the same recorded trajectory. Add `--checkpoints checkpoints.csv` to score measured
+   checkpoints with columns `t,x,y` (seconds from the first recorded message, metres in world).
+   The optional voice tier follows Realistic acceptance.
 
 ### Reach both robots from anywhere (Tailscale)
 

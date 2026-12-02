@@ -94,12 +94,14 @@ def test_command_line_writes_camera_yaml(images, tmp_path, capsys):
     for i, image in enumerate(images):
         cv2.imwrite(str(folder / f'{i:02d}.png'), image)
     cv2.imwrite(str(folder / 'zz_no_board.png'), np.full((720, 1280, 3), 150, np.uint8))
+    (folder / 'zz_broken.jpg').write_bytes(b'not a picture')
     out = tmp_path / 'camera.yaml'
     calibrate_camera.main([str(folder), '--cols', '8', '--rows', '6', '--square', str(SQUARE),
                            '--out', str(out), '--debug-dir', str(tmp_path / 'dbg')])
     printed = capsys.readouterr().out
     assert 'RMS reprojection error' in printed and 'meets' in printed
     assert 'zz_no_board.png: no board found' in printed
+    assert 'zz_broken.jpg: could not read it' in printed
     assert len(os.listdir(tmp_path / 'dbg')) == len(images)
 
     cam = load_camera_yaml(out)

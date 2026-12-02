@@ -16,13 +16,15 @@ python tools/run_sim.py --scenario replan --plot run.png
 python tools/run_sim.py --scenario realistic --controller feedback_lin --runs 10
 python tools/run_sim.py --scenario realistic --height 0.25      # camera on the floor
 python tools/run_sim.py --scenario realistic --no-lidar
+python tools/run_sim.py --scenario occlusion --no-scan-matching # EKF on camera fixes only, no LiDAR fix
 python tools/run_sim.py --scenario stuck --no-recovery          # watch it park in front of the box
 python tools/run_sim.py --scenario realistic --tracker          # head turned by head_tracker.py, not the simulator
 python tools/run_sim.py --scenario realistic --record run.npz   # save the sensor data for replay
 ```
 
 Each run prints one line: reached or not, time, goal error, EKF error, closest approach to a box,
-number of replans, number of fixes, and the number of recoveries if there were any.
+number of replans, how long the planner took to produce a new path after a box was moved (when
+the scenario moves one), number of fixes, and the number of recoveries if there were any.
 
 **With ROS.** Real nodes, real topics, real time.
 
@@ -38,9 +40,11 @@ ros2 launch eye_bringup sim.launch.py controller:=feedback_lin eye_mode:=command
 | `seed` | `0` | Same seed, same noise. |
 | `eye_mode` | `scenario` | `fixed` head, `auto` (simulator's own tracker), or `commanded` (obeys `head_tracker_node`). |
 | `eye_height` | `-1.0` | Camera height in m. Below 0 keeps the scenario's value. |
+| `rviz` | `false` | `true` opens RViz with `src/eye_bringup/rviz/eye.rviz`. |
 
-In RViz: set the fixed frame to `world`. Point the "2D Goal Pose" tool at `/goal` to send a new goal.
-Use "Publish Point" to move the nearest box to where you click. `/sim/ground_truth` is the true pose.
+With `rviz:=true` the config already has fixed frame `world`, a top-down view of the arena, and the "2D Goal Pose" tool on `/goal`:
+click to send a new goal. "Publish Point" moves the nearest box to where you click. `/sim/ground_truth` is the true pose.
+`robot.launch.py` takes the same argument. Rebuild once after pulling this (`colcon build --symlink-install`) so the config is installed.
 
 ## Scenarios
 
@@ -52,6 +56,7 @@ Use "Publish Point" to move the nearest box to where you click. `/sim/ground_tru
 | `occlusion` | 3 × 2 m, 4 boxes | The eye sees nothing for 3 s. Odometry has to carry the robot. |
 | `low_camera` | 3 × 2 m, 4 boxes | Camera 0.25 m up. Boxes hide the robot and the floor behind them. |
 | `stuck` | 3 × 2 m, 4 boxes | One box is invisible to the eye. The LiDAR stop halts the robot; recovery backs off and replans (E2). |
+| `hidden_box` | 3 × 2 m, 5 boxes | A taller near box hides a short box from the 0.75 m camera. LiDAR finds the obstacle while the camera continues tracking the robot. |
 
 Add a scenario in [scenarios.py](../src/eye_sim/eye_sim/scenarios.py). It is a plain dictionary.
 A box with `visible=False` is one perception misses (no tag, failed segmentation): the eye neither
@@ -86,6 +91,29 @@ straight into the real nodes.
 The `.npz` format is in [recording.py](../tools/recording.py). `tools/fit_params.py run.npz`
 measures rates, limits, noise and delay from a recording, for
 [setup.md, "Measured numbers"](setup.md#5-measured-numbers).
+
+## Ablation
+
+What is each input to the pose estimate worth? `tools/ablation.py` runs ten seeds of `realistic`
+and `occlusion` for five cases and saves the figure below (about a minute):
+
+```bash
+python tools/ablation.py                                  # writes docs/img/ablation_sim.png
+python tools/ablation.py --seeds 2 --out /tmp/quick.png
+```
+
+![RMS estimate error per case and position error over time](img/ablation_sim.png)
+
+The robot drives on each ablated estimate, so a case also shows how many of the runs reached the
+goal. `run_sim.run` and `Stack` take `ekf_inputs='full'` (the default), `'odom'` (the first camera
+fix, then odometry alone) or `'camera'` (no odometry: each fix replaces the estimate). Both also
+turn scan matching off. The other cases use the existing switches `scan_matching=False` and
+`use_lidar=False`.
+
+The camera-only estimate holds its last fix through an occlusion. It reached 10/10 goals in both
+layouts, with mean RMS position errors of 2.96 cm on Realistic and 8.45 cm on Occlusion. The full
+estimate also reached 10/10 in each, with 0.42 cm and 0.47 cm RMS, respectively. Odometry-only
+reached 1/10 in each layout. Runs that fail to arrive include the full 120 s timeout in their RMS.
 
 ## What is modelled
 

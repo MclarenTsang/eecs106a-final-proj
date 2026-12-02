@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from eye_perception.tag_localizer import (R_CV_BODY, anchor_transform, best_robot_fix, camera_body,
-                                          camera_from_anchors, fix_covariance, inv_T, make_T,
-                                          mean_transform, planar_pose, robot_tag_transform, rot_z,
-                                          tilt)
+                                          camera_from_anchor, camera_from_anchors, camera_roll,
+                                          fix_covariance, inv_T, make_T, mean_transform,
+                                          planar_pose, robot_tag_transform, rot_z, tilt)
 
 
 def rot_x(a):
@@ -51,6 +51,31 @@ def test_camera_from_several_anchors_agrees_and_weights_the_better_one():
     bad = make_T(np.eye(3), [0.05, 0.0, 0.0]) @ seen[1][0]
     est = camera_from_anchors([seen[0], (bad, anchors[1], 0.01)])
     assert np.linalg.norm(est[:3, 3] - T_WORLD_CAM[:3, 3]) < 0.002
+
+
+def mirror_solve(T_cam_tag):
+    """The other planar-PnP solution: the tag's normal reflected about the ray to the tag."""
+    ray = T_cam_tag[:3, 3] / np.linalg.norm(T_cam_tag[:3, 3])
+    half_turn_about_ray = 2.0 * np.outer(ray, ray) - np.eye(3)
+    return make_T(half_turn_about_ray @ T_cam_tag[:3, :3] @ rot_z(math.pi), T_cam_tag[:3, 3])
+
+
+def test_a_mirror_anchor_solve_is_skipped_for_the_next_candidate():
+    Tw = anchor_transform(1.0, 1.0, 0.0)
+    T_good = inv_T(T_WORLD_CAM) @ Tw
+    T_flip = mirror_solve(T_good)
+    assert camera_roll(T_WORLD_CAM) == pytest.approx(0.0, abs=1e-9)
+    # The mirror solve puts the camera upside down, far from where it is.
+    wrong = camera_from_anchor(T_flip, Tw)
+    assert abs(camera_roll(wrong)) > math.radians(150)
+    assert np.linalg.norm(wrong[:3, 3] - T_WORLD_CAM[:3, 3]) > 1.0
+
+    assert camera_from_anchors([(T_flip, Tw, 1.0)]) is None
+    assert np.allclose(camera_from_anchors([([T_flip, T_good], Tw, 1.0)]), T_WORLD_CAM)
+    # A mirrored anchor is left out of the average, however big it is in the image.
+    Tw2 = anchor_transform(2.0, 1.2, 0.5)
+    seen = [(T_flip, Tw, 5.0), (inv_T(T_WORLD_CAM) @ Tw2, Tw2, 1.0)]
+    assert np.allclose(camera_from_anchors(seen), T_WORLD_CAM)
 
 
 def robot_seen(pose, side, weight=1.0, tag_id=0, offset=0.05, z=0.25):

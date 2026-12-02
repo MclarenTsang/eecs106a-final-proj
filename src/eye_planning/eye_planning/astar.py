@@ -10,6 +10,9 @@ Still to do (workstream D):
 import heapq
 import math
 from collections import deque
+from itertools import pairwise
+
+import numpy as np
 
 SQRT2 = math.sqrt(2.0)
 SPACING = 0.05                 # m, between the points plan() hands to the controller
@@ -38,9 +41,10 @@ def nearest_free(blocked, cell, max_steps=400):
 def astar(blocked, cost, start, goal):
     """Cheapest path of cells (ix, iy) from start to goal, or None. Indices are [iy, ix]."""
     ny, nx = blocked.shape
+    if not (0 <= goal[0] < nx and 0 <= goal[1] < ny) or blocked[goal[1], goal[0]]:
+        return None
     start = nearest_free(blocked, start)
-    goal = nearest_free(blocked, goal)
-    if start is None or goal is None:
+    if start is None:
         return None
 
     def heuristic(c):
@@ -79,6 +83,61 @@ def path_blocked(cells, blocked):
     return any(blocked[iy, ix] for ix, iy in cells)
 
 
+def replan_due(grid, blocked, points, xy, strikes, ahead=1.0, patience=2):
+    """Whether the path `points` (plan()'s second value) needs replanning, and the new `strikes`.
+
+    Replan when a blocked cell lies within `ahead` m of the robot at `xy`, measured along the
+    path from its nearest projection, or when the rest of the path has been blocked on `patience`
+    updates in a row. A blocked cell further off may be noise or about to be cleared. `strikes` is
+    that count: pass back what this returned, and set it to 0 whenever you replan.
+    """
+    pts = np.asarray(points, dtype=float)
+    if len(pts) > 1:
+        directions = np.diff(pts, axis=0)
+        square_lengths = np.sum(directions ** 2, axis=1)
+        projections = np.divide(np.sum((xy - pts[:-1]) * directions, axis=1), square_lengths,
+                                out=np.zeros_like(square_lengths), where=square_lengths > 0)
+        nearest = pts[:-1] + np.clip(projections, 0.0, 1.0)[:, None] * directions
+        i = np.argmin(np.sum((nearest - xy) ** 2, axis=1))
+        pts = np.vstack((nearest[i], pts[i + 1:]))
+
+    along = 0.0
+    for a, b in zip(pts, pts[1:] if len(pts) > 1 else pts):
+        length = math.dist(a, b)
+        for (ix, iy), entered in segment_cells(grid, a, b):
+            if not grid.inside(ix, iy) or blocked[iy, ix]:
+                return along + entered * length <= ahead or strikes + 1 >= patience, strikes + 1
+        along += length
+    return False, 0
+
+
+def segment_cells(grid, start, end):
+    """Cells touched by an arbitrary world segment and their entry fractions along it."""
+    x, y = ((float(v) - o) / grid.resolution for v, o in zip(start, grid.origin))
+    bx, by = ((float(v) - o) / grid.resolution for v, o in zip(end, grid.origin))
+    dx, dy = bx - x, by - y
+    events = [0.0, 1.0]
+    for a, b in ((x, bx), (y, by)):
+        events.extend((edge - a) / (b - a) for edge in range(math.floor(min(a, b)) + 1,
+                                                              math.ceil(max(a, b))))
+    events.sort()
+
+    def incident(v, direction):
+        edge = round(v)
+        if abs(v - edge) >= 1e-10:
+            return (math.floor(v),)
+        return (edge, edge - 1) if direction < 0 else (edge - 1, edge)
+
+    seen = set()
+    for t in events:
+        for iy in incident(y + t * dy, dy):
+            for ix in incident(x + t * dx, dx):
+                cell = (ix, iy)
+                if cell not in seen:
+                    seen.add(cell)
+                    yield cell, t
+
+
 def line_cells(a, b):
     """Every cell the straight line between the centres of cells a and b touches, in order.
 
@@ -111,17 +170,19 @@ def line_clear(blocked, a, b):
 
 def line_cost(cost, a, b):
     """What driving the straight line between the centres of cells a and b costs, priced like
-    A*'s steps but at the dearest cell the line touches, so it never hides a soft-ring clip."""
-    return math.dist(a, b) * max(cost[iy, ix] for ix, iy in line_cells(a, b))
+    A*'s steps: its length times the mean cost of the cells it touches. Pricing it at the dearest
+    cell was fine for one flat soft ring but refuses every shortcut near a smooth falloff."""
+    cells = line_cells(a, b)
+    return math.dist(a, b) * sum(cost[iy, ix] for ix, iy in cells) / len(cells)
 
 
 def shortcut(cells, blocked, cost):
     """Drop every A* cell that a straight, clear line can skip, unless the line costs more than
-    the A* stretch it replaces (it would cut through a soft ring A* went round). Keeps the
+    the A* stretch it replaces (it would cut through a costly stretch A* went round). Keeps the
     first and last."""
     # paid[k]: what A* paid to get from cells[0] to cells[k]
     paid = [0.0]
-    for (ax, ay), (bx, by) in zip(cells[:-1], cells[1:]):
+    for (ax, ay), (bx, by) in pairwise(cells):
         paid.append(paid[-1] + math.hypot(bx - ax, by - ay) * cost[by, bx])
     out = [cells[0]]
     i = 0
@@ -138,37 +199,72 @@ def shortcut(cells, blocked, cost):
 def resample(points, spacing):
     """Points about `spacing` apart along the polyline, keeping every corner and both ends."""
     out = [tuple(points[0])]
-    for p, q in zip(points[:-1], points[1:]):
+    for p, q in pairwise(points):
         n = max(1, round(math.dist(p, q) / spacing))
         out += [(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n)
-                for k in range(1, n + 1)]
+                for k in range(1, n)]
+        out.append(tuple(q))
     return out
 
 
-def plan(grid, blocked, cost, start_xy, goal_xy):
+def plan(grid, blocked, cost, start_xy, goal_xy, *, unknown=None):
     """World-coordinate wrapper. Returns (cells, points) or (None, None).
 
-    The exact start and goal replace the first and last cell centres, so the
-    robot is not asked to shuffle sideways by half a cell.
-
-    `cells` are all the cells the smoothed line touches, so path_blocked() checks what the robot
-    will drive. `points` are SPACING apart. The line runs between cell centres, so the exact
-    start and goal move it by at most half a cell at its two ends, inside the inflation margin.
+    The exact start and goal are joined to the route where clear. An occupied goal yields no
+    route. An observed-space route may end at a frontier with the exact goal still ahead.
+    `cells` are all the cells the smoothed line touches. `points` are SPACING apart.
     """
     start = grid.to_cell(*start_xy)
     goal = grid.to_cell(*goal_xy)
-    if not grid.inside(*start) or not grid.inside(*goal):
+    if (not grid.inside(*start) or not grid.inside(*goal) or blocked[goal[1], goal[0]]):
         return None, None
-    cells = astar(blocked, cost, start, goal)
+    if unknown is None:
+        cells = astar(blocked, cost, start, goal)
+    else:
+        if unknown[start[1], start[0]]:
+            return None, None
+        known_blocked = blocked | unknown
+        cells = None if unknown[goal[1], goal[0]] else astar(known_blocked, cost, start, goal)
+        if cells is None:
+            # Follow the permissive route only as far as it remains observed.
+            route = astar(blocked, cost, start, goal)
+            if route is None or known_blocked[route[0][1], route[0][0]]:
+                return None, None
+            cells = [route[0]]
+            for cell in route[1:]:
+                if not line_clear(known_blocked, cells[-1], cell):
+                    break
+                cells.append(cell)
+            if len(cells) == 1:
+                return None, None
+        blocked = known_blocked
     if cells is None:
         return None, None
     corners = shortcut(cells, blocked, cost)
     points = [grid.to_world(ix, iy) for ix, iy in corners]
-    if cells[0] == start:
-        points[0] = tuple(start_xy)
-    if cells[-1] == goal:
-        points[-1] = tuple(goal_xy)
-    touched = [corners[0]]
-    for a, b in zip(corners[:-1], corners[1:]):
-        touched += line_cells(a, b)[1:]
+
+    def clear(a, b):
+        return all(grid.inside(ix, iy) and not blocked[iy, ix]
+                   for (ix, iy), _ in segment_cells(grid, a, b))
+
+    if cells[0] == start and tuple(start_xy) != points[0]:
+        if len(points) > 1 and clear(start_xy, points[1]):
+            points[0] = tuple(start_xy)
+        elif clear(start_xy, points[0]):
+            points.insert(0, tuple(start_xy))
+        else:
+            return None, None
+    if cells[-1] == goal and tuple(goal_xy) != points[-1]:
+        if len(points) > 1 and clear(points[-2], goal_xy):
+            points[-1] = tuple(goal_xy)
+        elif clear(points[-1], goal_xy):
+            points.append(tuple(goal_xy))
+        else:
+            return None, None
+
+    touched = []
+    for a, b in zip(points, points[1:] if len(points) > 1 else points):
+        for cell, _ in segment_cells(grid, a, b):
+            if not touched or cell != touched[-1]:
+                touched.append(cell)
     return touched, resample(points, SPACING)

@@ -77,3 +77,30 @@ def test_no_boxes_is_an_all_free_grid():
     grid = tagged_box_grid({}, BOXES, ARENA, RES)
     assert grid.shape == (60, 80) and np.all(grid == 0)
     assert np.all(tagged_box_grid({}, BOXES, ARENA, RES, seen=np.zeros((60, 80), bool)) == -1)
+
+
+
+def test_untagged_box_contact_makes_a_shadow():
+    import cv2
+    from eye_perception.obstacle_detector import detect_obstacles, floor_model
+    from eye_perception.synthetic import camera_matrix, look_at
+    from eye_perception.tag_localizer import inv_T
+
+    K = camera_matrix()
+    camera = look_at([1.0, -0.5, 0.75], [1.0, 0.65, 0.0])
+    image = np.full((720, 1280, 3), 180, dtype=np.uint8)
+    model = floor_model(image[0:40, 0:40])
+    face = np.array([[0.85, 0.6, 0], [1.15, 0.6, 0], [1.15, 0.6, 0.25], [0.85, 0.6, 0.25]])
+    view = inv_T(camera)
+    rotation, _ = cv2.Rodrigues(view[:3, :3])
+    pixel, _ = cv2.projectPoints(face, rotation, view[:3, 3], K, None)
+    cv2.fillConvexPoly(image, np.rint(pixel.reshape(-1, 2)).astype(np.int32), (25, 50, 190))
+
+    grid = detect_obstacles(image, K, camera, ARENA, RES, model=model)
+    ix = int(1.0 / RES)
+    assert (grid[22:26, ix] == 100).any()
+    assert grid[12, ix] == 0
+    assert grid[38, ix] == -1
+    masked = detect_obstacles(image, K, camera, ARENA, RES, (1.0, 0.6),
+                              robot_radius=0.25, model=model)
+    assert not (masked == 100).any()

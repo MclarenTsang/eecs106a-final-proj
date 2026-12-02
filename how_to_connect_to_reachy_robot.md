@@ -123,8 +123,13 @@ much faster there, and it keeps this Linux `.venv` away from any Windows one.
 **4. See the camera on your laptop.** Copy the bridge onto the robot and start it there with the
 robot's SDK Python (plain `python` fails with `No module named 'cv2'`):
 
-    scp reachy_bridge/bridge.py reachy_bridge/pipeline.py reachy_bridge/protocol.py pollen@<robot-ip>:~/
-    ssh -t pollen@<robot-ip> /venvs/apps_venv/bin/python bridge.py
+    ssh pollen@<robot-ip> 'mkdir -p ~/eye-deploy'
+    scp -r reachy_bridge pollen@<robot-ip>:~/eye-deploy/
+    ssh -t pollen@<robot-ip> 'cd ~/eye-deploy/reachy_bridge && /venvs/apps_venv/bin/python bridge.py'
+
+Set the head to the desired floor-viewing pose before starting the bridge. It captures that
+pose at startup and preserves its pitch and roll during pan commands. Verify floor and anchor
+visibility with small turns before using active tracking.
 
 Keep the `-t`. Without it, Ctrl-C closes SSH but leaves `bridge.py` running on the robot. The next
 start then fails with `Address already in use`. If you see that error, a bridge is already running:
