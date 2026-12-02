@@ -14,7 +14,7 @@ Parameters   base_facing      starting value for the direction Reachy's base fac
 
 Until the first /state arrives there is no estimate to point at, so the head
 sweeps side to side until the camera catches a tag. If the robot is then lost
-for a second the head sweeps outward from where it was looking.
+for a second the head sweeps around the latest predicted bearing.
 
 In the simulator, start sim_node with eye_mode:=commanded so it obeys this
 node instead of its built-in tracker.

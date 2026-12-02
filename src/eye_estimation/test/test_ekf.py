@@ -234,3 +234,26 @@ def test_without_a_stamp_there_is_no_reset():
     for _ in range(500):
         assert not ekf.update([1.0, 1.0, 0.0], R_FIX)
     assert ekf.resets == 0
+
+
+
+def test_out_of_order_corrections_match_chronological_fusion():
+    solutions = []
+    for order in ((1.0, 2.0, 3.0), (3.0, 1.0, 2.0)):
+        ekf = PoseEKF(k_d=0, k_th=0, history=3.0)
+        ekf.reset([0, 0, 0], np.eye(3))
+        for t in (1.0, 2.0, 3.0):
+            ekf.predict([1, 0, 0], t)
+        for t in order:
+            assert ekf.update([t + 0.5, 0, 0], np.eye(3), t, allow_reset=False)
+        solutions.append((ekf.x, ekf.P))
+    assert np.allclose(solutions[0][0], solutions[1][0])
+    assert np.allclose(solutions[0][1], solutions[1][1])
+
+
+def test_scan_outliers_cannot_reset_the_filter():
+    ekf = PoseEKF(reset_after=0.5)
+    ekf.reset([0, 0, 0], np.eye(3) * 0.01)
+    for t in (1.0, 1.2, 1.4, 1.6):
+        assert not ekf.update([5, 5, 0], np.eye(3) * 0.01, t, allow_reset=False)
+    assert ekf.resets == 0

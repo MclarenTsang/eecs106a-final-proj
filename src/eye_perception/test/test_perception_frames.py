@@ -147,3 +147,92 @@ def test_box_tags_need_a_camera_pose(setup):
     boxes = load_tags(TAGS)[3]
     r = pipe.process(box_frame(cfg, anchor_tags, boxes, anchor=False), 1.0, K)
     assert r.boxes == {} and r.unknown == set() and r.ids == {20}
+
+
+
+def test_joint_fit_uses_corners_from_two_tags():
+    import cv2
+    from eye_perception.tag_detector import object_points
+    from eye_perception.tag_localizer import inv_T, robot_tag_transform
+    from eye_perception.tag_pipeline import fit_floor_pose
+
+    K = camera_matrix()
+    T_world_cam = look_at([0.4, -1.0, 0.8], [0.6, 0.6, 0.0])
+    expected = np.array([0.6, 0.6, 1.1])
+    world_robot = make_T(rot_z(expected[2]), [*expected[:2], 0.0])
+    view = inv_T(T_world_cam) @ world_robot
+    size = 0.08
+    tags = []
+    for side in ['right', 'top']:
+        robot_tag = robot_tag_transform(side, 0.05, 0.25)
+        camera_tag = view @ robot_tag
+        rvec, _ = cv2.Rodrigues(camera_tag[:3, :3])
+        corners, _ = cv2.projectPoints(object_points(size), rvec, camera_tag[:3, 3], K, None)
+        tags.append((robot_tag, corners.reshape(4, 2)))
+    seed = expected + [0.04, -0.025, -0.12]
+    pose, cov = fit_floor_pose(seed, T_world_cam, tags, size, K, None, 1.5, 0.03)
+    assert np.allclose(pose, expected, atol=1e-6)
+    assert np.all(np.linalg.eigvalsh(cov) > 0)
+
+
+def test_noisy_multitag_accuracy_and_covariance():
+    """Paired noisy corners, known camera: test the actual frame pipeline's fit and covariance."""
+    import cv2
+    from eye_perception.tag_detector import area_px, object_points
+    from eye_perception.tag_localizer import inv_T, robot_tag_transform
+
+    camera = look_at([0.4, -1.0, 0.8], [0.6, 0.6, 0.0])
+    expected = np.array([0.6, 0.6, 1.1])
+    world_robot = make_T(rot_z(expected[2]), [*expected[:2], 0.0])
+    tags = {i: robot_tag_transform(side, 0.05, 0.25)
+            for i, side in enumerate(('right', 'top'))}
+    ideal = {}
+    for i, transform in tags.items():
+        camera_tag = inv_T(camera) @ world_robot @ transform
+        rvec, _ = cv2.Rodrigues(camera_tag[:3, :3])
+        points, _ = cv2.projectPoints(object_points(0.08), rvec, camera_tag[:3, 3], K, None)
+        ideal[i] = points.reshape(4, 2)
+    cfg = {'dictionary': 'DICT_5X5_250', 'robot_tag_size': 0.08,
+           'anchor_tag_size': 0.15, 'robot_tags': {i: {'z': 0.25} for i in tags}}
+    pipeline = TagPipeline(cfg, tags, {})
+    pipeline.T_world_cam, pipeline.camera_stamp = camera, 0.0
+    rng = np.random.default_rng(106)
+    fused_errors, largest_errors, mahal = [], [], []
+    single_errors = {i: [] for i in tags}
+    for _ in range(100):
+        noisy = {i: corners + rng.normal(0, 1.5, corners.shape) for i, corners in ideal.items()}
+        best_id = max(noisy, key=lambda i: area_px(noisy[i]))
+        pipeline.detector.detect = lambda image, found=noisy: found
+        fused = pipeline.process(None, 0.0, K).fix
+        assert fused is not None
+        for i in tags:
+            pipeline.detector.detect = lambda image, found={i: noisy[i]}: found
+            single = pipeline.process(None, 0.0, K).fix
+            assert single is not None
+            single_errors[i].append(np.linalg.norm(single.pose[:2] - expected[:2]))
+            if i == best_id:
+                largest_errors.append(single_errors[i][-1])
+        error = fused.pose - expected
+        error[2] = math.remainder(error[2], 2 * math.pi)
+        fused_errors.append(np.linalg.norm(error[:2]))
+        mahal.append(error @ np.linalg.solve(fused.cov, error))
+    # Compare the practical largest-tag policy and the best fixed tag over all 100 trials.
+    assert np.mean(fused_errors) < min(np.mean(errors) for errors in single_errors.values())
+    assert np.mean(fused_errors) < np.mean(largest_errors)
+    assert 1.5 <= np.mean(mahal) <= 6.0
+
+
+def test_moving_camera_uses_recent_yaw_about_measured_pivot():
+    from eye_perception.tag_pipeline import TagPipeline
+
+    pipeline = TagPipeline({'dictionary': 'DICT_5X5_250', 'robot_tag_size': 0.08,
+                            'anchor_tag_size': 0.15, 'robot_tags': {}},
+                           {}, {}, moving_camera=True, pan_pivot=[0.4, -0.6])
+    pipeline.T_world_cam = make_T(np.eye(3), [0.5, -0.6, 0.75])
+    pipeline.camera_stamp = 10.0
+    pipeline.anchor_yaw = 0.0
+    assert pipeline.camera_pose(10.4) is None
+    turned = pipeline.camera_pose(10.4, np.pi / 2)
+    assert np.allclose(turned[:3, 3], [0.4, -0.5, 0.75])
+    assert np.allclose(turned[:3, :3], rot_z(np.pi / 2))
+    assert pipeline.camera_pose(11.1, np.pi / 2) is None

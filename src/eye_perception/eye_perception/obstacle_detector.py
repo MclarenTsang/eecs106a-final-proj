@@ -1,26 +1,5 @@
-"""Obstacle grids in W: from tagged boxes (B3, done) and from the image alone (B5, skeleton).
-
-tagged_box_grid() is the first tier: each box's tag pose becomes a footprint in the grid.
-detect_obstacles() below is the tag-free tier, a SKELETON for workstream B (see SPEC 6.5):
-nothing in it is implemented yet.
-
-Output contract (the planner and the simulator already use it):
-    int8 array [ny, nx], row 0 at the arena origin, same as nav_msgs/OccupancyGrid
-    0 = free floor, 100 = obstacle, -1 = not seen (outside the view or hidden behind a box)
-
-Suggested steps for detect_obstacles:
-  1. Homography from the image to the floor plane, from the camera pose and
-     intrinsics (or directly from the four floor anchor tags).
-  2. Warp the image to a top-down view of the arena at `resolution` m per cell.
-  3. Floor model: learn the floor colour from an empty-arena frame; anything
-     that does not match is an obstacle. Erode/dilate to remove speckle.
-  4. Mask out the robot (its pose is known from the tags) so it is not an obstacle.
-  5. Cells outside the image, or behind an obstacle as seen from the camera, are -1.
-
-A box leans away from the camera in the top-down view, so its far side smears
-into the cells behind it. That is why step 5 marks them unknown instead of
-occupied. The LiDAR layer in the costmap fills them in.
-"""
+"""Project tagged footprints and tag-free obstacle contact edges onto the floor grid."""
+import cv2
 import numpy as np
 
 from eye_perception.tag_localizer import planar_pose
@@ -58,14 +37,94 @@ def tagged_box_grid(box_poses, boxes, arena, resolution, seen=None):
     return grid
 
 
-def detect_obstacles(image, K, T_world_cam, arena, resolution, robot_xy=None, robot_radius=0.15):
-    """Return the obstacle grid for one camera frame.
 
-    image        BGR image (H, W, 3)
-    K            3x3 camera matrix
-    T_world_cam  4x4 camera pose in W (tag_localizer.camera_from_anchor)
-    arena        (width, height) in metres; the grid covers exactly this
-    resolution   metres per cell
-    robot_xy     robot position to mask out, if known
+def floor_model(reference):
+    """Estimate a robust Lab colour model from a crop of unobstructed floor."""
+    pixels = cv2.cvtColor(reference, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
+    median = np.median(pixels, axis=0)
+    scale = np.maximum(1.4826 * np.median(np.abs(pixels - median), axis=0), [9, 5, 5])
+    return median, scale
+
+
+def floor_cells(shape, resolution):
+    y, x = np.indices(shape, dtype=float)
+    return np.stack(((x + 0.5) * resolution, (y + 0.5) * resolution, np.zeros(shape)), axis=-1)
+
+
+def foreground_contacts(image, model, ignore_tags):
+    if image.ndim == 2:
+        image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB).astype(np.float32)
+    median, scale = model
+    mask = (np.linalg.norm((lab - median) / scale, axis=-1) > 4).astype(np.uint8)
+    for corners in ignore_tags:
+        center = np.mean(corners, axis=0)
+        outline = center + 1.35 * (corners - center)
+        cv2.fillConvexPoly(mask, np.rint(outline).astype(np.int32), 0)
+    kernel = np.ones((3, 3), dtype=np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    contacts = []
+    for i in range(1, count):
+        x, y, w, h, area = stats[i]
+        if area < 36 or h < 5 or y + h >= image.shape[0]:
+            continue                         # no visible contact edge in a clipped component
+        component = labels[y:y + h, x:x + w] == i
+        columns = np.flatnonzero(component.any(axis=0))
+        bottom = y + h - 1 - np.argmax(component[::-1, columns], axis=0)
+        grounded = bottom >= bottom.max() - max(6, h * 0.35)
+        contacts.append(np.column_stack((x + columns[grounded], bottom[grounded])).astype(float))
+    return contacts
+
+
+def detect_obstacles(image, K, T_world_cam, arena, resolution, robot_xy=None, robot_radius=0.15,
+                     *, model=None, dist=None, tagged=None, ignore_tags=()):
+    """Return free/occupied/unknown cells. Colour segmentation requires a floor model.
+
+    Tagged footprints are merged before tracing shadows. With no model, only the
+    tagged footprints and the camera's visible floor contribute.
     """
-    raise NotImplementedError('workstream B: see the steps in the module docstring')
+    nx, ny = (int(round(a / resolution)) for a in arena)
+    cells = floor_cells((ny, nx), resolution)
+    rotation, camera = T_world_cam[:3, :3], T_world_cam[:3, 3]
+    camera_points = (cells - camera) @ rotation
+    front = camera_points[..., 2] > 0.01
+    visible = np.zeros((ny, nx), dtype=bool)
+    if np.any(front):
+        pixels, _ = cv2.projectPoints(camera_points[front], np.zeros(3), np.zeros(3), K, dist)
+        u, v = pixels.reshape(-1, 2).T
+        visible[front] = (u >= 0) & (v >= 0) & (u < image.shape[1]) & (v < image.shape[0])
+
+    occupied = np.zeros((ny, nx), dtype=bool) if tagged is None else tagged == OCCUPIED
+    if model is not None:
+        for contacts in foreground_contacts(image, model, ignore_tags):
+            rays = cv2.undistortPoints(contacts.reshape(-1, 1, 2), K, dist).reshape(-1, 2)
+            rays = np.column_stack((rays, np.ones(len(rays)))) @ rotation.T
+            downward = rays[:, 2] < -1e-6
+            rays = rays[downward]
+            xy = camera[:2] - camera[2] * rays[:, :2] / rays[:, 2, None]
+            in_arena = ((xy >= 0) & (xy < [nx * resolution, ny * resolution])).all(axis=1)
+            if robot_xy is not None and len(xy):
+                near_robot = np.linalg.norm(xy - robot_xy, axis=1) <= robot_radius
+                if np.count_nonzero(near_robot) > len(xy) / 2:
+                    continue
+                in_arena &= ~near_robot
+            x, y = np.floor(xy[in_arena] / resolution).astype(int).T
+            occupied[y, x] = True
+
+    dx, dy = np.moveaxis(cells[..., :2] - camera[:2], -1, 0)
+    ranges = np.hypot(dx, dy)
+    n_angles = 720
+    angles = (np.arctan2(dy, dx) + np.pi) * n_angles / (2 * np.pi)
+    sectors = np.floor(angles).astype(int) % n_angles
+    horizon = np.full(n_angles, np.inf)
+    # Represent a cell by its circumscribed circle to cover gaps between adjacent rays.
+    radius = resolution / np.sqrt(2)
+    for angle, distance in zip(angles[occupied], ranges[occupied]):
+        span = np.arcsin(min(1.0, radius / max(distance, radius))) * n_angles / (2 * np.pi)
+        bins = np.arange(int(np.floor(angle - span)), int(np.floor(angle + span)) + 1) % n_angles
+        horizon[bins] = np.minimum(horizon[bins], distance + radius)
+    grid = np.full((ny, nx), UNKNOWN, dtype=np.int8)
+    grid[visible & (ranges <= horizon[sectors])] = FREE
+    grid[occupied] = OCCUPIED
+    return grid

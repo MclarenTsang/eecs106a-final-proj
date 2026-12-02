@@ -121,7 +121,7 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
     latest = LatestFrame()
     sender = Sender(conn)
     stats = Stats()
-    yaw = [0.0]
+    yaw = [None]
 
     def guarded(fn):
         def run():

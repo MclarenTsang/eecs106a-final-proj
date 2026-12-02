@@ -4,5 +4,5 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 for path in ('src/eye_sim', 'src/eye_control', 'src/eye_estimation', 'src/eye_planning',
-             'src/eye_perception', 'tools', 'reachy_bridge', 'tests'):
+             'src/eye_perception', 'src/eye_bringup', 'tools', 'reachy_bridge', 'tests'):
     sys.path.insert(0, os.path.join(ROOT, path))

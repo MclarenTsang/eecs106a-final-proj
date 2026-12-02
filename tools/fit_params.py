@@ -102,6 +102,9 @@ def measure(rec):
     if rec.count('scan') > 2:
         t = rec.array('scan', 't')
         ranges = rec.array('scan', 'ranges').astype(float)
+        # Keep invalid samples out of both extrema and still-beam noise when
+        # reading raw driver data preserved by bag_to_recording.
+        ranges[(ranges < rec.scan_range_min) | (ranges >= rec.scan_range_max)] = np.nan
         out['scan_rate'] = rate(t)
         out['n_beams'] = int(ranges.shape[1])
         finite = ranges[np.isfinite(ranges)]

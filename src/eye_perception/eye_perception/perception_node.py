@@ -2,15 +2,12 @@
 
 B2 done: camera pose from the floor anchors and robot fixes from the robot's tags
 (the work is in tag_pipeline.py; this node only converts messages).
-B3 done: the obstacle grid from tagged boxes (obstacle_detector.tagged_box_grid). Tag-free
-obstacles (B5) are not implemented yet.
+Uses tagged boxes and optionally a floor colour reference to map untagged obstacles.
 
 Subscribes   /image_raw (Image), /camera_info (CameraInfo)    from the Reachy bridge
 Publishes    /eye/camera_pose (PoseStamped in `world`)        from the floor anchor tags
              /eye/robot_fix (PoseWithCovarianceStamped)       from the tags on the robot
-             /eye/obstacle_grid (OccupancyGrid in `world`)    from the box tags: 100 under a box,
-                                                              0 elsewhere (the whole arena counts as
-                                                              seen), only while a camera pose is known
+             /eye/obstacle_grid (OccupancyGrid in `world`)    visible floor, obstacles and unknowns
 
 Every output is stamped with the IMAGE's header stamp (capture time), not now():
 the EKF needs to know how old the fix is.
@@ -22,7 +19,11 @@ Parameters
   tags_file            path to tags.yaml (required)
   camera_pose_max_age  s; keep using the last camera pose this long with no anchor in view
   max_tilt_deg         reject robot solves tipped further than this (mirror-pose guard)
-  pixel_noise          px, heading_noise_deg: inputs to the stand-in fix covariance
+  max_camera_roll_deg  reject anchor solves that roll the camera further than this (same guard)
+  pixel_noise          px, heading_noise_deg: noise floors for the pose fit
+  floor_reference      image crop of unobstructed floor for tag-free segmentation
+  moving_camera       require yaw telemetry during a short anchor dropout
+  reachy_pivot        measured pan pivot as x,y in world, in metres
   arena_width, arena_height   m; the grid covers exactly this, origin at the arena corner (2.0, 1.5)
   grid_resolution      m per cell (0.025)
   grid_period          s; publish the grid at most this often, by image capture time (0.5)
@@ -31,17 +32,18 @@ Parameters
 """
 import math
 
+import cv2
 import numpy as np
 import rclpy
 from cv_bridge import CvBridge
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Vector3Stamped
 from nav_msgs.msg import OccupancyGrid
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
-from eye_perception.obstacle_detector import tagged_box_grid
+from eye_perception.obstacle_detector import detect_obstacles, floor_model, tagged_box_grid
 from eye_perception.tag_localizer import camera_body
 from eye_perception.tag_pipeline import TagPipeline, load_tags, quaternion
 
@@ -56,17 +58,31 @@ class PerceptionNode(Node):
         if not path:
             raise RuntimeError('set the tags_file parameter to the path of tags.yaml')
         cfg, robot_tags, anchor_tags, self.box_tags = load_tags(path)
+        pivot_text = self.declare_parameter('reachy_pivot', '').value
+        pivot = [float(coord) for coord in pivot_text.split(',')] if pivot_text else None
+        if pivot is not None and (len(pivot) != 2 or not np.all(np.isfinite(pivot))):
+            raise ValueError('reachy_pivot must be the measured x,y of the pan axis in world')
+        self.head_yaw = None
         self.pipeline = TagPipeline(
             cfg, robot_tags, anchor_tags,
             camera_pose_max_age=self.declare_parameter('camera_pose_max_age', 1.0).value,
             max_tilt=math.radians(self.declare_parameter('max_tilt_deg', 20.0).value),
             pixel_noise=self.declare_parameter('pixel_noise', 1.5).value,
-            heading_noise=math.radians(self.declare_parameter('heading_noise_deg', 2.0).value))
+            heading_noise=math.radians(self.declare_parameter('heading_noise_deg', 2.0).value),
+            max_camera_roll=math.radians(self.declare_parameter('max_camera_roll_deg', 45.0).value),
+            moving_camera=self.declare_parameter('moving_camera', False).value, pan_pivot=pivot)
         self.arena = (self.declare_parameter('arena_width', 2.0).value,
                       self.declare_parameter('arena_height', 1.5).value)
         self.resolution = self.declare_parameter('grid_resolution', 0.025).value
         self.grid_period = self.declare_parameter('grid_period', 0.5).value
         self.box_hold = self.declare_parameter('box_hold', 2.0).value
+        self.floor = None
+        reference = self.declare_parameter('floor_reference', '').value
+        if reference:
+            image = cv2.imread(reference, cv2.IMREAD_COLOR)
+            if image is None:
+                raise ValueError(f'cannot read floor reference: {reference}')
+            self.floor = floor_model(image)
         self.box_last = {}                  # {id: (stamp last seen, T_world_box)}
         self.grid_stamp = None              # capture time of the last grid published
         self.bridge = CvBridge()
@@ -77,6 +93,7 @@ class PerceptionNode(Node):
         self.fix_pub = self.create_publisher(PoseWithCovarianceStamped, '/eye/robot_fix', 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, '/eye/obstacle_grid', 10)
         self.create_subscription(CameraInfo, '/camera_info', self.on_info, 10)
+        self.create_subscription(Vector3Stamped, '/eye/head_yaw', self.on_yaw, 10)
         self.create_subscription(Image, '/image_raw', self.on_image, qos_profile_sensor_data)
         self.get_logger().info(f'{len(robot_tags)} robot tags, {len(anchor_tags)} anchors, '
                                f'dictionary {cfg["dictionary"]}')
@@ -85,6 +102,11 @@ class PerceptionNode(Node):
         self.K = np.array(msg.k, dtype=float).reshape(3, 3)
         self.dist = np.array(msg.d, dtype=float)
 
+    def on_yaw(self, msg):
+        if math.isfinite(msg.vector.z):
+            stamp = msg.header.stamp.sec + 1e-9 * msg.header.stamp.nanosec
+            self.head_yaw = (stamp, msg.vector.z)
+
     def on_image(self, msg):
         if self.K is None:
             self.get_logger().warn('no /camera_info yet', throttle_duration_sec=5.0)
@@ -92,7 +114,10 @@ class PerceptionNode(Node):
         encoding = 'mono8' if msg.encoding in ('mono8', '8UC1') else 'bgr8'
         image = self.bridge.imgmsg_to_cv2(msg, desired_encoding=encoding)
         stamp = msg.header.stamp.sec + 1e-9 * msg.header.stamp.nanosec
-        result = self.pipeline.process(image, stamp, self.K, self.dist)
+        yaw = None
+        if self.head_yaw is not None and 0 <= stamp - self.head_yaw[0] <= 0.15:
+            yaw = self.head_yaw[1]
+        result = self.pipeline.process(image, stamp, self.K, self.dist, head_yaw=yaw)
 
         if result.camera is not None:
             self.publish_camera(msg.header.stamp, result.camera)
@@ -108,15 +133,18 @@ class PerceptionNode(Node):
         self.box_last.update({i: (stamp, T) for i, T in result.boxes.items()})
         self.box_last = {i: (t, T) for i, (t, T) in self.box_last.items()
                          if stamp - t <= self.box_hold}
-        if self.pipeline.camera_pose(stamp) is not None and (
-                self.grid_stamp is None or stamp - self.grid_stamp >= self.grid_period):
+        cam = self.pipeline.camera_pose(stamp, head_yaw=yaw)
+        if cam is not None and (self.grid_stamp is None or stamp - self.grid_stamp >= self.grid_period):
             self.grid_stamp = stamp
-            self.publish_grid(msg.header.stamp)
-        # TODO(B5) tag-free obstacles: obstacle_detector.detect_obstacles into the same grid.
+            self.publish_grid(msg.header.stamp, image, cam, result)
 
-    def publish_grid(self, stamp):
+    def publish_grid(self, stamp, image, cam, result):
         poses = {i: T for i, (_, T) in self.box_last.items()}
-        data = tagged_box_grid(poses, self.box_tags, self.arena, self.resolution)
+        tagged = tagged_box_grid(poses, self.box_tags, self.arena, self.resolution)
+        robot_xy = result.fix.pose[:2] if result.fix is not None else None
+        ignore = [corners for i, corners in result.corners.items() if i not in self.box_tags]
+        data = detect_obstacles(image, self.K, cam, self.arena, self.resolution, robot_xy,
+                                model=self.floor, dist=self.dist, tagged=tagged, ignore_tags=ignore)
         msg = OccupancyGrid()
         msg.header.stamp = stamp                      # capture time
         msg.header.frame_id = WORLD

@@ -219,6 +219,16 @@ def test_a_blocked_cell_within_a_metre_replans_at_once_and_one_behind_does_not()
     assert replan_due(grid, farther, points, start, 0, ahead=1.5) == (True, 1)
 
 
+def test_replan_checks_a_cell_between_waypoints_and_measures_from_segment_projection():
+    grid = Grid(np.zeros((40, 80), dtype=np.int8), 0.025)
+    points = [(0.5125, 0.5125), (0.5625, 0.5125), (0.6125, 0.5125)]
+    blocked = np.zeros_like(grid.data, dtype=bool)
+    blocked[20, 21] = True
+    assert replan_due(grid, blocked, points, points[0], 0) == (True, 1)
+    # The robot has crossed the blocked cell, but its nearest waypoint is still ahead.
+    assert replan_due(grid, blocked, points, (0.555, 0.5125), 0) == (False, 0)
+
+
 def test_the_distance_is_measured_along_the_path_not_in_a_straight_line():
     """A U: 1.5 m up, 0.3 m across, 1.5 m down. The end of it is 0.3 m from the start."""
     grid = Grid(np.zeros((40, 80), dtype=np.int8), 0.05)
@@ -292,6 +302,34 @@ def test_inf_beams_clear_up_to_range_max_and_mark_nothing():
         lidar.update(pose, ranges, BEAMS, 0.12, 3.5)
     wall = (int(pose[1] / res), int(ROOM[2] / res))               # the wall at x = 2.4875, y = 1.0
     assert lidar.free()[wall] and not lidar.occupied()[wall]
+
+
+@pytest.mark.parametrize('direction', [1, -1])
+def test_front_only_scan_clears_its_field_of_view_in_either_order(direction):
+    from eye_planning.costmap import LidarMap
+
+    lidar = LidarMap((80, 120), 0.025)
+    pose = (1.5, 1.0, 0.0)
+    # ±90° about forward, indexed in either direction.
+    for _ in range(2):
+        lidar.update(pose, np.full(181, np.inf), direction * BEAMS, 0.12, 3.5,
+                     -direction * np.pi / 2)
+    assert lidar.free()[cell_of(2.0, 1.0)]
+    assert lidar.percent()[cell_of(1.0, 1.0)] == UNKNOWN
+
+
+def test_out_of_range_finite_values_leave_space_unknown():
+    from eye_planning.costmap import LidarMap
+
+    lidar = LidarMap((80, 120), 0.025)
+    ranges = [3.6, 0.03, -np.inf, np.nan, 3.5, np.inf]
+    pose, step = (1.5, 1.0, 0.0), np.pi / 3
+    for _ in range(2):
+        lidar.update(pose, ranges, step, 0.12, 3.5)
+    bearings = np.arange(len(ranges)) * step
+    cells = cell_of(pose[0] + 0.6 * np.cos(bearings), pose[1] + 0.6 * np.sin(bearings))
+    assert (lidar.percent()[cells][:4] == UNKNOWN).all()
+    assert lidar.free()[cells][4:].all()
 
 
 def test_lidar_ignores_bad_beams_and_a_hit_outlasts_one_miss():
@@ -383,3 +421,21 @@ def test_lidar_forgets_a_hit_that_nothing_sees_again():
     for _ in range(60):                                           # then no beam reaches that cell
         lidar.update(pose, np.full(360, np.nan), BEAMS, 0.12, 3.5)
     assert not lidar.occupied()[ahead]
+
+
+
+def test_lidar_clearing_advances_known_space_route():
+    from eye_planning.costmap import LidarMap, unknown_cells
+
+    grid = Grid(np.zeros((20, 24), dtype=np.int8), 0.1)
+    grid.data[:, 9:] = -1
+    lidar = LidarMap(grid.data.shape, grid.resolution)
+    blocked, cost = build_cost(grid, lidar=lidar)
+    start, goal = (0.45, 1.05), (1.85, 1.05)
+    _, route = plan(grid, blocked, cost, start, goal, unknown=unknown_cells(grid, lidar))
+    assert route[-1][0] < 0.9
+    lidar.logodds[7:14, 8:21] = -3
+    blocked, cost = build_cost(grid, lidar=lidar)
+    assert cost[10, 12] == 1.0
+    _, route = plan(grid, blocked, cost, start, goal, unknown=unknown_cells(grid, lidar))
+    assert route[-1] == goal

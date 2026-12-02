@@ -4,7 +4,7 @@ How the TurtleBot follows the planner's path (workstream E). Code in
 [src/eye_control](../src/eye_control/eye_control/), parameters in
 [params.yaml](../src/eye_bringup/config/params.yaml).
 
-Every command goes through four steps, in this order:
+The controller requires a route for the current goal, fresh state and scan data, and a recent accepted camera fix. The thresholds and robot checks are in the [demo guide](demo-audit.md#what-still-needs-the-robots).
 
 1. **Tracker** turns the path and the EKF pose into `(v, w)`: pure pursuit or feedback
    linearization ([controllers.py](../src/eye_control/eye_control/controllers.py)).
@@ -12,8 +12,7 @@ Every command goes through four steps, in this order:
    0.2 m ([safety.py](../src/eye_control/eye_control/safety.py)).
 3. **Recovery** takes over if that stop holds the robot still
    ([recovery.py](../src/eye_control/eye_control/recovery.py)).
-4. **Command limiter** clips to the speed limits and limits how fast either speed may change, so
-   `/cmd_vel` never asks the base for more than it has (`CommandLimiter` in safety.py).
+4. **Command limiter** clips and ramps normal tracking commands. Localization uncertainty also scales the command. An expired input or a cleared route sends zero immediately. A blocked front or rear sector cancels velocity toward that obstacle. Measure the base's physical stopping distance separately.
 
 ## Limits
 
@@ -29,7 +28,7 @@ These are the TurtleBot3 Burger's spec minus headroom. **They are not measured y
 model and its limits come from A1. When they are known, put them in
 [setup.md, "Measured numbers"](setup.md#5-measured-numbers), in `Limits` in controllers.py and in
 params.yaml. A test checks that params.yaml and `Limits` agree, and another that a full simulated
-run never breaks any limit.
+run respects nominal acceleration while preserving immediate stop commands.
 
 ## Getting unstuck
 
@@ -51,8 +50,7 @@ python tools/run_sim.py --scenario stuck --plot stuck.png       # backs off once
 python tools/run_sim.py --scenario stuck --no-recovery          # parked until the 120 s timeout
 ```
 
-The marks are a stand-in for the LiDAR costmap layer (D1). Once that exists the planner sees the
-box on its own and the replan request mostly just asks for a fresh path.
+The planner also integrates individual scans into the LiDAR layer. Recovery marks retain obstacles seen during a failed attempt.
 
 ## Pure pursuit or feedback linearization?
 
@@ -62,23 +60,22 @@ box on its own and the replan request mostly just asks for a fresh path.
 python tools/compare_controllers.py           # 10 seeds x 6 scenarios x 2 controllers, about a minute
 ```
 
-Simulator, 10 seeds per scenario, both controllers on the same noise (`stuck` included):
+Simulator comparison with the localization watchdog enabled and ten seeds per scenario.
+Both controllers reached the goal in all five nominal scenarios. In the low-camera scenario,
+both stopped when the robot tag remained occluded.
 
 | | Pure pursuit | Feedback linearization |
 |---|---|---|
-| Reached the goal | 60/60 | 60/60 |
-| Path error, RMS | 2.0 cm | 1.5 cm |
-| Worst path error (replan scenario) | 8.7 cm | 4.0 cm |
-| Time to goal | 27.0 s | 28.5 s |
-| Turn-rate change, RMS (smoothness) | 1.07 rad/s² | 2.59 rad/s² |
+| Reached the goal | 50/60 | 50/60 |
+| Path error, RMS | 2.2 cm | 0.9 cm |
+| Worst path error (replan scenario) | 7.6 cm | 3.3 cm |
+| Time to goal | 24.1 s | 23.9 s |
+| Turn-rate change, RMS (smoothness) | 1.03 rad/s² | 1.71 rad/s² |
 
-**For the demo: pure pursuit.** Both are equally reliable and both stay far inside the 10 cm goal
-tolerance. Feedback linearization follows the path more tightly, most of all on sharp corners,
-where pure pursuit cuts inside by up to about 9 cm. But it works the steering about 2.4 times as
-hard. Jerky turning blurs the tags in Reachy's images, makes the wheels slip (worse odometry), and
-asks more of the head tracker. Pure pursuit is also a little faster. The planner already keeps
-7.5 cm of margin plus a cost that falls off smoothly around every box, which absorbs pure
-pursuit's corner cutting.
+**For the demo, use pure pursuit.** It matched the arrival count and had about 40% less RMS
+turn-rate change. Smoother turns help keep the tags sharp in Reachy's images and reduce demands
+on the head tracker. Feedback linearization tracked the path more tightly, especially on the
+replan layout. The planner uses a 7.5 cm margin and a soft cost around obstacles.
 
 Switch to `feedback_lin` for a layout with gaps much tighter than the simulated ones. This is a
 simulator result. Repeat it on the real robot once it drives (E3): the same course with each

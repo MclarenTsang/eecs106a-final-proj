@@ -41,6 +41,11 @@ def _header():
     return Msg(stamp=Msg(sec=0, nanosec=0), frame_id='')
 
 
+class Vector3Stamped(Msg):
+    def __init__(self):
+        super().__init__(header=_header(), vector=_vector())
+
+
 class Pose(Msg):
     def __init__(self):
         super().__init__(position=_vector(), orientation=_quaternion())
@@ -93,6 +98,11 @@ class LaserScan(Msg):
                          scan_time=0.0, range_min=0.0, range_max=0.0, ranges=[])
 
 
+class TimeReference(Msg):
+    def __init__(self):
+        super().__init__(header=_header(), time_ref=Msg(sec=0, nanosec=0), source='')
+
+
 class OccupancyGrid(Msg):
     def __init__(self):
         super().__init__(header=_header(),
@@ -125,6 +135,12 @@ class Float64(Msg):
 class CvBridge:
     def imgmsg_to_cv2(self, msg, desired_encoding='passthrough'):
         return msg.data
+
+    def cv2_to_imgmsg(self, array, encoding):
+        msg = Image()
+        msg.height, msg.width = array.shape[:2]
+        msg.data, msg.encoding = array, encoding
+        return msg
 
 
 class Publisher:
@@ -178,7 +194,7 @@ class Node:
     def create_subscription(self, msg_type, topic, callback, qos):
         self.subs[topic] = callback
 
-    def create_timer(self, period, callback):
+    def create_timer(self, period, callback, clock=None):
         self.timers.append(callback)
 
     def get_logger(self):
@@ -196,6 +212,8 @@ def _modules(params):
     rclpy.shutdown = lambda: None
     mods = {
         'rclpy': rclpy,
+        'rclpy.clock': Msg(Clock=Msg, ClockType=Msg(STEADY_TIME='steady')),
+        'builtin_interfaces.msg': Msg(Time=Msg),
         'rclpy.node': Msg(Node=node_cls),
         'rclpy.qos': Msg(qos_profile_sensor_data='sensor_data'),
         'rclpy.signals': Msg(SignalHandlerOptions=Msg(NO='no')),
@@ -203,13 +221,14 @@ def _modules(params):
         'geometry_msgs': types.ModuleType('geometry_msgs'),
         'geometry_msgs.msg': Msg(Pose=Pose, PoseArray=PoseArray, PoseStamped=PoseStamped,
                                  PoseWithCovarianceStamped=PoseWithCovarianceStamped, Twist=Twist,
-                                 TransformStamped=TransformStamped),
+                                 TransformStamped=TransformStamped, Vector3Stamped=Vector3Stamped),
         'nav_msgs': types.ModuleType('nav_msgs'),
         'nav_msgs.msg': Msg(Odometry=Odometry, Path=Path, OccupancyGrid=OccupancyGrid),
         'std_msgs': types.ModuleType('std_msgs'),
         'std_msgs.msg': Msg(Float64=Float64),
         'sensor_msgs': types.ModuleType('sensor_msgs'),
-        'sensor_msgs.msg': Msg(LaserScan=LaserScan, Image=Image, CameraInfo=CameraInfo),
+        'sensor_msgs.msg': Msg(LaserScan=LaserScan, Image=Image, CameraInfo=CameraInfo,
+                               TimeReference=TimeReference),
         'tf2_ros': Msg(TransformBroadcaster=TransformBroadcaster),
         'cv_bridge': Msg(CvBridge=CvBridge),
     }

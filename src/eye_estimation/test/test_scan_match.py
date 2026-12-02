@@ -76,6 +76,20 @@ def test_too_few_points_is_rejected():
     assert pose is None and cov is None and n < 30
 
 
+def test_offset_rotated_laser_returns_axle_pose():
+    from eye_estimation.scan_match import scan_points
+    axle = np.array([1., 2., 0.3])
+    laser = (0.17, -0.08, 0.55)
+    c, s = np.cos(axle[2]), np.sin(axle[2])
+    sensor = axle + [c * laser[0] - s * laser[1], s * laser[0] + c * laser[1], laser[2]]
+    pose, _, _ = match(scan(sensor), axle, edge_points(WORLD), RES, laser=laser)
+    assert np.linalg.norm(pose[:2] - axle[:2]) < 0.01
+    assert error(pose, axle)[1] < math.radians(1)
+    points, _ = scan_points([1., 3.5, 4., np.nan], .1, 0., .1,
+                            laser=(.2, .1, np.pi / 2), range_max=3.5)
+    assert np.allclose(points, [[.2, 1.1]])
+
+
 def test_a_scan_from_a_different_room_is_rejected():
     t = 0.1                     # a smaller room whose walls stand clear of every wall and box in the map
     walls = [Box('l', 0.6 - t / 2, 1.5, t, 2.0 + 2 * t), Box('r', 3.4 + t / 2, 1.5, t, 2.0 + 2 * t),

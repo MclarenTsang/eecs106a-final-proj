@@ -10,8 +10,8 @@ HeadTracker (below) adds, on top of pan_command:
   - it keeps the command LIMIT_MARGIN inside the pan limit, so the head never rides its stop;
   - it pulls the command back so at least one floor anchor stays in view, or the camera pose
     goes stale (anchors given as a list of positions, no anchors: this step does nothing);
-  - after LOST_AFTER s without a robot fix it sweeps outward from the last command until a fix
-    arrives (search_pan only covers start-up, before there is any estimate);
+  - after LOST_AFTER s without a robot fix it sweeps around the current predicted bearing
+    until a fix arrives (search_pan covers start-up, before there is an estimate);
   - once the command has been steady for STEADY_FOR s it re-estimates `base_facing` as the
     camera's yaw minus the commanded pan, so nobody has to measure it.
 
@@ -102,7 +102,7 @@ class HeadTracker:
                  limit=math.radians(155.0), anchors=(), view=math.radians(75.0), t0=0.0):
         self.base_facing = base_facing
         self.deadband = deadband
-        self.limit = limit - LIMIT_MARGIN
+        self.limit = max(0.0, limit - LIMIT_MARGIN)
         self.anchors = list(anchors)
         self.view = view
         self.t0 = t0
@@ -110,7 +110,6 @@ class HeadTracker:
         self.last_fix = t0
         self.steady_since = t0
         self.lost_at = None
-        self.centre = 0.0
 
     def on_fix(self, t):
         self.last_fix = t
@@ -123,21 +122,23 @@ class HeadTracker:
     def update(self, t, robot, v, camera_xy):
         """The pan to command at time t. `robot` is (x, y, yaw) from /state, or None before it."""
         if robot is None or camera_xy is None:
-            cmd = search_pan(t - self.t0)
-        elif t - self.last_fix > LOST_AFTER:
-            if self.lost_at is None:
-                self.lost_at, self.centre = t, self.cmd
-            cmd = sweep_pan(self.centre, t - self.lost_at, self.limit)
+            cmd = search_pan(t - self.t0, amplitude=min(math.radians(60.0), self.limit))
         else:
-            self.lost_at = None
             ahead = lead_point(robot[:2], robot[2], v)
-            cmd = pan_command(ahead, camera_xy, self.base_facing, self.cmd, self.deadband,
-                              self.limit)
-            if self.anchors:
-                want = wrap(math.atan2(ahead[1] - camera_xy[1], ahead[0] - camera_xy[0])
-                            - self.base_facing)
-                cmd = keep_anchor(cmd, want, camera_xy, self.base_facing, self.anchors,
-                                  self.view, self.limit)
+            want = wrap(math.atan2(ahead[1] - camera_xy[1], ahead[0] - camera_xy[0])
+                        - self.base_facing)
+            if t - self.last_fix > LOST_AFTER:
+                if self.lost_at is None:
+                    self.lost_at = t
+                centre = max(-self.limit, min(self.limit, want))
+                cmd = sweep_pan(centre, t - self.lost_at, self.limit)
+            else:
+                self.lost_at = None
+                cmd = pan_command(ahead, camera_xy, self.base_facing, self.cmd, self.deadband,
+                                  self.limit)
+                if self.anchors:
+                    cmd = keep_anchor(cmd, want, camera_xy, self.base_facing, self.anchors,
+                                      self.view, self.limit)
         if cmd != self.cmd:
             self.steady_since = t
         self.cmd = cmd

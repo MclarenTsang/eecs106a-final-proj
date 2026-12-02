@@ -6,6 +6,11 @@ ekf_node:
     k_th: 0.05
     reset_after: 1.0          # s of only gated-out fixes before the EKF resets to the latest fix
     scan_matching: true       # a second fix from matching /scan to /lidar_map (planner_node needs use_lidar)
+    # Starting values. Measure the clock offset and sensor delays on the demo setup.
+    odom_timeout: 0.5         # maximum odometry capture age, s
+    scan_timeout: 0.5         # maximum scan capture age for scan matching, s
+    fix_input_timeout: 1.0    # maximum camera capture age for fusion, s; match the EKF history
+    future_stamp_tolerance: 0.05
 
 planner_node:
   ros__parameters:
@@ -19,7 +24,7 @@ controller_node:
   ros__parameters:
     controller: pure_pursuit  # or feedback_lin
     v_cruise: 0.18
-    # Command limits: /cmd_vel never exceeds these. TurtleBot3 Burger spec minus headroom.
+    # Speed caps and normal tracking slew rates. A loss of authority commands zero immediately.
     # TODO(A1) replace with the measured values in docs/setup.md, "Measured numbers".
     v_max: 0.20               # m/s
     w_max: 2.0                # rad/s
@@ -27,6 +32,15 @@ controller_node:
     alpha_max: 5.0            # rad/s^2
     v_reverse: 0.08           # m/s, only used to back away during recovery
     use_lidar: true
+    # Starting values. Validate delays, braking distance and uncertainty at taped checkpoints.
+    state_timeout: 0.5        # maximum state capture and receive ages, s (each checked)
+    scan_timeout: 0.5         # maximum laser capture and receive ages, s
+    absolute_fix_timeout: 4.0 # maximum age of last accepted camera capture, s
+    future_stamp_tolerance: 0.05 # allowed sensor clock lead, s
+    position_std_slow: 0.05   # m, principal planar position standard deviation
+    position_std_stop: 0.15   # m
+    yaw_std_slow: 0.17453292519943295 # rad (10 deg)
+    yaw_std_stop: 0.5235987755982988  # rad (30 deg)
     stop_distance: 0.20       # LiDAR range straight ahead at which the robot stops
     slow_distance: 0.50       # ...and at which it starts to slow down
     recovery: true            # back away and replan when the LiDAR stop holds the robot still

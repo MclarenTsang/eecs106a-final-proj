@@ -12,6 +12,7 @@ plans a path around the boxes and drives it.
 
 | Doc | What it is |
 |---|---|
+| [Demo guide and audit](docs/demo-audit.md) | What works, gaps to fix, and which commands to run on each machine. |
 | [docs/plan.pdf](docs/plan.pdf) | The three-page plan: requirements, task split, timeline. |
 | [SPEC.md](SPEC.md) | The long version. |
 | [docs/setup.md](docs/setup.md) | Install, build, test. |
@@ -22,8 +23,8 @@ plans a path around the boxes and drives it.
 ## Try it in two minutes (no ROS needed)
 
 ```bash
-pip install numpy matplotlib pytest
-pytest                                                    # about 110 tests
+pip install numpy matplotlib pytest opencv-contrib-python pyyaml
+python -m pytest
 python tools/run_sim.py --scenario replan --plot run.png  # whole loop, saves a picture
 python tools/run_sim.py --record run.npz && python tools/replay.py run.npz --plot replay.png
 ```
@@ -46,9 +47,9 @@ camera -> perception -> EKF -> costmap -> A* -> controller -> wheels
 head tracker -> Reachy's head (keeps the robot in view)
 ```
 
-Each package keeps its maths in plain Python files (numpy only, tested with pytest) and wraps them in
-a thin ROS node. **The simulator publishes the same topics as the hardware**, so every node runs
-unchanged against either.
+The packages keep their algorithms in plain Python modules with thin ROS wrappers. The simulator
+publishes odometry, LiDAR, visual fixes and obstacle grids on the same topics that the navigation
+nodes consume on hardware.
 
 ## Layout and status
 
@@ -57,20 +58,21 @@ unchanged against either.
 | `src/eye_sim` | E · Simulator | Mclaren | Working. Seven scenarios. Numbers are guesses until measured (E4). |
 | `src/eye_control` | E · Control | Mclaren | Working: pure pursuit, feedback linearization, LiDAR stop, speed and acceleration limits, recovery when stuck. |
 | `src/eye_estimation` | C · Estimation, head tracking | open | Working EKF (late camera fixes applied at their capture time) and baseline head tracker. |
-| `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. LiDAR hits join the costmap (tried in the simulator only); unknown cells stay passable. |
-| `src/eye_perception` | B · Perception | Mclaren (B1, B2, B3) | Tag detection, camera pose and robot fixes working on synthetic images (B2), on both OpenCV APIs. Obstacle grid from tagged boxes (B3) works on synthetic frames. Not yet run on real images. Tag-free obstacles (B5) are a skeleton. |
+| `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. The LiDAR layer adds hits and clears unknown space. Known-space routing is available as a launch option. |
+| `src/eye_perception` | B · Perception | Mclaren (B1, B2, B3) | Anchor pose, multi-tag robot fit, tagged boxes and optional floor-colour obstacle mapping. Needs real-camera calibration and validation. |
 | `tools/calibrate_camera.py` | B | Mclaren | Checkerboard calibration to `camera.yaml` (B1). The checked-in `camera.yaml` is a placeholder until it's run on Reachy's camera. |
 | `tools/perception_check.py` | B | Mclaren | Runs perception on saved frames (`view_camera.py --record`) and checks tag ranges against a tape (B1) and fixes against a checkpoint (B2). |
 | `tools/make_tags.py` | A | Mclaren | Print-ready tag sheets from `tags.yaml` (300 dpi PNG, one per id, with the size and a 100 mm ruler to check the print scale). The tags are not printed or measured yet (A4). |
-| `reachy_bridge` | A · Hardware, integration | Mclaren, with Sam | Connects to the robot and reads the head angle. No camera stream or ROS side yet. |
-| `src/eye_bringup` | A | Mclaren, with Sam | `sim.launch.py` works. `robot.launch.py` is untested. |
+| `reachy_bridge` | A · Hardware, integration | Mclaren, with Sam | Reachy TCP stream, clock sync and head commands, with a ROS client in eye_bringup. Validate the combined path on hardware. |
+| `src/eye_bringup` | A | Mclaren, with Sam | Simulator and fixed-head robot launch. The physical TurtleBot driver is still required. |
 | `tools/run_sim.py` | E | Mclaren | The whole loop with no ROS. |
 | `tools/replay.py` | E | Mclaren | Plays a recording (from the simulator or a ROS bag) through the same stack. |
 | `tools/compare_controllers.py`, `tools/fit_params.py` | E | Mclaren | Controller comparison figure; measures the simulator's numbers from a recording. |
+| `tools/height_sweep.py` | Team | | Simulated camera-height sweep and prediction curve. |
 | `tools/ablation.py` | C | Mclaren | Pose-estimate ablation figure (C5): full, no scan matching, odometry only, camera only, no LiDAR. |
 
 **Tasks are GitHub issues**, one per task, labelled by workstream. To claim one, assign yourself.
-Search for `TODO(B)`, `TODO(C)`, `TODO(D)` to find where your workstream starts in the code.
+The [hardware bring-up plan](docs/setup.md#4-the-real-robots) gives the order and acceptance checks.
 
 The navigation stack has not run on the real robots yet. The TurtleBot does not run ROS 2 itself
 (see [docs/setup.md](docs/setup.md), section 4), so issue A1 comes first.

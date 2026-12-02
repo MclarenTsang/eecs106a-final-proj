@@ -42,6 +42,7 @@ class PoseEKF:
         self.x = None              # not initialised until the first fix
         self.P = None
         self.past = []             # (stamp, x, P, delta), state taken before that delta
+        self.corrections = {}      # accepted (pose, covariance) updates by odometry stamp
         self.late = 0              # fixes dropped for being older than the history
         self.reset_after = reset_after   # seconds of gated fixes (capture time) before a reset
         self.resets = 0            # times the filter reset itself because it was lost
@@ -57,6 +58,7 @@ class PoseEKF:
         self.x = np.array(x, dtype=float)
         self.P = np.array(P, dtype=float)
         self.past = []
+        self.corrections.clear()
         self.gated_first = self.gated_last = None
 
     def predict(self, delta, stamp=None):
@@ -67,7 +69,8 @@ class PoseEKF:
         if stamp is not None:
             self.past.append((stamp, self.x, self.P, delta))
             while self.past[0][0] < stamp - self.history:
-                self.past.pop(0)
+                expired, *_ = self.past.pop(0)
+                self.corrections.pop(expired, None)
         self.x, self.P = self._move(self.x, self.P, delta)
 
     def _move(self, x, P, delta):
@@ -85,12 +88,13 @@ class PoseEKF:
                      self.k_th ** 2 * (abs(dth) + dist)])
         return x, F @ P @ F.T + G @ Q @ G.T
 
-    def update(self, z, R, stamp=None, gate=CHI2_3DOF_997):
+    def update(self, z, R, stamp=None, gate=CHI2_3DOF_997, *, allow_reset=True):
         """Apply a camera fix z = (x, y, theta) with covariance R, captured at `stamp`.
 
         Returns False if the fix was gated out or older than the history (counted in
         `late`). Either way the state, covariance and history are left as they were.
         Returns True if it was applied, or if it was the one that made the filter reset.
+        Use allow_reset=False for scan matches, which share a map built from this estimate.
         """
         if stamp is not None and stamp < self.since:
             self.late += 1                     # captured before the last reset: that time is gone
@@ -102,8 +106,12 @@ class PoseEKF:
         i, x, P = located
         fused = self._fuse(x, P, z, R, gate)
         if fused is None:
-            return self._gated(z, R, stamp)
-        self.gated_first = None
+            return self._gated(z, R, stamp) if allow_reset else False
+        if allow_reset:
+            self.gated_first = None
+        if self.past:
+            step = self.past[-1 if i is None else i][0]
+            self.corrections.setdefault(step, []).append((np.array(z), np.array(R)))
         x, P = fused
         if i is None:
             self.x, self.P = x, P
@@ -112,6 +120,8 @@ class PoseEKF:
         for t, _, _, delta in self.past[i + 1:]:
             replayed.append((t, x, P, delta))
             x, P = self._move(x, P, delta)
+            for fix, covariance in self.corrections.get(t, ()):
+                x, P = self._fuse(x, P, fix, covariance, gate=None)
         self.past[i + 1:] = replayed
         self.x, self.P = x, P
         return True

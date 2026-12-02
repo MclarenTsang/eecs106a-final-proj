@@ -56,7 +56,7 @@ click to send a new goal. "Publish Point" moves the nearest box to where you cli
 | `occlusion` | 3 × 2 m, 4 boxes | The eye sees nothing for 3 s. Odometry has to carry the robot. |
 | `low_camera` | 3 × 2 m, 4 boxes | Camera 0.25 m up. Boxes hide the robot and the floor behind them. |
 | `stuck` | 3 × 2 m, 4 boxes | One box is invisible to the eye. The LiDAR stop halts the robot; recovery backs off and replans (E2). |
-| `hidden_box` | 3 × 2 m, 5 boxes | Camera 0.25 m up. One box stands in the shadow of another, so the eye marks that stretch unknown and the route runs into it. Only the LiDAR sees it. |
+| `hidden_box` | 3 × 2 m, 5 boxes | A taller near box hides a short box from the 0.75 m camera. LiDAR finds the obstacle while the camera continues tracking the robot. |
 
 Add a scenario in [scenarios.py](../src/eye_sim/eye_sim/scenarios.py). It is a plain dictionary.
 A box with `visible=False` is one perception misses (no tag, failed segmentation): the eye neither
@@ -110,9 +110,10 @@ fix, then odometry alone) or `'camera'` (no odometry: each fix replaces the esti
 turn scan matching off. The other cases use the existing switches `scan_matching=False` and
 `use_lidar=False`.
 
-With the camera alone the estimate freezes whenever a box hides the robot, and the robot drives on
-it, so those runs mostly do not reach the goal and their RMS is large. A run that does not reach
-the goal lasts until the 120 s timeout, so its RMS counts the whole time the robot sat still.
+The camera-only estimate holds its last fix through an occlusion. It reached 10/10 goals in both
+layouts, with mean RMS position errors of 2.96 cm on Realistic and 8.45 cm on Occlusion. The full
+estimate also reached 10/10 in each, with 0.42 cm and 0.47 cm RMS, respectively. Odometry-only
+reached 1/10 in each layout. Runs that fail to arrive include the full 120 s timeout in their RMS.
 
 ## What is modelled
 

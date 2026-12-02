@@ -5,7 +5,7 @@
     REACHY_IP=<robot-ip> python bridge.py           # same, from the environment
 
 SKELETON for workstream A. Connecting, reading the head pose and streaming the
-camera work against the robot (daemon 1.3.0, SDK 1.3.0). Lines still marked CHECK
+camera work against the robot (daemon 1.3.0, SDK 1.3.0). Combined turns
 have not been run on it.
 
 The frame loop itself is in pipeline.py: grabbing, encoding and sending run in
@@ -25,16 +25,15 @@ import argparse
 import contextlib
 import inspect
 import json
+import math
 import os
 import socket
 
 import cv2
 import numpy as np
-from reachy_mini import ReachyMini
-from reachy_mini.utils import create_head_pose
-
 import pipeline
 import protocol
+from reachy_mini import ReachyMini
 
 JPEG_QUALITY = 85
 ZENOH_PORT = 7447   # SDK 1.3.0 talks to the daemon over zenoh on this port
@@ -90,6 +89,10 @@ class Robot:
 
     def __init__(self, mini):
         self.mini = mini
+        # Capture the deployed viewing pose once, before accepting commands. Pan is
+        # absolute in the base frame; pitch, roll and position stay at this baseline.
+        self.baseline = np.array(mini.get_current_head_pose(), dtype=float, copy=True)
+        self.baseline_yaw = float(np.arctan2(self.baseline[1, 0], self.baseline[0, 0]))
 
     def get_frame(self):
         return self.mini.media.get_frame()           # BGR numpy array, or None if none is ready
@@ -98,10 +101,18 @@ class Robot:
         return head_yaw(self.mini)
 
     def head_cmd(self, pan):
-        # TODO(A) pan beyond the head's own yaw range needs body_yaw as well.
-        # CHECK on the robot. In SDK 1.3.0 goto_target's body_yaw defaults to 0.0,
-        # so each call also turns the body back to 0.
-        self.mini.goto_target(head=create_head_pose(yaw=pan, degrees=False), duration=0.3)
+        if not math.isfinite(pan):
+            return
+        pan = max(-math.radians(155), min(math.radians(155), pan))
+        neck_yaw = max(-math.radians(45), min(math.radians(45), pan))
+        # The SDK pose is in the fixed base frame. Rotate the baseline orientation
+        # about its vertical axis, preserving its pitch and roll across pan commands.
+        delta = pan - self.baseline_yaw
+        c, s = math.cos(delta), math.sin(delta)
+        pose = self.baseline.copy()
+        pose[:3, :3] = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ self.baseline[:3, :3]
+        self.mini.goto_target(head=pose,
+                              body_yaw=pan - neck_yaw, duration=0.3)
 
 
 def jpeg_encoder(quality=JPEG_QUALITY, scale=1.0):
@@ -134,7 +145,7 @@ def main():
     server = socket.create_server(('0.0.0.0', protocol.PORT))
     print(f'connecting to Reachy at {args.reachy_ip or "(SDK defaults: local daemon if on the robot)"}')
     encode = jpeg_encoder(args.quality, args.scale)
-    with connect(args.reachy_ip) as mini:
+    with connect(args.reachy_ip, automatic_body_yaw=False) as mini:
         robot = Robot(mini)
         print(f'waiting for the ROS side on port {protocol.PORT}')
         while True:

@@ -28,8 +28,8 @@ def plan_points(msg):
     return np.array([(p.pose.position.x, p.pose.position.y) for p in msg.poses])
 
 
-def start(node):
-    node.subs['/state'](fake_ros.odometry(*START, 0.0))
+def start(node, stamp=0.0):
+    node.subs['/state'](fake_ros.stamped(fake_ros.odometry(*START, 0.0), stamp))
     node.subs['/goal'](fake_ros.goal(*GOAL))
     node.subs['/eye/obstacle_grid'](fake_ros.grid(free_floor(), RES))
 
@@ -96,6 +96,26 @@ def test_no_route_publishes_an_empty_path(node):
     assert any(level == 'warn' and 'no route' in text for level, text in node.logger.lines)
 
 
+def test_no_route_rate_limits_grid_retries_without_delaying_new_goals(node):
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    divided = free_floor()
+    divided[:, int(1.5 / RES)] = 100
+    grid = fake_ros.grid(divided, RES)
+    node.subs['/eye/obstacle_grid'](grid)
+    node.subs['/goal'](fake_ros.goal(*GOAL))
+    assert node.pubs['/plan'].last.poses == []
+    attempts = len(node.pubs['/plan'].sent)
+    node.retry_no_path_at = float('inf')
+    node.subs['/eye/obstacle_grid'](grid)
+    assert len(node.pubs['/plan'].sent) == attempts
+    node.retry_no_path_at = 0.0
+    node.subs['/eye/obstacle_grid'](grid)
+    assert len(node.pubs['/plan'].sent) == attempts + 1
+    node.retry_no_path_at = float('inf')
+    node.subs['/goal'](fake_ros.goal(0.6, 1.0))
+    assert np.allclose(plan_points(node.pubs['/plan'].last)[-1], (0.6, 1.0))
+
+
 def box_ahead_scan(distance=1.2, half_width=0.2):
     """A /scan from the start pose (facing +x) that sees a flat obstacle across the route."""
     ranges = np.full(360, np.inf)
@@ -126,7 +146,7 @@ def test_scan_before_a_grid_or_a_pose_is_ignored(node):
 
 
 def test_scan_publishes_the_lidar_map_for_ekf_node(node):
-    start(node)
+    start(node, stamp=2.5)
     assert not node.pubs['/lidar_map'].sent                   # nothing until a scan is in
     node.subs['/scan'](fake_ros.stamped(box_ahead_scan(), 2.5))
     msg = node.pubs['/lidar_map'].last
@@ -141,10 +161,67 @@ def test_scan_publishes_the_lidar_map_for_ekf_node(node):
     assert np.array_equal(data > 70, node.lidar.occupied())   # what ekf_node matches against
 
 
+def test_scan_waits_for_bracketing_state_and_applies_laser_extrinsic(monkeypatch):
+    mod = fake_ros.load('eye_planning.planner_node', monkeypatch,
+                        params={'laser_x': 0.1, 'laser_y': -0.15, 'laser_yaw': -np.pi / 2})
+    node = mod.PlannerNode()
+    node.on_grid(fake_ros.grid(free_floor(), RES))
+    node.on_state(fake_ros.stamped(fake_ros.odometry(0.55, 0.55, np.pi / 4), 10.0))
+    scan = fake_ros.scan([0.5], angle_increment=0.02)
+    node.on_scan(fake_ros.stamped(scan, 10.1))
+    assert not node.pubs['/lidar_map'].sent
+
+    node.on_state(fake_ros.stamped(fake_ros.odometry(0.95, 0.85, 3 * np.pi / 4), 10.2))
+    # At the capture time the axle was at (0.75, 0.70, pi/2), so the laser was at
+    # (0.90, 0.80, 0) and its +x beam ended at (1.40, 0.80).
+    actual = np.argwhere(node.lidar.occupied())
+    centre = np.array([node.grid.to_world(ix, iy) for iy, ix in actual])
+    assert actual.shape == (1, 2) and np.linalg.norm(centre[0] - (1.4, 0.8)) <= RES
+    assert node.pubs['/lidar_map'].last.header.stamp == scan.header.stamp
+
+    node.on_scan(fake_ros.stamped(fake_ros.scan([0.8], angle_increment=0.02), 9.9))
+    assert len(node.pubs['/lidar_map'].sent) == 1
+
+
+def test_a_click_in_a_box_publishes_no_route_and_preserves_goal(node):
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    node.on_grid(fake_ros.grid(free_floor(), RES))
+    data = free_floor()
+    gx, gy = node.grid.to_cell(*GOAL)
+    data[gy, gx] = 100
+    node.on_grid(fake_ros.grid(data, RES))
+    node.on_goal(fake_ros.goal(*GOAL))
+    assert not node.pubs['/plan'].last.poses
+    assert node.goal == GOAL
+    node.on_grid(fake_ros.grid(free_floor(), RES))
+    assert tuple(plan_points(node.pubs['/plan'].last)[-1]) == GOAL
+
+
+def test_frontier_replans_on_approach_after_space_opens(monkeypatch):
+    mod = fake_ros.load('eye_planning.planner_node', monkeypatch,
+                        params={'require_lidar_clearance': True})
+    node = mod.PlannerNode()
+    data = free_floor()
+    data[:, 28:] = -1
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    node.on_goal(fake_ros.goal(*GOAL))
+    node.on_grid(fake_ros.grid(data, RES))
+    partial = tuple(plan_points(node.pubs['/plan'].last)[-1])
+    assert partial[0] < 1.4
+    assert any('observed frontier' in line for _, line in node.logger.lines)
+
+    node.on_grid(fake_ros.grid(free_floor(), RES))
+    assert tuple(plan_points(node.pubs['/plan'].last)[-1]) == partial
+    node.on_state(fake_ros.odometry(*partial, 0.0))
+    assert tuple(plan_points(node.pubs['/plan'].last)[-1]) == GOAL
+
+
 def plans_after_scans(node, *scans):
     before = len(node.pubs['/plan'].sent)
     for scan in scans:
-        node.subs['/scan'](scan)
+        stamp = node.pose_history.stamps[-1] + .1
+        node.on_state(fake_ros.stamped(fake_ros.odometry(*node.xy, 0.0), stamp))
+        node.on_scan(fake_ros.stamped(scan, stamp))
     return len(node.pubs['/plan'].sent) - before
 
 
@@ -166,7 +243,7 @@ def test_a_box_within_a_metre_replans_on_the_first_scan(node):
 def test_a_box_far_ahead_replans_once_the_robot_has_come_within_a_metre_of_it(node):
     start(node)
     assert plans_after_scans(node, box_ahead_scan(2.0)) == 0
-    node.subs['/state'](fake_ros.odometry(START[0] + 0.8, START[1], 0.0))
+    node.on_state(fake_ros.stamped(fake_ros.odometry(START[0] + 0.8, START[1], 0.0), .2))
     assert plans_after_scans(node, box_ahead_scan(1.2)) == 1  # the same box, 1.2 m ahead less 0.8 m
 
 
@@ -182,6 +259,23 @@ def test_the_simulators_stack_replans_on_exactly_the_same_scans_as_the_node(node
     for ranges in scans:
         before = sim.replans, len(node.pubs['/plan'].sent)
         sim.on_scan(ranges)
-        node.subs['/scan'](fake_ros.scan(ranges))
+        plans_after_scans(node, fake_ros.scan(ranges))
         assert sim.replans - before[0] == len(node.pubs['/plan'].sent) - before[1]
     assert sim.replans == 1 + 1                               # the first plan, and the pair
+
+
+def test_plan_goal_matches_path_stamp_and_invalid_click_revokes_it(node):
+    start(node)
+    goal = fake_ros.stamped(fake_ros.goal(*GOAL), 2.)
+    node.on_goal(goal)
+    original = node.pubs['/eye/plan_goal'].last
+    assert (original.pose.position.x, original.pose.position.y) == GOAL
+    assert original.header.stamp == node.pubs['/plan'].last.header.stamp
+    assert (original.header.stamp.sec, original.header.stamp.nanosec) >= (2, 0)
+    node.on_goal(fake_ros.stamped(fake_ros.goal(.5, .5), 1.))
+    assert node.goal == GOAL
+    invalid = fake_ros.goal(float('nan'), .5)
+    node.on_goal(invalid)
+    assert node.goal is None and not node.pubs['/plan'].last.poses
+    node.on_goal(fake_ros.goal(*GOAL))
+    assert node.goal == GOAL and node.pubs['/plan'].last.poses

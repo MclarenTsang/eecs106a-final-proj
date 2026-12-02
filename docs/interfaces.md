@@ -22,6 +22,7 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 | Topic | Type | From | To |
 |---|---|---|---|
 | `/eye/robot_fix` | `PoseWithCovarianceStamped` | perception | EKF, head tracker |
+| `/eye/last_absolute_fix` | `sensor_msgs/TimeReference` | EKF | controller |
 | `/eye/camera_pose` | `PoseStamped` | perception | head tracker, logging |
 | `/eye/obstacle_grid` | `OccupancyGrid` | perception | planner |
 | `/eye/head_cmd` | `std_msgs/Float64` | head tracker | Reachy bridge or simulator |
@@ -31,9 +32,10 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 | `/costmap` | `OccupancyGrid` | planner | RViz, logging |
 | `/lidar_map` | `OccupancyGrid` | planner | EKF (scan matching) |
 | `/plan` | `Path` | planner | controller |
+| `/eye/plan_goal` | `PoseStamped` | planner | controller |
 | `/replan_request` | `PoseArray` | controller | planner |
 | `/cmd_vel` | `Twist` | controller | TurtleBot or simulator |
-| `/goal` | `PoseStamped` | RViz, voice, or simulator | planner |
+| `/goal` | `PoseStamped` | RViz or simulator | planner and controller |
 | `/image_raw`, `/camera_info` | `Image`, `CameraInfo` | Reachy bridge | perception |
 
 Simulator only: `/sim/ground_truth` (`Odometry`, the true pose) and `/clicked_point` (moves a box).
@@ -59,7 +61,11 @@ parameter (`pan_limit_deg`).
 **`/state`** Robot pose in `world`, one message per `/odom` message. Nothing is published until the
 first camera fix arrives.
 
-**`/plan`** Points in `world`. An **empty path means stop**: there is no route.
+**`/eye/last_absolute_fix`** carries the accepted camera capture in `time_ref` and the first odometry state incorporating it in `header.stamp`. Repeated status and LiDAR corrections cannot renew the camera capture time. The controller checks both camera age and planar state covariance.
+
+**`/plan`** carries points in `world`. An empty path stops the controller. Each nonempty path has a companion `/eye/plan_goal` with the same header and the original requested position. A frontier endpoint can differ from this position. Publish clicked goals in `world`. Legacy empty frame IDs use world coordinates.
+
+**Laser placement.** The hardware launch takes `laser_x`, `laser_y` (metres) and `laser_yaw` (radians) relative to the axle. Use the measured base-to-laser transform for mapping, ICP, control and replay. The planner interpolates the axle pose at the scan header time and clears only observed bearings. One pose represents the whole scan.
 
 **`/replan_request`** Sent by the controller after it was stuck behind the LiDAR stop and backed
 away. The poses (only positions are used) are the LiDAR hits in front of the robot, in `world`.
@@ -86,3 +92,11 @@ Shared values live in [src/eye_bringup/config/params.yaml](../src/eye_bringup/co
 Tag IDs, sizes and positions live in
 [src/eye_perception/config/tags.yaml](../src/eye_perception/config/tags.yaml). The tag layout there
 is a placeholder until the tags are stuck on and measured.
+
+
+### Reachy head telemetry
+
+The ROS TCP client publishes `/eye/head_yaw` as `geometry_msgs/Vector3Stamped`. Its `vector.z`
+holds the SDK head yaw in radians relative to the Reachy base. The header matches the image
+stamp and optical frame ID. With a measured Reachy pan pivot and a recent anchor observation,
+perception uses this yaw to bridge a short anchor dropout. The fallback assumes a fixed pan pivot and constant camera pitch and roll.

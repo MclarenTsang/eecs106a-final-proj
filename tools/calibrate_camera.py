@@ -117,14 +117,20 @@ def main(argv=None):
                    for p in glob.glob(os.path.join(args.image_dir, f'*.{ext}')))
     if not paths:
         raise SystemExit(f'no images in {args.image_dir}')
-    images = [cv2.imread(p) for p in paths]
-    names = [os.path.basename(p) for p in paths]
+    images, names = [], []
+    for p in paths:
+        image = cv2.imread(p)
+        if image is None:
+            print(f'{os.path.basename(p)}: could not read it, skipped')
+            continue
+        images.append(image)
+        names.append(os.path.basename(p))
     try:
         result = calibrate(images, args.cols, args.rows, args.square, names)
     except ValueError as e:
         raise SystemExit(str(e))
 
-    print(f'found the board in {len(result["used"])}/{len(paths)} images')
+    print(f'found the board in {len(result["used"])}/{len(images)} images')
     for name in result['skipped']:
         print(f'  {name}: no board found, skipped')
     print('\nRMS error per image (px):')
