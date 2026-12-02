@@ -57,7 +57,7 @@ class EyeParams:
     dropout: float = 0.05          # chance a frame gives no fix
     pixel_noise: float = 1.5       # std of image error (px)
     heading_noise: float = math.radians(2.0)
-    tag_z: float = 0.10            # height of the tags on the robot
+    tag_z: float = 0.25            # nominal side-tag centre in eye_perception/config/tags.yaml
     tag_size: float = 0.08
 
     grid_rate: float = 2.0

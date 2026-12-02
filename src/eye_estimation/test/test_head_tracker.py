@@ -129,3 +129,13 @@ def test_base_facing_waits_for_the_command_to_be_steady():
     assert tracker.base_facing == FACING + 0.3
     tracker.on_camera(1.0, FACING + tracker.cmd)
     assert tracker.base_facing == pytest.approx(FACING)
+
+
+def test_lost_search_follows_the_robot_estimate_through_occlusion():
+    tracker = HeadTracker(base_facing=FACING)
+    left = (0.3, 0.3, 0.0)
+    right = (2.7, 0.3, 0.0)
+    aimed = tracker.update(0.0, left, 0.0, CAMERA)
+    assert aimed > 0.0
+    assert tracker.update(1.1, left, 0.0, CAMERA) == aimed
+    assert tracker.update(1.5, right, 0.0, CAMERA) < 0.0
