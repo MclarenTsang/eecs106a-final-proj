@@ -12,6 +12,7 @@ plans a path around the boxes and drives it.
 
 | Doc | What it is |
 |---|---|
+| [Demo guide and audit](docs/demo-audit.md) | What works, gaps to fix, and which commands to run on each machine. |
 | [docs/plan.pdf](docs/plan.pdf) | The three-page plan: requirements, task split, timeline. |
 | [SPEC.md](SPEC.md) | The long version. |
 | [docs/setup.md](docs/setup.md) | Install, build, test. |

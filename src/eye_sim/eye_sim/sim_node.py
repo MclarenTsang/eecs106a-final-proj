@@ -11,7 +11,6 @@ Publishes    /odom, /scan, /eye/robot_fix, /eye/camera_pose, /eye/obstacle_grid
              TF odom -> base_footprint -> base_scan
 """
 import math
-import time
 
 import rclpy
 from geometry_msgs.msg import (PointStamped, PoseStamped, PoseWithCovarianceStamped,
@@ -20,7 +19,7 @@ from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Float64
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
@@ -46,6 +45,7 @@ class SimNode(Node):
         eye_mode = self.declare_parameter('eye_mode', 'scenario').value   # or fixed|auto|commanded
         eye_height = self.declare_parameter('eye_height', -1.0).value  # < 0 = scenario default
         self.auto_goal = self.declare_parameter('auto_goal', True).value
+        self.wait_for_stack = self.declare_parameter('wait_for_stack', False).value
 
         spec = dict(SCENARIOS[scenario])
         eye = dict(spec.get('eye', {}))
@@ -56,8 +56,6 @@ class SimNode(Node):
         spec['eye'] = eye
         self.sim = Simulator(SimConfig.from_dict(spec), seed)
         self.cmd = None
-        self.t0 = self.get_clock().now()
-        self.wall0 = time.monotonic()
 
         self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
         self.scan_pub = self.create_publisher(LaserScan, '/scan', qos_profile_sensor_data)
@@ -65,7 +63,10 @@ class SimNode(Node):
         self.cam_pub = self.create_publisher(PoseStamped, '/eye/camera_pose', 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, '/eye/obstacle_grid', 10)
         self.truth_pub = self.create_publisher(Odometry, '/sim/ground_truth', 10)
-        self.goal_pub = self.create_publisher(PoseStamped, '/goal', 10)
+        # A rosbag recorder starting after this one-shot publication can still
+        # recover the original goal. RViz can continue publishing volatile goals.
+        self.goal_pub = self.create_publisher(PoseStamped, '/goal',
+                                              QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.tf = TransformBroadcaster(self)
         self.static_tf = StaticTransformBroadcaster(self)
         self._send_laser_tf()
@@ -73,6 +74,9 @@ class SimNode(Node):
         self.create_subscription(Twist, '/cmd_vel', self.on_cmd, 10)
         self.create_subscription(Float64, '/eye/head_cmd', self.on_head_cmd, 10)
         self.create_subscription(PointStamped, '/clicked_point', self.on_click, 10)
+        # DDS endpoint discovery can take seconds on a lab laptop. Simulation
+        # time begins only once the node can service its first timer callback.
+        self.t0 = self.get_clock().now()
         self.create_timer(self.sim.cfg.dt, self.tick)
         self.get_logger().info(f"scenario '{scenario}', seed {seed}, eye mode "
                                f"'{self.sim.cfg.eye.mode}', camera {self.sim.cfg.eye.height} m up")
@@ -97,7 +101,25 @@ class SimNode(Node):
     def tick(self):
         """Step the simulator up to the wall clock, so it runs in real time even if this
         timer fires late (a loaded laptop, a VM)."""
-        behind = (time.monotonic() - self.wall0) - self.sim.t
+        # Compare against the same clock that stamps the sensor messages. In
+        # a VM, Python's monotonic clock can drift relative to ROS time.
+        behind = (self.get_clock().now() - self.t0).nanoseconds * 1e-9 - self.sim.t
+        # Under sustained host load the simulated clock can fall permanently
+        # behind wall time, making every sensor sample fail the live freshness
+        # checks. Pause simulated time instead of emitting an unbounded backlog.
+        if behind > 0.2:
+            pause = behind - self.sim.cfg.dt
+            self.t0 += Duration(seconds=float(pause))
+            behind -= pause
+        # ROS uses the system clock; on virtualized hosts it can drift relative
+        # to the monotonic clock used to schedule simulation steps. Re-anchor
+        # simulated capture times when that divergence would make them stale.
+        ros_lag = (self.get_clock().now() -
+                   (self.t0 + Duration(seconds=float(self.sim.t)))).nanoseconds * 1e-9
+        if ros_lag > 0.2:
+            self.t0 += Duration(seconds=float(ros_lag - self.sim.cfg.dt))
+        elif ros_lag < -0.02:
+            self.t0 += Duration(seconds=float(ros_lag))
         for _ in range(min(int(behind / self.sim.cfg.dt) + 1, MAX_CATCH_UP)):
             self.step()
 
@@ -114,7 +136,7 @@ class SimNode(Node):
             self._publish_fix(fix)
         if out.grid is not None:
             self._publish_grid(out.grid)
-        if self.auto_goal and self.goal_pub.get_subscription_count() > 0:
+        if self.auto_goal and self.goal_subscribers_ready():
             self.auto_goal = False
             goal = PoseStamped()
             goal.header.frame_id = WORLD
@@ -122,6 +144,14 @@ class SimNode(Node):
             goal.pose.position.x, goal.pose.position.y = map(float, self.sim.cfg.goal)
             goal.pose.orientation.w = 1.0
             self.goal_pub.publish(goal)
+
+    def goal_subscribers_ready(self):
+        if not self.goal_pub.get_subscription_count():
+            return False
+        if not self.wait_for_stack:
+            return True
+        subscribers = {info.node_name for info in self.get_subscriptions_info_by_topic('/goal')}
+        return {'planner_node', 'controller_node'} <= subscribers
 
     def _send_laser_tf(self):
         tf = TransformStamped()

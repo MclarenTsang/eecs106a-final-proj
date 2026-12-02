@@ -88,7 +88,7 @@ def test_speed_scale_ramp():
 
 from eye_control.controllers import Limits  # noqa: E402
 from eye_control.recovery import BACKING, TRACKING, WAITING, Recovery  # noqa: E402
-from eye_control.safety import CommandLimiter, clearance, lidar_points  # noqa: E402
+from eye_control.safety import CommandLimiter, clearance, lidar_points, scan_clearances  # noqa: E402
 
 
 def test_limiter_never_exceeds_speed_or_acceleration():
@@ -104,6 +104,22 @@ def test_limiter_never_exceeds_speed_or_acceleration():
         assert abs(v - prev[0]) <= lim.a_max * dt + 1e-12
         assert abs(w - prev[1]) <= lim.alpha_max * dt + 1e-12
         prev = (v, w)
+
+
+@pytest.mark.parametrize('direction', [-1, 1])
+def test_limiter_stops_in_a_blocked_direction_before_allowing_reversal(direction):
+    lim = Limits()
+    limiter = CommandLimiter(lim)
+    dt = 0.05
+    for _ in range(5):
+        v, w = limiter(direction * 0.08, 0.5, dt)
+    assert v == direction * 0.08
+
+    blocked = dict(forward_allowed=direction < 0, reverse_allowed=direction > 0)
+    v, w = limiter(-direction * 0.08, 0.7, dt, **blocked)
+    assert v == 0.0 and w == pytest.approx(0.7)
+    v, w = limiter(-direction * 0.08, 0.7, dt, **blocked)
+    assert v == pytest.approx(-direction * lim.a_max * dt)
 
 
 def test_limiter_reaches_the_command_when_it_can():
@@ -131,6 +147,13 @@ def test_lidar_points_lands_hits_in_the_world():
     ranges[180] = 0.3              # behind: not sent
     pts = lidar_points(ranges, (1.0, 2.0, math.pi / 2))
     assert np.allclose(pts, [[1.0, 2.5]])
+
+
+def test_max_range_returns_clear_only_as_far_as_the_sensor_reaches():
+    ranges = np.full(360, 0.2)
+    assert scan_clearances(ranges, range_max=0.2, stop_distance=0.15) == (math.inf, math.inf)
+    assert scan_clearances(ranges, range_max=0.2, stop_distance=0.3) == (None, None)
+    assert len(lidar_points(ranges, (0.0, 0.0, 0.0), range_max=0.2)) == 0
 
 
 def test_recovery_backs_off_then_asks_for_a_new_path():

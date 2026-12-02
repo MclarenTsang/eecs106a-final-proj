@@ -17,13 +17,15 @@ def occupied_points(occupied, resolution, origin=(0.0, 0.0)):
     return np.stack([origin[0] + (ix + 0.5) * resolution, origin[1] + (iy + 0.5) * resolution], axis=1)
 
 
-def scan_points(ranges, range_min, angle_min, angle_increment):
+def scan_points(ranges, range_min, angle_min, angle_increment, *, laser=(0., 0., 0.),
+                range_max=math.inf):
     """Finite returns beyond range_min as (n, 2) points in the robot frame, plus their ranges."""
     ranges = np.asarray(ranges, dtype=float)
-    angles = angle_min + np.arange(len(ranges)) * angle_increment
-    keep = np.isfinite(ranges) & (ranges >= range_min)
+    x, y, yaw = laser
+    angles = yaw + angle_min + np.arange(len(ranges)) * angle_increment
+    keep = np.isfinite(ranges) & (ranges >= range_min) & (ranges < range_max)
     r, a = ranges[keep], angles[keep]
-    return np.stack([r * np.cos(a), r * np.sin(a)], axis=1), r
+    return np.stack([x + r * np.cos(a), y + r * np.sin(a)], axis=1), r
 
 
 def pair(points, map_points, gate):
@@ -38,11 +40,12 @@ def pair(points, map_points, gate):
 
 
 def match(ranges, pose_guess, map_points, resolution, range_min=0.12, angle_min=0.0,
-          angle_increment=None, gate=GATE):
+          angle_increment=None, gate=GATE, *, laser=(0., 0., 0.), range_max=math.inf):
     """-> (pose, cov, n_matched). pose is None when the match is rejected."""
     if angle_increment is None:
         angle_increment = 2 * math.pi / len(ranges)
-    pts, r = scan_points(ranges, range_min, angle_min, angle_increment)
+    pts, r = scan_points(ranges, range_min, angle_min, angle_increment,
+                         laser=laser, range_max=range_max)
     map_points = np.asarray(map_points, dtype=float)
     x, y, yaw = (float(v) for v in pose_guess)
     if len(pts) < MIN_MATCHED or len(map_points) == 0:

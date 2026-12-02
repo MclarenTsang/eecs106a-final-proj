@@ -46,6 +46,15 @@ def test_the_table_is_there():
     assert len(table_rows()) >= 15
 
 
+def test_raw_invalid_beams_do_not_become_measured_ranges():
+    rec = Recording()
+    for t in (0., .2, .4):
+        rec.add('scan', t, ranges=[np.nan, np.inf, -np.inf, .01, .5, 2., 3.5, 10.])
+    measured = fit_params.measure(rec)
+    assert measured['scan_range_min_seen'] == .5
+    assert measured['scan_range_max_seen'] == 2.
+
+
 @pytest.mark.parametrize('row', table_rows(), ids=lambda r: r['attr'])
 def test_table_matches_the_code(row):
     value = code_value(row['attr'], row['unit'])

@@ -25,16 +25,15 @@ import argparse
 import contextlib
 import inspect
 import json
+import math
 import os
 import socket
 
 import cv2
 import numpy as np
-from reachy_mini import ReachyMini
-from reachy_mini.utils import create_head_pose
-
 import pipeline
 import protocol
+from reachy_mini import ReachyMini
 
 JPEG_QUALITY = 85
 ZENOH_PORT = 7447   # SDK 1.3.0 talks to the daemon over zenoh on this port
@@ -90,6 +89,10 @@ class Robot:
 
     def __init__(self, mini):
         self.mini = mini
+        # Capture the deployed viewing pose once, before accepting commands. Pan is
+        # absolute in the base frame; pitch, roll and position stay at this baseline.
+        self.baseline = np.array(mini.get_current_head_pose(), dtype=float, copy=True)
+        self.baseline_yaw = float(np.arctan2(self.baseline[1, 0], self.baseline[0, 0]))
 
     def get_frame(self):
         return self.mini.media.get_frame()           # BGR numpy array, or None if none is ready
@@ -102,8 +105,13 @@ class Robot:
             return
         pan = max(-math.radians(155), min(math.radians(155), pan))
         neck_yaw = max(-math.radians(45), min(math.radians(45), pan))
-        # The SDK pose is in the fixed base frame. Keep head minus body within its limit.
-        self.mini.goto_target(head=create_head_pose(yaw=pan, degrees=False),
+        # The SDK pose is in the fixed base frame. Rotate the baseline orientation
+        # about its vertical axis, preserving its pitch and roll across pan commands.
+        delta = pan - self.baseline_yaw
+        c, s = math.cos(delta), math.sin(delta)
+        pose = self.baseline.copy()
+        pose[:3, :3] = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ self.baseline[:3, :3]
+        self.mini.goto_target(head=pose,
                               body_yaw=pan - neck_yaw, duration=0.3)
 
 

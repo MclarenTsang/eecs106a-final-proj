@@ -41,8 +41,9 @@ Reachy Mini SDK  <->  bridge.py (Python 3.11+)  <== TCP 8106 ==>  ROS node (Pyth
 Full steps, including Windows/WSL, are in [how_to_connect_to_reachy_robot.md](../how_to_connect_to_reachy_robot.md):
 
 ```bash
-scp reachy_bridge/bridge.py reachy_bridge/pipeline.py reachy_bridge/protocol.py pollen@<robot-ip>:~/
-ssh -t pollen@<robot-ip> /venvs/apps_venv/bin/python bridge.py   # robot's SDK Python; no --reachy-ip
+ssh pollen@<robot-ip> 'mkdir -p ~/eye-deploy'
+scp -r reachy_bridge pollen@<robot-ip>:~/eye-deploy/
+ssh -t pollen@<robot-ip> 'cd ~/eye-deploy/reachy_bridge && /venvs/apps_venv/bin/python bridge.py'
 python reachy_bridge/view_camera.py <robot-ip>          # on your laptop, to check frames arrive
 ```
 
@@ -75,13 +76,13 @@ publishes `/image_raw` and stamps each image with
 `sync.to_local(header['stamp'])`, so the EKF never sees the robot's clock. Fixing the robot's own
 clock (NTP or chrony on the robot) is still worth doing, but the stamps no longer depend on it.
 
-**On a laptop.** Connecting and head commands work anywhere, including plain Windows. Receiving the
+**On a laptop.** Connecting was checked from Windows; head commands remain untested on hardware. Receiving the
 camera on a laptop needs extra GStreamer setup; see [Camera](#camera).
 
 ```bash
 python3.12 -m venv ~/reachy-venv && source ~/reachy-venv/bin/activate
-pip install -r requirements.txt
-python bridge.py --reachy-ip <robot-ip>        # or set REACHY_IP
+pip install -r reachy_bridge/requirements.txt
+python reachy_bridge/bridge.py --reachy-ip <robot-ip>        # or set REACHY_IP
 ```
 
 **The SDK version must match the robot's.** Read the robot's version from
@@ -169,4 +170,6 @@ resolution as the bridge output. A frame with a different resolution is dropped.
 The frame timestamp comes from the bridge's camera read. Clock sync corrects the machine
 offset. A recorded clock is still needed to measure buffering between exposure and read.
 Verify sustained frame rate, timestamp age, and the positive yaw direction on the robot.
-Test small head turns before checking combined body and head motion.
+Before starting the bridge, set the head to the desired floor-viewing pose. The bridge captures
+that pose at startup and preserves its pitch, roll and position while commanding absolute pan.
+Test small head turns and retained floor and anchor visibility before checking combined motion.

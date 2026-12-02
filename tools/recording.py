@@ -25,6 +25,9 @@ STREAMS = {
     'grid': ('stamp', 'data'),
     'cmd': ('cmd',),
     'truth': ('pose',),
+    'goal': ('xy',),
+    'state': ('stamp', 'pose'),
+    'lidar_map': ('stamp', 'data'),
 }
 
 
@@ -99,7 +102,7 @@ class Recording:
             rec._seq = 1 + max((max(d['seq']) for d in rec.data.values() if d['seq']), default=-1)
         return rec
 
-    def events(self, streams=('odom', 'scan', 'fix', 'grid')):
+    def events(self, streams=('odom', 'scan', 'fix', 'grid', 'goal')):
         """Every item of the given streams in arrival order, as (t, stream, dict of fields).
 
         Items that arrived at the same time keep the order they were recorded in.

@@ -9,6 +9,10 @@ _REALISTIC_BOXES = [
     dict(name='b4', cx=0.5, cy=1.5, w=0.3, h=0.3),
 ]
 
+# Use a raised view close to the arena boundary for the nominal demos. The lower, farther
+# view in low_camera deliberately leaves a persistent blind spot behind the near box.
+_DEMO_EYE = dict(y=-0.25, height=1.8)
+
 SCENARIOS = {
     # Floor tier: small arena, whole thing in one fixed view.
     'floor': dict(
@@ -27,6 +31,7 @@ SCENARIOS = {
         boxes=_REALISTIC_BOXES,
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
     ),
     # A box is dropped into the path mid-run.
     'replan': dict(
@@ -39,6 +44,7 @@ SCENARIOS = {
         ],
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
         events=[dict(t=9.0, move_box=('drop', 1.75, 1.5))],
     ),
     # The eye sees nothing for 3 s mid-run.
@@ -47,6 +53,7 @@ SCENARIOS = {
         boxes=_REALISTIC_BOXES,
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
         events=[dict(t=6.0, blackout=3.0)],
     ),
     # A box the eye misses (no tag, say) sits on the planned route. The LiDAR stop
@@ -61,6 +68,7 @@ SCENARIOS = {
         ],
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
     ),
     # A box the eye cannot see because another box stands between it and the 0.25 m camera.
     # The eye marks the front box and calls the shadow behind it unknown, so the route runs

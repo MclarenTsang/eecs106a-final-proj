@@ -22,7 +22,10 @@ OFF = np.array([0.04, -0.03, math.radians(4)])           # where the filter star
 def make_node(monkeypatch):
     def make(**params):
         mod = fake_ros.load('eye_estimation.ekf_node', monkeypatch, params)
-        return mod.EkfNode()
+        node = mod.EkfNode()
+        node.test_now = 1.1
+        monkeypatch.setattr(node, 'ros_now', lambda: node.test_now)
+        return node
     return make
 
 
@@ -41,14 +44,14 @@ def scan_from(pose, stamp, world=WORLD):
     return fake_ros.stamped(fake_ros.scan(ranges), stamp)
 
 
-def start(node, pose, sigma=0.05):
+def start(node, pose, sigma=0.05, stamp=0.90):
     """The first camera fix: the filter starts at `pose`, sigma m and sigma rad unsure."""
     msg = fake_ros.PoseWithCovarianceStamped()
     msg.pose.pose.position.x, msg.pose.pose.position.y = pose[:2]
     msg.pose.pose.orientation.z, msg.pose.pose.orientation.w = math.sin(pose[2] / 2), math.cos(pose[2] / 2)
     for i in (0, 7, 35):
         msg.pose.covariance[i] = sigma ** 2
-    node.subs['/eye/robot_fix'](msg)
+    node.subs['/eye/robot_fix'](fake_ros.stamped(msg, stamp))
 
 
 def miss(node):
@@ -95,3 +98,39 @@ def test_scan_before_the_first_fix_is_ignored(make_node):
     node.subs['/lidar_map'](lidar_map(WORLD, 0.0))
     node.subs['/scan'](scan_from(TRUTH, 1.0))
     assert not node.ekf.ready
+
+
+def test_rejects_stale_or_duplicate_odometry_and_stamps_state_with_capture_time(make_node):
+    node = make_node(scan_matching=False)
+    start(node, TRUTH)
+    publish = node.subs['/odom']
+    publish(fake_ros.stamped(fake_ros.odometry(0., 0., 0.), 0.5))
+    assert not node.pubs['/state'].sent
+    first = fake_ros.stamped(fake_ros.odometry(0., 0., 0.), 1.0)
+    publish(first)
+    node.test_now = 1.2
+    publish(fake_ros.stamped(fake_ros.odometry(1., 0., 0.), 1.0))
+    assert len(node.pubs['/state'].sent) == 1
+    assert node.pubs['/state'].last.header.stamp == first.header.stamp
+    assert np.allclose(node.ekf.x, TRUTH)
+
+
+def test_only_fresh_accepted_camera_fixes_renew_absolute_stamp(make_node):
+    node = make_node(scan_matching=True)
+    start(node, TRUTH, stamp=0.05)
+    assert not node.ekf.ready
+    start(node, TRUTH + OFF, stamp=0.90)
+    node.subs['/lidar_map'](lidar_map(WORLD, 0.0))
+    node.subs['/scan'](scan_from(TRUTH, 1.0))
+    assert miss(node)[0] < 0.02
+    node.subs['/odom'](fake_ros.stamped(fake_ros.odometry(0., 0., 0.), 1.02))
+    original = node.pubs['/eye/last_absolute_fix'].last
+    start(node, TRUTH + 5.0, stamp=1.01)  # gated
+    node.subs['/odom'](fake_ros.stamped(fake_ros.odometry(0., 0., 0.), 1.04))
+    assert node.pubs['/eye/last_absolute_fix'].last.time_ref == original.time_ref
+    start(node, TRUTH, stamp=1.04)
+    fresh_odom = fake_ros.stamped(fake_ros.odometry(0., 0., 0.), 1.06)
+    node.subs['/odom'](fresh_odom)
+    accepted = node.pubs['/eye/last_absolute_fix'].last
+    assert accepted.time_ref != original.time_ref
+    assert accepted.header.stamp == fresh_odom.header.stamp

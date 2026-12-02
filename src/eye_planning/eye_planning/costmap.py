@@ -7,6 +7,7 @@ Unknown cells cost more until LiDAR clears them. The planner can also require
 observed free space and approach the frontier in stages.
 """
 import math
+from bisect import bisect_left
 from dataclasses import dataclass
 
 import numpy as np
@@ -27,6 +28,49 @@ EYE_COVERS = 0.125
 # Every scan, everything is forgotten a little: a hit nobody sees again (a box that was moved
 # out of sight) fades in about 8 s at 5 Hz, and the planner stops routing around a ghost.
 DECAY = 0.97
+
+
+def laser_pose(base_pose, extrinsic):
+    """World pose of the laser, given its fixed (x, y, yaw) in the axle frame."""
+    x, y, yaw = base_pose
+    dx, dy, dyaw = extrinsic
+    c, s = math.cos(yaw), math.sin(yaw)
+    return x + c * dx - s * dy, y + s * dx + c * dy, yaw + dyaw
+
+
+class PoseHistory:
+    """Recent timestamped axle poses; interpolate only within the sampled interval."""
+
+    def __init__(self, duration=2.0):
+        self.duration = duration
+        self.stamps = []
+        self.poses = []
+
+    def add(self, stamp, pose):
+        i = bisect_left(self.stamps, stamp)
+        if i < len(self.stamps) and self.stamps[i] == stamp:
+            self.poses[i] = tuple(pose)
+        else:
+            self.stamps.insert(i, stamp)
+            self.poses.insert(i, tuple(pose))
+        cutoff = bisect_left(self.stamps, self.stamps[-1] - self.duration)
+        del self.stamps[:cutoff]
+        del self.poses[:cutoff]
+
+    def at(self, stamp):
+        i = bisect_left(self.stamps, stamp)
+        if i < len(self.stamps) and self.stamps[i] == stamp:
+            return self.poses[i]
+        if not 0 < i < len(self.stamps):
+            return None
+        dt = self.stamps[i] - self.stamps[i - 1]
+        if dt > self.duration:
+            return None
+        ratio = (stamp - self.stamps[i - 1]) / dt
+        x, y, yaw = self.poses[i - 1]
+        nx, ny, nyaw = self.poses[i]
+        turn = math.remainder(nyaw - yaw, math.tau)
+        return x + ratio * (nx - x), y + ratio * (ny - y), yaw + ratio * turn
 
 
 @dataclass
@@ -66,11 +110,10 @@ class LidarMap:
                                        origin[1] + (np.arange(ny) + 0.5) * resolution)
 
     def update(self, pose, ranges, angle_increment, range_min, range_max, angle_min=0.0):
-        """Add one scan taken at `pose` (x, y, yaw in W; the LiDAR sits on the axle).
+        """Add one scan taken at the laser's world `pose` (x, y, yaw).
 
-        Beam i points at angle_min + i * angle_increment from the robot's heading and the scan
-        goes all the way round. `inf` (or beyond range_max) means free up to range_max and no
-        hit; NaN and ranges below range_min are ignored.
+        Beam i points at angle_min + i * angle_increment in the laser frame. Positive infinity
+        and `range_max` mean free up to range_max. Other values outside the range are ignored.
 
         Done per cell, not per ray: a cell takes the range of the beam nearest its bearing, so
         no cell between two beams is skipped. Far from the robot the beams are further apart
@@ -78,15 +121,24 @@ class LidarMap:
         """
         ranges = np.asarray(ranges, dtype=float)
         n, res = len(ranges), self.resolution
-        valid = ~np.isnan(ranges) & (ranges >= range_min)
-        hit = valid & (ranges < range_max)
+        if (not n or not math.isfinite(angle_min) or not math.isfinite(angle_increment) or
+                not angle_increment or not 0.0 <= range_min < range_max < math.inf):
+            return
+        hit = (ranges >= range_min) & (ranges < range_max)
+        clear = np.isposinf(ranges) | (ranges == range_max)
         # Where the free space along each beam stops: a cell short of the hit, or range_max.
-        reach = np.where(valid, np.where(hit, ranges, range_max + res), -np.inf)
+        reach = np.where(hit, ranges, np.where(clear, range_max + res, -np.inf))
 
         dx, dy = self._x - pose[0], self._y - pose[1]
-        turns = (np.arctan2(dy, dx) - pose[2] - angle_min) % (2 * math.pi) / angle_increment
-        beam = np.rint(turns).astype(int) % n
-        delta = np.where(np.hypot(dx, dy) < reach[beam] - res, -MISS, 0.0)
+        step = abs(angle_increment)
+        bearing = (np.arctan2(dy, dx) - pose[2] - angle_min) * math.copysign(1, angle_increment)
+        # Unwrap into the scan's coverage, including half a beam on either end. The modulo is
+        # over a full turn, so a bearing outside a partial scan never aliases to a distant beam.
+        offset = (bearing + step / 2) % math.tau - step / 2
+        beam = np.floor(offset / step + 0.5).astype(int)
+        covered = (beam >= 0) & (beam < n)
+        delta = np.where(covered & (np.hypot(dx, dy) < reach[np.clip(beam, 0, n - 1)] - res),
+                         -MISS, 0.0)
 
         angle = pose[2] + angle_min + np.arange(n)[hit] * angle_increment
         ix = np.floor((pose[0] + ranges[hit] * np.cos(angle) - self.origin[0]) / res).astype(int)

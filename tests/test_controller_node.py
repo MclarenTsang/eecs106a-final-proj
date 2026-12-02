@@ -17,9 +17,13 @@ CLEAR = [math.inf] * 360
 class Clock:
     def __init__(self):
         self.t = 100.0
+        self.ros_offset = 0.0
 
     def monotonic(self):
         return self.t
+
+    def ros_now(self):
+        return self.t + self.ros_offset
 
 
 @pytest.fixture
@@ -29,16 +33,45 @@ def make(monkeypatch):
         clock = Clock()
         monkeypatch.setattr(mod, 'time', fake_ros.Msg(monotonic=clock.monotonic))
         node = mod.ControllerNode()
+        monkeypatch.setattr(node, 'ros_now', clock.ros_now)
         return node, clock
     return _make
+
+
+def state(node, clock, pose, *, stamp=None, sigma=0.01, yaw_sigma=0.03):
+    msg = fake_ros.odometry(*pose)
+    msg.pose.covariance[0] = msg.pose.covariance[7] = sigma ** 2
+    msg.pose.covariance[35] = yaw_sigma ** 2
+    node.subs['/state'](fake_ros.stamped(msg, clock.ros_now() if stamp is None else stamp))
+
+
+def absolute(node, clock, *, capture=None, effective=None):
+    msg = fake_ros.TimeReference()
+    msg.time_ref = fake_ros.stamped(fake_ros.Odometry(), clock.ros_now() - 0.1
+                                   if capture is None else capture).header.stamp
+    node.subs['/eye/last_absolute_fix'](fake_ros.stamped(msg, clock.ros_now()
+                                                       if effective is None else effective))
+
+
+def scan_at(node, clock, ranges=CLEAR, *, stamp=None, **geometry):
+    node.subs['/scan'](fake_ros.stamped(fake_ros.scan(ranges, **geometry),
+                                      clock.ros_now() if stamp is None else stamp))
+
+
+def set_route(node, clock, points, goal=None):
+    goal = fake_ros.goal(*(points[-1] if goal is None else goal))
+    node.subs['/goal'](goal)
+    node.subs['/eye/plan_goal'](fake_ros.stamped(goal, clock.t))
+    node.subs['/plan'](fake_ros.stamped(fake_ros.path(points), clock.t))
 
 
 def drive(node, clock, pose, seconds, scan=CLEAR, move=True):
     """Tick the node for `seconds`, feeding /state and /scan. Moves `pose` by each command."""
     out = []
     for _ in range(int(round(seconds / DT))):
-        node.subs['/state'](fake_ros.odometry(*pose))
-        node.subs['/scan'](fake_ros.scan(scan))
+        state(node, clock, pose)
+        absolute(node, clock)
+        scan_at(node, clock, scan)
         node.timers[0]()
         cmd = node.pubs['/cmd_vel'].last
         v, w = cmd.linear.x, cmd.angular.z
@@ -62,7 +95,7 @@ def test_stops_without_a_pose_or_a_path(make):
 
 def test_commands_respect_the_limits_from_parameters(make):
     node, clock = make(v_max=0.1, w_max=1.0, a_max=0.4, alpha_max=2.0)
-    node.subs['/plan'](fake_ros.path([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]))
+    set_route(node, clock, [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)])
     cmds = drive(node, clock, [0.0, 0.05, 0.3], 15.0)
     assert cmds[:, 0].max() == pytest.approx(0.1)            # reaches the limit, never passes it
     assert (cmds[:, 0] >= 0).all() and (np.abs(cmds[:, 1]) <= 1.0 + 1e-9).all()
@@ -73,7 +106,7 @@ def test_commands_respect_the_limits_from_parameters(make):
 
 def test_reaches_the_goal_and_says_so(make):
     node, clock = make()
-    node.subs['/plan'](fake_ros.path([(0.0, 0.0), (1.0, 0.0)]))
+    set_route(node, clock, [(0.0, 0.0), (1.0, 0.0)])
     pose = [0.0, 0.0, 0.0]
     cmds = drive(node, clock, pose, 15.0)
     assert math.hypot(pose[0] - 1.0, pose[1]) < 0.05
@@ -81,20 +114,31 @@ def test_reaches_the_goal_and_says_so(make):
     assert ('info', 'goal reached') in node.logger.lines
 
 
+def test_feedback_linearization_finishes_with_axle_at_goal(make):
+    node, clock = make(controller='feedback_lin')
+    set_route(node, clock, [(0., 0.), (1., 0.)])
+    # The point ahead of the axle is already at the controller's extended endpoint.
+    pose = [1.1, -0.1, math.pi / 2.0]
+    drive(node, clock, pose, DT)
+    assert ('info', 'goal reached') not in node.logger.lines
+    drive(node, clock, pose, 12.0)
+    assert math.dist(pose[:2], (1., 0.)) < node.ctrl.lim.goal_tol
+    assert ('info', 'goal reached') in node.logger.lines
+
+
 def test_stale_pose_brings_the_robot_to_a_stop(make):
     node, clock = make()
-    node.subs['/plan'](fake_ros.path([(0.0, 0.0), (2.0, 0.0)]))
+    set_route(node, clock, [(0.0, 0.0), (2.0, 0.0)])
     drive(node, clock, [0.0, 0.0, 0.0], 2.0)
     assert node.pubs['/cmd_vel'].last.linear.x > 0.1
     clock.t += 1.0                                           # EKF goes quiet
-    for _ in range(20):
-        node.timers[0]()
+    node.timers[0]()
     assert node.pubs['/cmd_vel'].last.linear.x == 0.0
 
 
 def test_lidar_slows_and_stops_in_front_of_an_obstacle(make):
     node, clock = make(recovery=False)
-    node.subs['/plan'](fake_ros.path([(0.0, 0.0), (2.0, 0.0)]))
+    set_route(node, clock, [(0.0, 0.0), (2.0, 0.0)])
     ahead = list(CLEAR)
     ahead[0] = 0.35                                          # halfway between stop and slow
     cmds = drive(node, clock, [0.0, 0.0, 0.0], 3.0, scan=ahead, move=False)
@@ -107,13 +151,13 @@ def test_lidar_slows_and_stops_in_front_of_an_obstacle(make):
 
 def test_obstacle_behind_does_not_stop_it_whatever_the_scan_layout(make):
     node, clock = make()
-    node.subs['/plan'](fake_ros.path([(0.0, 0.0), (2.0, 0.0)]))
+    set_route(node, clock, [(0.0, 0.0), (2.0, 0.0)])
     behind = list(CLEAR)
     behind[0] = 0.15            # with angle_min = -pi, beam 0 points backwards
     for _ in range(40):
-        node.subs['/state'](fake_ros.odometry(0.0, 0.0, 0.0))
-        node.subs['/scan'](fake_ros.scan(behind, angle_min=-math.pi,
-                                         angle_increment=math.radians(1.0)))
+        state(node, clock, (0.0, 0.0, 0.0))
+        absolute(node, clock)
+        scan_at(node, clock, behind, angle_min=-math.pi, angle_increment=math.radians(1.0))
         node.timers[0]()
         clock.t += DT
     assert node.scale == 1.0
@@ -122,7 +166,7 @@ def test_obstacle_behind_does_not_stop_it_whatever_the_scan_layout(make):
 
 def test_stuck_robot_backs_off_and_sends_a_replan_request(make):
     node, clock = make()
-    node.subs['/plan'](fake_ros.path([(0.0, 0.0), (2.0, 0.0)]))
+    set_route(node, clock, [(0.0, 0.0), (2.0, 0.0)])
     pose = [0.5, 0.0, 0.0]
     ahead = list(CLEAR)
     ahead[0] = ahead[1] = ahead[359] = 0.15                  # a box 15 cm ahead, moving with us
@@ -142,27 +186,178 @@ def test_stuck_robot_backs_off_and_sends_a_replan_request(make):
     assert np.abs(hits[:, 1]).max() < 0.01
     assert any(level == 'warn' and 'stuck' in text for level, text in node.logger.lines)
 
-    node.subs['/plan'](fake_ros.path([(pose[0], pose[1]), (pose[0], 1.0)]))
+    set_route(node, clock, [(pose[0], pose[1]), (pose[0], 1.0)])
     assert node.recovery.state == 'tracking'
 
 
 
 def test_requires_fresh_lidar_when_lidar_is_enabled(make):
     node, clock = make(recovery=False)
-    node.subs['/plan'](fake_ros.path([(0., 0.), (2., 0.)]))
+    set_route(node, clock, [(0., 0.), (2., 0.)])
 
     def tick():
-        node.subs['/state'](fake_ros.odometry(0., 0., 0.))
+        state(node, clock, (0., 0., 0.))
+        absolute(node, clock)
         node.timers[0]()
         clock.t += DT
         return node.pubs['/cmd_vel'].last.linear.x
 
     assert tick() == 0.0
-    node.subs['/scan'](fake_ros.scan([math.nan] * len(CLEAR)))
+    scan_at(node, clock, [math.nan] * len(CLEAR))
     assert tick() == 0.0
-    node.subs['/scan'](fake_ros.scan(CLEAR))
+    scan_at(node, clock)
     assert tick() > 0.0
     clock.t += 0.6
     assert all(tick() == 0.0 for _ in range(5))
-    node.subs['/scan'](fake_ros.scan(CLEAR))
+    scan_at(node, clock)
     assert tick() > 0.0
+
+
+@pytest.mark.parametrize('late', ['state', 'scan'])
+def test_fresh_callbacks_cannot_hide_delayed_source_stamps(make, late):
+    node, clock = make()
+    set_route(node, clock, [(0., 0.), (2., 0.)])
+    drive(node, clock, [0., 0., 0.], 1., move=False)
+    assert node.pubs['/cmd_vel'].last.linear.x > 0.1
+    for _ in range(16):
+        state(node, clock, (0., 0., 0.), stamp=clock.t - 0.8 if late == 'state' else clock.t)
+        scan_at(node, clock, stamp=clock.t - 0.8 if late == 'scan' else clock.t)
+        absolute(node, clock)
+        node.tick()
+        clock.t += DT
+    assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+    assert node.pubs['/cmd_vel'].last.angular.z == 0.0
+
+
+def test_callback_timeout_also_stops_with_a_frozen_source_clock(make):
+    node, clock = make()
+    set_route(node, clock, [(0., 0.), (2., 0.)])
+    drive(node, clock, [0., 0.1, 0.], 1., move=False)
+    before = node.pubs['/cmd_vel'].last
+    assert before.linear.x > 0.0 and before.angular.z != 0.0
+    clock.t += 0.6
+    clock.ros_offset -= 0.6
+    node.tick()
+    stop = node.pubs['/cmd_vel'].last
+    assert (stop.linear.x, stop.angular.z) == (0.0, 0.0)
+
+
+def test_camera_blackout_coasts_then_stops_and_waits_for_corrected_state(make):
+    node, clock = make(use_lidar=False)
+    set_route(node, clock, [(0., 0.), (2., 0.)])
+    pose = (0., 0., 0.)
+    state(node, clock, pose)
+    absolute(node, clock)
+    node.tick()
+    clock.t += 2.0
+    state(node, clock, pose)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x > 0.0
+    clock.t += 2.0
+    state(node, clock, pose)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+    clock.t += DT
+    absolute(node, clock)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+    state(node, clock, pose)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x > 0.0
+
+
+def test_pose_uncertainty_slows_and_then_stops_without_a_lidar_override(make):
+    node, clock = make(use_lidar=False)
+    set_route(node, clock, [(0., 0.), (2., 0.)])
+    for _ in range(20):
+        state(node, clock, (0., 0., 0.), sigma=0.10)
+        absolute(node, clock)
+        node.tick()
+        clock.t += DT
+    assert node.pubs['/cmd_vel'].last.linear.x == pytest.approx(0.09)
+    state(node, clock, (0., 0., 0.), yaw_sigma=0.6)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+
+
+def test_partial_route_endpoint_does_not_count_as_goal_arrival(make):
+    node, clock = make(use_lidar=False)
+    set_route(node, clock, [(0., 0.), (1., 0.)], goal=(2., 0.))
+    state(node, clock, (1., 0., 0.))
+    absolute(node, clock)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+    assert ('info', 'goal reached') not in node.logger.lines
+    assert any('partial route completed' in line for _, line in node.logger.lines)
+
+
+@pytest.mark.parametrize('plan_first', [True, False])
+def test_unstamped_new_goal_waits_for_its_route_in_either_delivery_order(make, plan_first):
+    node, clock = make(use_lidar=False)
+    old = fake_ros.stamped(fake_ros.goal(2., 0.), clock.t - DT)
+    node.subs['/goal'](old)
+    set_route(node, clock, [(0., 0.), (2., 0.)])
+    state(node, clock, (0., 0., 0.))
+    absolute(node, clock)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x > 0.0
+
+    clock.t += DT
+    clicked = fake_ros.goal(3., 0.)
+    route = fake_ros.stamped(fake_ros.path([(0., 0.), (1., 0.)]), clock.t)
+    companion = fake_ros.stamped(fake_ros.goal(3., 0.), clock.t)
+    if plan_first:
+        node.subs['/plan'](route)
+        node.subs['/eye/plan_goal'](companion)
+        node.tick()
+        assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+        node.subs['/goal'](clicked)
+    else:
+        node.subs['/goal'](clicked)
+        node.tick()
+        assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+        node.subs['/eye/plan_goal'](companion)
+        node.subs['/plan'](route)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x > 0.0
+
+
+def test_invalid_goal_and_empty_plan_have_authority_to_stop(make):
+    node, clock = make(use_lidar=False)
+    set_route(node, clock, [(0., 0.), (2., 0.)])
+    state(node, clock, (0., 0., 0.))
+    absolute(node, clock)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x > 0.0
+    clock.t += DT
+    invalid = fake_ros.goal(2., 0.)
+    invalid.header.frame_id = 'odom'
+    node.subs['/goal'](invalid)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+    node.subs['/goal'](fake_ros.goal(2., 0.))
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+
+    clock.t += DT
+    set_route(node, clock, [(0., 0.), (2., 0.)])
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x > 0.0
+    node.subs['/plan'](fake_ros.stamped(fake_ros.path([]), clock.t + DT))
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+
+
+def test_laser_heading_determines_which_cones_were_seen(make):
+    node, clock = make(laser_x=-0.05, laser_yaw=math.pi)
+    set_route(node, clock, [(0., 0.), (2., 0.)])
+    state(node, clock, (0., 0., 0.))
+    absolute(node, clock)
+    scan_at(node, clock, [math.inf] * 20, angle_min=-0.18, angle_increment=0.02)
+    node.tick()
+    assert node.pubs['/cmd_vel'].last.linear.x == 0.0
+    clock.t += DT
+    scan_at(node, clock, [0.22] * 20, angle_min=math.pi - 0.18, angle_increment=0.02)
+    node.tick()
+    assert node.rear == 0.0
+    assert node.scale == 0.0  # wall 22 cm from a scanner set back 5 cm is inside the axle stop

@@ -146,6 +146,8 @@ class FeedbackLinearization(_Tracker):
 
     def set_path(self, points):
         super().set_path(points)
+        self.goal = self.path.pts[-1] if self.path is not None else None
+        self.finishing = False
         if self.path is not None and len(self.path.pts) >= 2:
             # Extend by eps so the axle, not the controlled point, ends on the goal.
             end = self.path.pts[-1] + self.eps * self.path.tangent(self.path.length)
@@ -156,9 +158,18 @@ class FeedbackLinearization(_Tracker):
             return 0.0, 0.0, True
         th = pose[2]
         heading = np.array([math.cos(th), math.sin(th)])
-        c = np.asarray(pose[:2], dtype=float) + self.eps * heading      # controlled point
-        if np.hypot(*(self.path.pts[-1] - c)) < self.lim.goal_tol:
+        p = np.asarray(pose[:2], dtype=float)
+        goal_error = self.goal - p
+        goal_distance = np.hypot(*goal_error)
+        if goal_distance < self.lim.goal_tol:
             return 0.0, 0.0, True
+        c = p + self.eps * heading                                   # controlled point
+        if self.finishing or np.hypot(*(self.path.pts[-1] - c)) < self.lim.goal_tol:
+            # The controlled point reached its endpoint at an angle. Finish with the axle.
+            self.finishing = True
+            error = wrap(math.atan2(goal_error[1], goal_error[0]) - th)
+            v = self._cruise(goal_distance, speed_scale) if abs(error) < 1.0 else 0.0
+            return (*self._clip(v, 2.0 * error), False)
 
         self.progress = self.path.project(c, self.progress)
         p_ref = self.path.point(self.progress)

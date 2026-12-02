@@ -38,6 +38,7 @@ def generate_launch_description():
 
         Node(package='eye_sim', executable='sim_node', output='screen', parameters=[{
             'scenario': scenario,
+            'wait_for_stack': True,
             'seed': ParameterValue(LaunchConfiguration('seed'), value_type=int),
             'eye_mode': eye_mode,
             'eye_height': ParameterValue(LaunchConfiguration('eye_height'), value_type=float),

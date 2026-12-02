@@ -4,7 +4,7 @@ How the TurtleBot follows the planner's path (workstream E). Code in
 [src/eye_control](../src/eye_control/eye_control/), parameters in
 [params.yaml](../src/eye_bringup/config/params.yaml).
 
-Every command goes through four steps, in this order:
+The controller requires a route for the current goal, fresh state and scan data, and a recent accepted camera fix. The thresholds and robot checks are in the [demo guide](demo-audit.md#what-still-needs-the-robots).
 
 1. **Tracker** turns the path and the EKF pose into `(v, w)`: pure pursuit or feedback
    linearization ([controllers.py](../src/eye_control/eye_control/controllers.py)).
@@ -12,8 +12,7 @@ Every command goes through four steps, in this order:
    0.2 m ([safety.py](../src/eye_control/eye_control/safety.py)).
 3. **Recovery** takes over if that stop holds the robot still
    ([recovery.py](../src/eye_control/eye_control/recovery.py)).
-4. **Command limiter** clips to the speed limits and limits how fast either speed may change, so
-   `/cmd_vel` never asks the base for more than it has (`CommandLimiter` in safety.py).
+4. **Command limiter** clips and ramps normal tracking commands. Localization uncertainty also scales the command. An expired input or a cleared route sends zero immediately. A blocked front or rear sector cancels velocity toward that obstacle. Measure the base's physical stopping distance separately.
 
 ## Limits
 
@@ -29,7 +28,7 @@ These are the TurtleBot3 Burger's spec minus headroom. **They are not measured y
 model and its limits come from A1. When they are known, put them in
 [setup.md, "Measured numbers"](setup.md#5-measured-numbers), in `Limits` in controllers.py and in
 params.yaml. A test checks that params.yaml and `Limits` agree, and another that a full simulated
-run never breaks any limit.
+run respects nominal acceleration while preserving immediate stop commands.
 
 ## Getting unstuck
 
@@ -51,8 +50,7 @@ python tools/run_sim.py --scenario stuck --plot stuck.png       # backs off once
 python tools/run_sim.py --scenario stuck --no-recovery          # parked until the 120 s timeout
 ```
 
-The marks are a stand-in for the LiDAR costmap layer (D1). Once that exists the planner sees the
-box on its own and the replan request mostly just asks for a fresh path.
+The planner also integrates individual scans into the LiDAR layer. Recovery marks retain obstacles seen during a failed attempt.
 
 ## Pure pursuit or feedback linearization?
 
@@ -62,7 +60,7 @@ box on its own and the replan request mostly just asks for a fresh path.
 python tools/compare_controllers.py           # 10 seeds x 6 scenarios x 2 controllers, about a minute
 ```
 
-Simulator, 10 seeds per scenario, both controllers on the same noise (`stuck` included):
+Historical simulator comparison before the localization watchdog and camera-layout changes, with 10 seeds per scenario. Rerun the command above to measure the current revision.
 
 | | Pure pursuit | Feedback linearization |
 |---|---|---|

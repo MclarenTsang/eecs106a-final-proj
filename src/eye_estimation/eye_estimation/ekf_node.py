@@ -5,7 +5,8 @@ Subscribes   /odom (Odometry)                               wheel odometry, 30 H
              /scan (LaserScan)                              matched to /lidar_map: a second fix
              /lidar_map (OccupancyGrid in `world`)          the planner's LiDAR layer, stamped with
                                                             the last scan added to it
-Publishes    /state (Odometry in `world`)                   one message per /odom message
+Publishes    /state (Odometry in `world`)                   one message per fresh /odom message
+             /eye/last_absolute_fix (TimeReference)         accepted camera capture time for /state
              TF world -> odom                               so RViz and tf lookups line up
 
 Nothing is published until the first fix arrives: before that the robot does
@@ -20,7 +21,7 @@ from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import LaserScan, TimeReference
 from tf2_ros import TransformBroadcaster
 
 from eye_estimation.ekf import PoseEKF, odom_delta
@@ -50,37 +51,76 @@ class EkfNode(Node):
                            k_th=self.declare_parameter('k_th', 0.05).value,
                            reset_after=self.declare_parameter('reset_after', 1.0).value)
         self.scan_matching = self.declare_parameter('scan_matching', True).value
+        self.laser = tuple(self.declare_parameter(key, 0.0).value
+                           for key in ('laser_x', 'laser_y', 'laser_yaw'))
+        self.odom_timeout = self.declare_parameter('odom_timeout', 0.5).value
+        self.scan_timeout = self.declare_parameter('scan_timeout', 0.5).value
+        self.fix_input_timeout = self.declare_parameter('fix_input_timeout', 1.0).value
+        self.future_tolerance = self.declare_parameter('future_stamp_tolerance', 0.05).value
         self.prev_odom = None
+        self.odom_stamp = 0.0
+        self.scan_stamp = 0.0
+        self.camera_stamps = set()
+        self.absolute_stamp = None
+        self.absolute_state_stamp = None
         self.gated = 0
         self.maps = []             # the last two /lidar_map messages: (stamp, points, resolution)
 
         self.state_pub = self.create_publisher(Odometry, '/state', 10)
+        self.absolute_pub = self.create_publisher(TimeReference, '/eye/last_absolute_fix', 10)
         self.tf = TransformBroadcaster(self)
-        self.create_subscription(Odometry, '/odom', self.on_odom, 10)
+        self.create_subscription(Odometry, '/odom', self.on_odom, qos_profile_sensor_data)
         self.create_subscription(PoseWithCovarianceStamped, '/eye/robot_fix', self.on_fix, 10)
         self.create_subscription(OccupancyGrid, '/lidar_map', self.on_map, 10)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
 
+    def source_fresh(self, stamp, now, timeout):
+        return stamp > 0.0 and -self.future_tolerance <= now - stamp < timeout
+
+    def ros_now(self):
+        return seconds(self.get_clock().now().to_msg())
+
     def on_odom(self, msg):
+        stamp = seconds(msg.header.stamp)
+        if stamp <= self.odom_stamp or not self.source_fresh(stamp, self.ros_now(), self.odom_timeout):
+            return
         odom = pose_of(msg.pose.pose)
+        if not np.isfinite(odom).all():
+            return
         if self.prev_odom is not None and self.ekf.ready:
-            stamp = seconds(msg.header.stamp)
             self.ekf.predict(odom_delta(self.prev_odom, odom), stamp)
         self.prev_odom = odom
+        self.odom_stamp = stamp
         if self.ekf.ready:
             self.publish(msg, odom)
 
     def on_fix(self, msg):
+        stamp = seconds(msg.header.stamp)
+        now = self.ros_now()
+        if (not self.source_fresh(stamp, now, self.fix_input_timeout) or
+                stamp in self.camera_stamps):
+            return
+        if self.ekf.ready and (not self.source_fresh(self.odom_stamp, now, self.odom_timeout) or
+                               stamp > self.odom_stamp + self.future_tolerance):
+            return
         z = pose_of(msg.pose.pose)
         full = np.array(msg.pose.covariance).reshape(6, 6)
         R = full[np.ix_(XYYAW, XYYAW)]
-        stamp = seconds(msg.header.stamp)
+        if (not np.isfinite(z).all() or not np.isfinite(R).all() or
+                not np.allclose(R, R.T, rtol=1e-6, atol=1e-10) or np.linalg.eigvalsh(R)[0] <= 0.0):
+            return
+        self.camera_stamps = {t for t in self.camera_stamps if now - t < self.fix_input_timeout}
+        self.camera_stamps.add(stamp)
         if not self.ekf.ready:
             self.ekf.reset(z, R)
+            if stamp > self.odom_stamp:
+                self.prev_odom = None
+            self.accept_fix(msg.header.stamp)
             self.get_logger().info(f'first fix: ({z[0]:.2f}, {z[1]:.2f}, {math.degrees(z[2]):.0f} deg)')
         else:
             late, resets, before = self.ekf.late, self.ekf.resets, self.ekf.x.copy()
             if self.ekf.update(z, R, stamp):
+                self.accept_fix(msg.header.stamp)
                 if self.ekf.resets > resets:
                     self.get_logger().warn(
                         f'lost: every fix gated out for {self.ekf.reset_after:g} s, reset to the '
@@ -93,6 +133,11 @@ class EkfNode(Node):
                 self.gated += 1
                 self.get_logger().warn(f'{self.gated} fixes gated out so far',
                                        throttle_duration_sec=5.0)
+
+    def accept_fix(self, stamp):
+        if self.absolute_stamp is None or seconds(stamp) > seconds(self.absolute_stamp):
+            self.absolute_stamp = stamp
+            self.absolute_state_stamp = None
 
     def on_map(self, msg):
         data = np.array(msg.data, dtype=np.int8).reshape(msg.info.height, msg.info.width)
@@ -107,13 +152,16 @@ class EkfNode(Node):
         counts: matching a scan to a map that contains it would only agree with itself.
         """
         stamp = seconds(msg.header.stamp)
+        if stamp <= self.scan_stamp or not self.source_fresh(stamp, self.ros_now(), self.scan_timeout):
+            return
+        self.scan_stamp = stamp
         before = [m for m in self.maps if m[0] < stamp]
         start = self.ekf.state_at(stamp) if self.scan_matching and self.ekf.ready and before else None
         if start is None:
             return
         _, points, resolution = before[-1]
         pose, cov, _ = match(msg.ranges, start[0], points, resolution, msg.range_min, msg.angle_min,
-                             msg.angle_increment)
+                             msg.angle_increment, laser=self.laser, range_max=msg.range_max)
         if pose is not None and not self.ekf.update(pose, cov, stamp, allow_reset=False):
             self.get_logger().info('scan match gated out', throttle_duration_sec=5.0)
 
@@ -130,6 +178,15 @@ class EkfNode(Node):
         msg.pose.covariance = cov.ravel().tolist()
         msg.twist = odom_msg.twist
         self.state_pub.publish(msg)
+        if self.odom_stamp >= seconds(self.absolute_stamp):
+            if self.absolute_state_stamp is None:
+                self.absolute_state_stamp = msg.header.stamp
+            absolute = TimeReference()
+            absolute.header.stamp = self.absolute_state_stamp
+            absolute.header.frame_id = msg.header.frame_id
+            absolute.time_ref = self.absolute_stamp
+            absolute.source = '/eye/robot_fix'
+            self.absolute_pub.publish(absolute)
 
         # world -> odom is whatever makes world -> odom -> base agree with the estimate.
         dth = th - odom[2]

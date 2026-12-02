@@ -29,15 +29,15 @@ import numpy as np  # noqa: E402
 from recording import Recording  # noqa: E402
 
 TOPICS = ('/odom', '/scan', '/eye/robot_fix', '/eye/obstacle_grid', '/cmd_vel', '/goal',
-          '/sim/ground_truth')
+          '/sim/ground_truth', '/state', '/lidar_map')
 
 
 def yaw(q):
     return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
 
-def seconds(stamp):
-    return stamp.sec + 1e-9 * stamp.nanosec
+def nanoseconds(stamp):
+    return stamp.sec * 1_000_000_000 + stamp.nanosec
 
 
 def read_bag(bag_dir):
@@ -63,61 +63,72 @@ def convert(bag_dir):
     return convert_messages(read_bag(bag_dir), source=f'bag {name}')
 
 
-def capture_seconds(msg, origin, arrival):
-    stamp = seconds(msg.header.stamp)
-    return stamp - origin if stamp else arrival
-
-
 def convert_messages(messages, source='bag'):
     """Build a Recording from (topic, message, receive time in ns). No ROS needed."""
     rec = Recording(meta=dict(source=source))
     t0 = None
-    scan_set = grid_set = False
+    scan_geometry = grid_geometry = None
+    last_goal_stamp = 0
     for topic, msg, t_ns in messages:
         if topic not in TOPICS:
             continue
         if t0 is None:
-            t0 = t_ns * 1e-9
-        t = t_ns * 1e-9 - t0
+            t0 = t_ns
+        t = (t_ns - t0) * 1e-9
+        if topic != '/cmd_vel':
+            source_ns = nanoseconds(msg.header.stamp)
+            capture = (source_ns - t0) * 1e-9
 
         if topic == '/odom':
             p = msg.pose.pose
-            rec.add('odom', t, stamp=capture_seconds(msg, t0, t),
+            rec.add('odom', t, stamp=capture,
                     pose=(p.position.x, p.position.y, yaw(p.orientation)),
                     twist=(msg.twist.twist.linear.x, msg.twist.twist.angular.z))
         elif topic == '/sim/ground_truth':
             p = msg.pose.pose
             rec.add('truth', t, pose=(p.position.x, p.position.y, yaw(p.orientation)))
+        elif topic == '/state':
+            p = msg.pose.pose
+            rec.add('state', t, stamp=capture,
+                    pose=(p.position.x, p.position.y, yaw(p.orientation)))
         elif topic == '/scan':
-            if not scan_set:
-                rec.scan_angle_min = float(msg.angle_min)
-                rec.scan_angle_increment = float(msg.angle_increment)
-                rec.scan_range_min = float(msg.range_min)
-                rec.scan_range_max = float(msg.range_max)
-                scan_set = True
-            r = np.asarray(msg.ranges, dtype=np.float32)
-            # Drivers report "no return" as 0, nan or inf. The stack wants inf.
-            r[~np.isfinite(r) | (r < msg.range_min) | (r > msg.range_max)] = np.inf
-            rec.add('scan', t, ranges=r, stamp=capture_seconds(msg, t0, t))
+            geometry = (len(msg.ranges), msg.angle_min, msg.angle_increment, msg.range_min,
+                        msg.range_max, msg.header.frame_id)
+            if scan_geometry is not None and geometry != scan_geometry:
+                raise ValueError('scan geometry changed during the bag; split by sensor configuration')
+            scan_geometry = geometry
+            rec.scan_angle_min, rec.scan_angle_increment = msg.angle_min, msg.angle_increment
+            rec.scan_range_min, rec.scan_range_max = msg.range_min, msg.range_max
+            # Retain every driver value. The same live map, ICP and safety code decides
+            # what constitutes a hit, a clear beam or an invalid reading on replay.
+            rec.add('scan', t, ranges=np.array(msg.ranges, dtype=np.float32),
+                    stamp=capture)
         elif topic == '/eye/robot_fix':
             p = msg.pose.pose
             c = np.asarray(msg.pose.covariance).reshape(6, 6)[np.ix_((0, 1, 5), (0, 1, 5))]
-            rec.add('fix', t, stamp=seconds(msg.header.stamp) - t0,
+            rec.add('fix', t, stamp=capture,
                     pose=(p.position.x, p.position.y, yaw(p.orientation)), cov=c)
-        elif topic == '/eye/obstacle_grid':
+        elif topic in ('/eye/obstacle_grid', '/lidar_map'):
             info = msg.info
-            if not grid_set:
-                rec.grid_resolution = float(info.resolution)
-                rec.grid_origin = (float(info.origin.position.x), float(info.origin.position.y))
-                grid_set = True
+            origin = (float(info.origin.position.x), float(info.origin.position.y))
+            geometry = (info.width, info.height, info.resolution, origin, msg.header.frame_id)
+            if grid_geometry is not None and geometry != grid_geometry:
+                raise ValueError('grid changed size, resolution, origin or frame during the bag')
+            grid_geometry = geometry
+            rec.grid_resolution, rec.grid_origin = float(info.resolution), origin
             data = np.asarray(msg.data, dtype=np.int8).reshape(info.height, info.width)
-            if rec.count('grid') and data.shape != rec.data['grid']['data'][0].shape:
-                raise ValueError('the obstacle grid changed size during the bag')
-            rec.add('grid', t, stamp=seconds(msg.header.stamp) - t0, data=data)
+            rec.add('grid' if topic == '/eye/obstacle_grid' else 'lidar_map', t,
+                    stamp=capture, data=data)
         elif topic == '/cmd_vel':
             rec.add('cmd', t, cmd=(msg.linear.x, msg.angular.z))
         elif topic == '/goal':
-            rec.meta['goal'] = [msg.pose.position.x, msg.pose.position.y]
+            if source_ns and source_ns < last_goal_stamp:
+                continue
+            last_goal_stamp = max(source_ns, last_goal_stamp)
+            xy = [msg.pose.position.x, msg.pose.position.y]
+            valid = msg.header.frame_id in ('', 'world') and np.isfinite(xy).all()
+            rec.meta['goal'] = xy if valid else None
+            rec.add('goal', t, xy=xy if valid else [np.nan, np.nan])
     return rec
 
 
@@ -129,7 +140,8 @@ def main():
     rec = convert(args.bag)
     rec.save(args.out)
     print(f"{args.out}: " + ', '.join(f'{rec.count(s)} {s}' for s in
-                                      ('odom', 'scan', 'fix', 'grid', 'cmd', 'truth')))
+                                      ('odom', 'scan', 'fix', 'grid', 'cmd', 'goal', 'state',
+                                       'lidar_map', 'truth')))
 
 
 if __name__ == '__main__':

@@ -85,6 +85,11 @@ this repo**.
      camera_file:=/path/to/camera.yaml tags_file:=/path/to/tags.yaml rviz:=true
    ```
 
+   Both paths are required with Reachy. With an external calibrated `/camera_info` publisher,
+   omit `reachy_host` and `camera_file`, but still provide the measured `tags_file`. The files
+   checked into `src/eye_perception/config` contain placeholder values for synthetic bench tests;
+   select them explicitly only for those tests.
+
    Verify `/image_raw`, `/camera_info`, `/eye/robot_fix`, `/eye/obstacle_grid`, `/odom`, `/scan` and
    `/state`. Check `/state` at a taped checkpoint and confirm motion stops when either the pose or
    LiDAR stream drops out. Start with a supervised short goal. Record the runs and a clean video,
