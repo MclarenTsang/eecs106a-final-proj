@@ -50,12 +50,13 @@ For issue #10, 100 paired synthetic trials with 1.5-pixel corner noise gave **4.
 
 ## What to run, and where
 
-Run from the repo root. For a fresh base-station checkout with Git and GitHub CLI, use the following commands. Save the printed revision with the run. The Reachy copy in step 3 comes from this checkout.
+Run from the repo root. To rehearse the version in PR #62 on a fresh base station, run the following commands and save the printed revision with the bag. The Reachy copy in step 3 comes from this checkout.
 
 ```bash
-gh repo clone MclarenTsang/eecs106a-final-proj
+git clone https://github.com/MclarenTsang/eecs106a-final-proj.git
 cd eecs106a-final-proj
-gh pr checkout 62
+git fetch origin pull/62/head
+git switch --detach FETCH_HEAD
 git rev-parse HEAD
 ```
 
