@@ -1,0 +1,4 @@
+# Optional recorded-audio dependencies for tools/rehearse_voice.py.
+faster-whisper==1.2.1
+# PyAV 19 rejects faster-whisper's metadata_errors argument.
+av==16.1.0

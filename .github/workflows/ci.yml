@@ -44,3 +44,4 @@ jobs:
           source install/setup.bash
           timeout 240 bash tests/ros_navigation_smoke.sh
           timeout 120 env ROS_DOMAIN_ID=88 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 tests/ros_head_tracking_smoke.py
+          timeout 40 env ROS_DOMAIN_ID=89 ROS_LOCALHOST_ONLY=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 tests/ros_voice_rehearsal_smoke.py

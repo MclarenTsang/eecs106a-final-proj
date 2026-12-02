@@ -15,6 +15,7 @@ setup(
     zip_safe=True,
     maintainer='EECS C106A Fa26 team',
     maintainer_email='MclarenTsang@users.noreply.github.com',
-    description='Voice command parsing: spoken text to a target name.',
+    description='Voice command perception and mission rehearsal.',
     license='TODO: License declaration',
+    entry_points={'console_scripts': ['voice_rehearsal = eye_mission.rehearsal_node:main']},
 )
