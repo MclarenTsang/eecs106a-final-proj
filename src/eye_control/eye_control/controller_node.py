@@ -239,8 +239,8 @@ class ControllerNode(Node):
         scan_fresh = (self.scan_time is not None and now - self.scan_time < self.scan_timeout and
                       self.source_fresh(self.scan_stamp, ros_now, self.scan_timeout))
         fix_fresh = self.source_fresh(self.fix_stamp, ros_now, self.fix_timeout)
-        if (self.ctrl.path is None or not pose_fresh or not fix_fresh or self.loc_scale == 0.0 or
-                (self.use_lidar and not scan_fresh)):
+        if (self.goal_reached or self.route_done or self.ctrl.path is None or not pose_fresh or
+                not fix_fresh or self.loc_scale == 0.0 or (self.use_lidar and not scan_fresh)):
             self.limiter.reset()
             if self.recovery is not None:
                 self.recovery.new_path()

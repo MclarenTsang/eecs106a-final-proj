@@ -175,6 +175,46 @@ def test_joint_fit_uses_corners_from_two_tags():
     assert np.all(np.linalg.eigvalsh(cov) > 0)
 
 
+def test_noisy_multitag_accuracy_and_covariance():
+    """Paired noisy corners, known camera: test the actual frame pipeline's fit and covariance."""
+    import cv2
+    from eye_perception.tag_detector import area_px, object_points
+    from eye_perception.tag_localizer import inv_T, robot_tag_transform
+
+    camera = look_at([0.4, -1.0, 0.8], [0.6, 0.6, 0.0])
+    expected = np.array([0.6, 0.6, 1.1])
+    world_robot = make_T(rot_z(expected[2]), [*expected[:2], 0.0])
+    tags = {i: robot_tag_transform(side, 0.05, 0.25)
+            for i, side in enumerate(('right', 'top'))}
+    ideal = {}
+    for i, transform in tags.items():
+        camera_tag = inv_T(camera) @ world_robot @ transform
+        rvec, _ = cv2.Rodrigues(camera_tag[:3, :3])
+        points, _ = cv2.projectPoints(object_points(0.08), rvec, camera_tag[:3, 3], K, None)
+        ideal[i] = points.reshape(4, 2)
+    cfg = {'dictionary': 'DICT_5X5_250', 'robot_tag_size': 0.08,
+           'anchor_tag_size': 0.15, 'robot_tags': {i: {'z': 0.25} for i in tags}}
+    pipeline = TagPipeline(cfg, tags, {})
+    pipeline.T_world_cam, pipeline.camera_stamp = camera, 0.0
+    rng = np.random.default_rng(106)
+    fused_errors, single_errors, mahal = [], [], []
+    for _ in range(100):
+        noisy = {i: corners + rng.normal(0, 1.5, corners.shape) for i, corners in ideal.items()}
+        best_id = max(noisy, key=lambda i: area_px(noisy[i]))
+        pipeline.detector.detect = lambda image, found=noisy: found
+        fused = pipeline.process(None, 0.0, K).fix
+        pipeline.detector.detect = lambda image, found={best_id: noisy[best_id]}: found
+        single = pipeline.process(None, 0.0, K).fix
+        assert fused is not None and single is not None
+        error = fused.pose - expected
+        error[2] = math.remainder(error[2], 2 * math.pi)
+        fused_errors.append(np.linalg.norm(error[:2]))
+        single_errors.append(np.linalg.norm(single.pose[:2] - expected[:2]))
+        mahal.append(error @ np.linalg.solve(fused.cov, error))
+    assert np.mean(fused_errors) < np.mean(single_errors)
+    assert 1.5 <= np.mean(mahal) <= 6.0
+
+
 def test_moving_camera_uses_recent_yaw_about_measured_pivot():
     from eye_perception.tag_pipeline import TagPipeline
 

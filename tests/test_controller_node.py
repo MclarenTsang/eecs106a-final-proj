@@ -114,6 +114,23 @@ def test_reaches_the_goal_and_says_so(make):
     assert ('info', 'goal reached') in node.logger.lines
 
 
+def test_arrival_holds_through_pose_drift_and_a_replan_until_a_new_goal(make):
+    node, clock = make()
+    goal = (1.0, 0.0)
+    set_route(node, clock, [(0.0, 0.0), goal])
+    drive(node, clock, [*goal, 0.0], DT)
+    assert node.goal_reached
+
+    pose = [0.85, 0.0, 0.0]
+    node.subs['/eye/plan_goal'](fake_ros.stamped(fake_ros.goal(*goal), clock.t))
+    node.subs['/plan'](fake_ros.stamped(fake_ros.path([tuple(pose[:2]), goal]), clock.t))
+    assert not drive(node, clock, pose, 6.0, move=False).any()
+    assert not node.pubs['/replan_request'].sent
+
+    set_route(node, clock, [tuple(pose[:2]), (1.5, 0.0)])
+    assert drive(node, clock, pose, 0.5)[:, 0].max() > 0.0
+
+
 def test_feedback_linearization_finishes_with_axle_at_goal(make):
     node, clock = make(controller='feedback_lin')
     set_route(node, clock, [(0., 0.), (1., 0.)])

@@ -96,6 +96,26 @@ def test_no_route_publishes_an_empty_path(node):
     assert any(level == 'warn' and 'no route' in text for level, text in node.logger.lines)
 
 
+def test_no_route_rate_limits_grid_retries_without_delaying_new_goals(node):
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    divided = free_floor()
+    divided[:, int(1.5 / RES)] = 100
+    grid = fake_ros.grid(divided, RES)
+    node.subs['/eye/obstacle_grid'](grid)
+    node.subs['/goal'](fake_ros.goal(*GOAL))
+    assert node.pubs['/plan'].last.poses == []
+    attempts = len(node.pubs['/plan'].sent)
+    node.retry_no_path_at = float('inf')
+    node.subs['/eye/obstacle_grid'](grid)
+    assert len(node.pubs['/plan'].sent) == attempts
+    node.retry_no_path_at = 0.0
+    node.subs['/eye/obstacle_grid'](grid)
+    assert len(node.pubs['/plan'].sent) == attempts + 1
+    node.retry_no_path_at = float('inf')
+    node.subs['/goal'](fake_ros.goal(0.6, 1.0))
+    assert np.allclose(plan_points(node.pubs['/plan'].last)[-1], (0.6, 1.0))
+
+
 def box_ahead_scan(distance=1.2, half_width=0.2):
     """A /scan from the start pose (facing +x) that sees a flat obstacle across the route."""
     ranges = np.full(360, np.inf)

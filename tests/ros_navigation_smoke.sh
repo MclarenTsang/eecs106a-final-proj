@@ -20,11 +20,6 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-setsid ros2 launch eye_bringup sim.launch.py scenario:=floor >"$work/sim.log" 2>&1 &
-sim_pid=$!
-# Wait until the simulator has sent its one-shot goal *before* starting the bag.
-timeout 45 ros2 topic echo /goal geometry_msgs/msg/PoseStamped --once \
-  --qos-durability transient_local >"$work/goal.txt" || { cat "$work/sim.log"; exit 1; }
 cat >"$work/qos.yaml" <<'EOF'
 /goal:
   durability: transient_local
@@ -41,6 +36,8 @@ setsid ros2 bag record --qos-profile-overrides-path "$work/qos.yaml" -o "$work/b
   /odom /scan /eye/robot_fix /eye/obstacle_grid /cmd_vel /goal \
   /sim/ground_truth /state /lidar_map >"$work/bag.log" 2>&1 &
 bag_pid=$!
+setsid ros2 launch eye_bringup sim.launch.py scenario:=floor >"$work/sim.log" 2>&1 &
+sim_pid=$!
 # The Floor route takes about 30 seconds at the default speed; allow startup and
 # slower CI hosts plenty of time while keeping a hard upper bound.
 sleep 75

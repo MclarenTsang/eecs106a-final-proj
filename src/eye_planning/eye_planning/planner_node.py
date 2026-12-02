@@ -17,6 +17,7 @@ Publishes    /plan (Path)        a new path whenever the goal changes or the old
                                  (ekf_node matches the next scan against it)
 """
 import math
+from time import monotonic
 from collections import deque
 
 import numpy as np
@@ -66,6 +67,7 @@ class PlannerNode(Node):
         self.lidar = self.last_grid = None
         self.xy = self.goal = self.cells = self.points = None
         self.strikes = 0
+        self.retry_no_path_at = 0.0
         self.frame = 'world'
         self.goal_stamp = 0.0
         self.clicked_at = None
@@ -155,14 +157,18 @@ class PlannerNode(Node):
             self.update_costmap()
 
     def update_costmap(self):
+        previous_blocked = self.blocked
         self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
                                              self.k, self.lam, extra=self.marks, lidar=self.lidar)
         unknown = unknown_cells(self.grid, self.lidar) if self.require_clearance else None
-        self.frontier_changed |= self.require_clearance and not np.array_equal(self.unknown, unknown)
+        observed_changed = self.require_clearance and not np.array_equal(self.unknown, unknown)
+        self.frontier_changed |= observed_changed
         self.unknown = unknown
         self.publish_costmap(self.last_grid)
         if self.cells is None:
-            self.replan('no path yet')
+            if (monotonic() >= self.retry_no_path_at or observed_changed or
+                    not np.array_equal(previous_blocked, self.blocked)):
+                self.replan('no path yet')
             return
         blocked = self.blocked if self.unknown is None else self.blocked | self.unknown
         due, self.strikes = replan_due(self.grid, blocked, self.points, self.xy, self.strikes)
@@ -193,6 +199,8 @@ class PlannerNode(Node):
         self.cells, points = plan(self.grid, self.blocked, self.cost, self.xy, self.goal,
                                   unknown=self.unknown)
         self.points, self.strikes, self.frontier_changed = points, 0, False
+        # Back off on unchanged grids, while still trying new routes on new evidence.
+        self.retry_no_path_at = monotonic() + 0.5 if points is None else 0.0
         msg = Path()
         msg.header.frame_id = self.frame
         msg.header.stamp = self.get_clock().now().to_msg()
