@@ -102,7 +102,7 @@ class HeadTracker:
                  limit=math.radians(155.0), anchors=(), view=math.radians(75.0), t0=0.0):
         self.base_facing = base_facing
         self.deadband = deadband
-        self.limit = limit - LIMIT_MARGIN
+        self.limit = max(0.0, limit - LIMIT_MARGIN)
         self.anchors = list(anchors)
         self.view = view
         self.t0 = t0
@@ -122,7 +122,7 @@ class HeadTracker:
     def update(self, t, robot, v, camera_xy):
         """The pan to command at time t. `robot` is (x, y, yaw) from /state, or None before it."""
         if robot is None or camera_xy is None:
-            cmd = search_pan(t - self.t0)
+            cmd = search_pan(t - self.t0, amplitude=min(math.radians(60.0), self.limit))
         else:
             ahead = lead_point(robot[:2], robot[2], v)
             want = wrap(math.atan2(ahead[1] - camera_xy[1], ahead[0] - camera_xy[0])

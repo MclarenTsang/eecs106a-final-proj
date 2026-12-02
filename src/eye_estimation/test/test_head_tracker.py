@@ -139,3 +139,9 @@ def test_lost_search_follows_the_robot_estimate_through_occlusion():
     assert aimed > 0.0
     assert tracker.update(1.1, left, 0.0, CAMERA) == aimed
     assert tracker.update(1.5, right, 0.0, CAMERA) < 0.0
+
+
+def test_startup_search_respects_a_narrow_pan_limit():
+    tracker = HeadTracker(limit=math.radians(25.0))
+    assert tracker.update(3.0, None, 0.0, None) == pytest.approx(math.radians(15.0))
+    assert tracker.update(9.0, None, 0.0, None) == pytest.approx(math.radians(-15.0))
