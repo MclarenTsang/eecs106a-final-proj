@@ -18,7 +18,11 @@ robot. Now:
   command thread   head commands and clock-sync replies
 
 A frame that finishes encoding after a newer one has been sent is dropped, so the
-viewer never goes backwards. Every `stats_period` seconds serve() prints how long
+viewer never goes backwards.
+
+Once the client sends next_frame, each frame needs one request (see protocol.py). The
+encoders wait for a request before taking a frame, so what goes out is fresh and
+nothing piles up in the socket. Clients that never ask still get every frame pushed. Every `stats_period` seconds serve() prints how long
 each stage takes, which shows where the time goes on the real robot.
 """
 import socket
@@ -93,12 +97,42 @@ class LatestFrame:
 
 
 class Sender:
-    """Serialises everything written to the socket, and drops frames that would go backwards."""
+    """Serialises everything written to the socket, and drops frames that would go backwards.
+
+    Also counts the client's frame requests. `credits` is None until the first next_frame
+    (push mode: send everything), then the number of frames the client still wants.
+    """
 
     def __init__(self, conn):
         self.conn = conn
         self._lock = threading.Lock()
         self.last_seq = 0
+        self._credit = threading.Condition()
+        self.credits = None
+
+    def grant(self):
+        """The client asked for one more frame."""
+        with self._credit:
+            self.credits = (self.credits or 0) + 1
+            self._credit.notify()
+
+    def reserve(self, stop, timeout=0.2):
+        """Take one request before encoding a frame. Always True in push mode."""
+        with self._credit:
+            ok = self._credit.wait_for(
+                lambda: stop.is_set() or self.credits is None or self.credits > 0, timeout)
+            if stop.is_set() or not ok:
+                return False
+            if self.credits is not None:
+                self.credits -= 1
+            return True
+
+    def unreserve(self):
+        """Give a request back when its frame was not sent."""
+        with self._credit:
+            if self.credits is not None:
+                self.credits += 1
+                self._credit.notify()
 
     def frame(self, seq, header, payload):
         """Send a frame unless a newer one already went. Returns True if sent."""
@@ -154,20 +188,25 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
 
     def encode_and_send():
         while not stop.is_set():
+            if not sender.reserve(stop):
+                continue
             item = latest.take(stop)
             if item is None:
+                sender.unreserve()
                 continue
             seq, image, stamp, head_yaw = item
             start = time.monotonic()
             jpeg = encode(image)
             stats.time('encode', time.monotonic() - start)
             if jpeg is None:
+                sender.unreserve()
                 continue
             start = time.monotonic()
             if sender.frame(seq, {'type': 'frame', 'stamp': stamp, 'head_yaw': head_yaw}, jpeg):
                 stats.time('send', time.monotonic() - start)
                 stats.count('sent')
             else:
+                sender.unreserve()
                 stats.count('dropped')
 
     def listen():
@@ -175,6 +214,8 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
             header, _ = protocol.receive(conn)
             if header['type'] == 'head_cmd':
                 robot.head_cmd(header['pan'])
+            elif header['type'] == 'next_frame':
+                sender.grant()
             elif header['type'] == 'sync_req':
                 sender.control({'type': 'sync_rep', 't0': header['t0'], 't1': clock()})
 

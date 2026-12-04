@@ -63,6 +63,9 @@ class ReachyBridgeNode(Node):
         sync = protocol.ClockSync()
         next_sync = next_pan = 0.0
         last_pan = None
+        # Ask for frames instead of having them pushed, so none queue up on slow Wi-Fi.
+        for _ in range(protocol.FRAMES_IN_FLIGHT):
+            conn.sendall(protocol.frame_request())
         while not self.stop.is_set():
             now = time.monotonic()
             if now >= next_sync:
@@ -76,7 +79,10 @@ class ReachyBridgeNode(Node):
             header, jpeg = protocol.receive(conn)
             if header['type'] == 'sync_rep':
                 sync.add(header['t0'], header['t1'], time.time())
-            elif header['type'] == 'frame' and sync.ready:
+            elif header['type'] == 'frame':
+                conn.sendall(protocol.frame_request())
+                if not sync.ready:
+                    continue
                 stamp = sync.to_local(float(header['stamp']))
                 age = time.time() - stamp
                 if math.isfinite(stamp) and -0.1 <= age <= 1.0:
