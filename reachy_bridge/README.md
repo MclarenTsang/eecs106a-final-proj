@@ -31,7 +31,8 @@ Reachy Mini SDK  <->  bridge.py (Python 3.11+)  <== TCP 8106 ==>  ROS node (Pyth
 |---|---|
 | `protocol.py` | The wire format, plus `ClockSync` for the robot's clock offset. Standard library only, so both sides import the same file. Tested. |
 | `pipeline.py` | The bridge's frame loop: grab, encode and send in separate threads, with timing stats. No SDK or OpenCV in it. Tested with fakes. |
-| `bridge.py` | SDK side: connects to Reachy and runs `pipeline.py` with the real camera and OpenCV. Obeys head commands. |
+| `bridge.py` | SDK side: connects to Reachy and runs `pipeline.py` with the real camera and OpenCV. Obeys head commands. With `--mode`, runs `head_control.py` as well. |
+| `head_control.py` | The shared camera, the head controller (follow, scan, manual) and the operator port, for `bridge.py --mode`. No SDK in it. Tested with fakes. |
 | `view_camera.py` | Laptop side, for testing: shows the frames, and prints frame rate, clock offset and frame age. Takes the robot's IP. |
 | `requirements.txt` | For the bridge's own virtual environment. |
 
@@ -46,6 +47,50 @@ scp -r reachy_bridge pollen@<robot-ip>:~/eye-deploy/
 ssh -t pollen@<robot-ip> 'cd ~/eye-deploy/reachy_bridge && /venvs/apps_venv/bin/python bridge.py'
 python reachy_bridge/view_camera.py <robot-ip>          # on your laptop, to check frames arrive
 ```
+
+## Following and searching with `--mode`
+
+Not run on the robot yet; tested with fakes only. `follow_tags.py` and `preview_stream.py` each open
+the camera, so they cannot run next to the bridge. `bridge.py --mode` does all three jobs in one
+process, through `head_control.py`:
+
+```bash
+/venvs/apps_venv/bin/python bridge.py --mode follow            # any follow_tags.py flag works too
+/venvs/apps_venv/bin/python bridge.py --mode follow --ids 0 1 2 3 4 --no-body
+```
+
+One thread reads the camera and hands each frame to the tag follower, the ROS stream and the operator
+stream. One 50 Hz loop is the only thing that moves the head, in one of three modes (`--mode` is the one
+it starts in and returns to when the operator leaves):
+
+| Mode | Head does |
+|---|---|
+| `follow` | Keeps the TurtleBot's tags centred, exactly as `follow_tags.py` does (same flags and limits). Holds when the tag is lost, then sweeps. `--no-pitch` keeps the pitch at `--start-pitch`. |
+| `scan` | Steps across the pan range and stares: a stop every `--scan-step` degrees (25), `--scan-dwell` seconds (2.5) at each from when the command arrives, back and forth, at `--scan-pitch` (default `--start-pitch`). |
+| `manual` | Holds an aim that the operator sets with `look` and `nudge`. |
+
+Switching modes never jumps: all modes share the follower's speed limits, pan range and body following.
+On the way back to `follow` it holds for `--hold` seconds, then sweeps from where it is. Ctrl-C or SIGTERM
+returns the head and body to where they started and disables the motors.
+
+**Operator port.** The bridge listens on `127.0.0.1:8107` on the robot (one client; frames about 6 per
+second, at most 960 px wide, with the head pose and whether the head is moving; messages `mode`, `look`,
+`nudge`, `target`; see `protocol.py`). The laptop reaches it through a tunnel:
+
+```bash
+ssh -N -L 18107:127.0.0.1:8107 pollen@<robot-ip>
+```
+
+If the port is taken (usually `preview_stream.py` left running) the bridge says so and exits. A `target`
+from the operator is passed to the ROS client and the head goes back to `follow`.
+
+**ROS side.** `head_cmd` from ROS is ignored in this mode (logged once). Frame headers gain `head_pitch`,
+and `head_yaw` and `head_pitch` are the head pose at the frame's exposure, not the 20 Hz poll.
+
+**Known limit.** ROS's camera-pose model between anchor-tag sightings only accounts for yaw, so any
+pitch change the head makes (follower tracking up and down, `scan --scan-pitch`, `look`/`nudge` in
+manual) can leave the camera pose off until an anchor tag is seen again. The safe setting is fixed pitch:
+run with `--no-pitch` and leave `--scan-pitch` unset.
 
 ## Frame rate and clock
 

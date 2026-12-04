@@ -17,6 +17,10 @@ robot. Now:
                    on the robot's 4 cores
   command thread   head commands and clock-sync replies
 
+With `frames` (a head_control.Reader) the head controller owns the camera and the head:
+frames, their stamps and the measured head pose at their exposure come from it instead
+of the grab and yaw threads, and the header gains head_pitch.
+
 A frame that finishes encoding after a newer one has been sent is dropped, so the
 viewer never goes backwards. Every `stats_period` seconds serve() prints how long
 each stage takes, which shows where the time goes on the real robot.
@@ -70,14 +74,14 @@ class LatestFrame:
 
     def __init__(self):
         self._cond = threading.Condition()
-        self._item = None              # (seq, image, stamp, yaw)
+        self._item = None              # (seq, image, stamp, yaw, extra header fields)
         self._seq = 0
         self._taken = 0
 
-    def put(self, image, stamp, yaw):
+    def put(self, image, stamp, yaw, extra=None):
         with self._cond:
             self._seq += 1
-            self._item = (self._seq, image, stamp, yaw)
+            self._item = (self._seq, image, stamp, yaw, extra or {})
             self._cond.notify()
 
     def take(self, stop, timeout=0.2):
@@ -114,12 +118,41 @@ class Sender:
             self.conn.sendall(protocol.pack(header))
 
 
-def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log=print):
-    """Stream frames to one client until it disconnects. Raises ConnectionError when it does."""
+class Relay:
+    """Reaches the client serve() is serving now, so the bridge can pass a message on to it."""
+
+    def __init__(self):
+        self.sender = None
+
+    @property
+    def connected(self):
+        return self.sender is not None
+
+    def send(self, header):
+        """Send a control message to the client. False if none is connected or it just left."""
+        sender = self.sender
+        if sender is None:
+            return False
+        try:
+            sender.control(header)
+        except OSError:
+            return False
+        return True
+
+
+def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log=print,
+          frames=None, pose_at=None, relay=None):
+    """Stream frames to one client until it disconnects. Raises ConnectionError when it does.
+
+    frames/pose_at: see the top. pose_at(arrival) -> (yaw, pitch) or None, arrival being the
+    frame's time.monotonic() reading. relay is set to this client while it is served.
+    """
     stop = threading.Event()
     errors = []
     latest = LatestFrame()
     sender = Sender(conn)
+    if relay is not None:
+        relay.sender = sender
     stats = Stats()
     yaw = [None]
 
@@ -135,6 +168,14 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
 
     def grab():
         while not stop.is_set():
+            if frames is not None:
+                frame = frames.poll()
+                if frame is None:
+                    time.sleep(0.005)
+                    continue
+                pose = pose_at(frame.arrival) or (None, None)
+                latest.put(frame.image, frame.stamp, pose[0], {'head_pitch': pose[1]})
+                continue
             # Stamped just before the read, as close to capture as the SDK lets us get.
             t = clock()
             start = time.monotonic()
@@ -157,14 +198,14 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
             item = latest.take(stop)
             if item is None:
                 continue
-            seq, image, stamp, head_yaw = item
+            seq, image, stamp, head_yaw, extra = item
             start = time.monotonic()
             jpeg = encode(image)
             stats.time('encode', time.monotonic() - start)
             if jpeg is None:
                 continue
             start = time.monotonic()
-            if sender.frame(seq, {'type': 'frame', 'stamp': stamp, 'head_yaw': head_yaw}, jpeg):
+            if sender.frame(seq, {'type': 'frame', 'stamp': stamp, 'head_yaw': head_yaw, **extra}, jpeg):
                 stats.time('send', time.monotonic() - start)
                 stats.count('sent')
             else:
@@ -179,7 +220,7 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
                 sender.control({'type': 'sync_rep', 't0': header['t0'], 't1': clock()})
 
     threads = [threading.Thread(target=guarded(fn), daemon=True, name=name)
-               for name, fn in [('grab', grab), ('yaw', poll_yaw)]
+               for name, fn in [('grab', grab)] + ([] if frames is not None else [('yaw', poll_yaw)])
                + [(f'encode{i}', encode_and_send) for i in range(max(1, workers))]]
     # The listener blocks in recv(); it ends when the caller closes the socket.
     listener = threading.Thread(target=guarded(listen), daemon=True, name='listen')
@@ -190,6 +231,8 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
     while not stop.wait(period if period else 0.5):
         if period:
             log(stats.report())
+    if relay is not None:
+        relay.sender = None
     for thread in threads:
         thread.join(timeout=2.0)
 

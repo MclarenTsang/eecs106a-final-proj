@@ -6,6 +6,7 @@ camera and for JPEG encoding; like cv2.imencode it lets other threads run.
 import socket
 import threading
 import time
+import types
 
 import numpy as np
 import pytest
@@ -204,3 +205,94 @@ def test_sender_drops_a_frame_that_would_go_backwards():
     finally:
         a.close()
         b.close()
+
+
+class TeeFrames:
+    """Stands in for a head_control Reader: new frames at `fps`, each with a stamp and arrival time."""
+
+    def __init__(self, fps=60.0):
+        self.period = 1.0 / fps
+        self.seq = 0
+        self.last = 0.0
+
+    def poll(self):
+        if time.monotonic() - self.last < self.period:
+            return None
+        self.last = time.monotonic()
+        self.seq += 1
+        image = np.full((4, 4), self.seq % 256, dtype=np.uint8)
+        return types.SimpleNamespace(seq=self.seq, image=image, stamp=5000.0 + self.seq,
+                                     arrival=self.last)
+
+
+class ControlledBridge(Bridge):
+    """Bridge with the head controller's frame source, pose lookup and relay."""
+
+    def __init__(self, robot, frames, pose_at, relay=None):
+        self.extra = dict(frames=frames, pose_at=pose_at, relay=relay)
+        super().__init__(robot, slow_encoder(0.01))
+
+    def _run(self, robot, encode, workers, clock):
+        try:
+            pipeline.serve(robot, self.server, encode, workers=workers, stats_period=0,
+                           clock=clock, log=self.lines.append, **self.extra)
+        except Exception as err:            # noqa: BLE001
+            self.error = err
+        finally:
+            self.server.close()
+
+
+def test_controlled_frames_carry_the_tee_stamp_and_the_pose_at_their_exposure():
+    asked = []
+
+    def pose_at(arrival):
+        asked.append(arrival)
+        return 0.25, -0.1
+
+    robot = FakeRobot(yaw=9.9)             # neither its camera nor its 20 Hz yaw poll is used
+    bridge = ControlledBridge(robot, TeeFrames(), pose_at)
+    try:
+        frames = [bridge.next('frame') for _ in range(8)]
+    finally:
+        bridge.close()
+    for header, _ in frames:
+        assert header['head_yaw'] == pytest.approx(0.25)
+        assert header['head_pitch'] == pytest.approx(-0.1)
+        assert 5000.0 < header['stamp'] < 5000.0 + 1000       # the tee's stamp, not the clock
+    stamps = [h['stamp'] for h, _ in frames]
+    assert stamps == sorted(stamps)
+    assert robot.frames == 0 and asked
+
+
+def test_controlled_frame_without_a_pose_yet_has_none_for_both():
+    bridge = ControlledBridge(FakeRobot(), TeeFrames(), lambda arrival: None)
+    try:
+        header, _ = bridge.next('frame')
+    finally:
+        bridge.close()
+    assert header['head_yaw'] is None and header['head_pitch'] is None
+
+
+def test_relay_reaches_the_client_being_served_and_forgets_it_afterwards():
+    relay = pipeline.Relay()
+    assert not relay.connected
+    bridge = ControlledBridge(FakeRobot(), TeeFrames(), lambda arrival: (0.0, 0.0), relay)
+    try:
+        bridge.next('frame')
+        assert relay.connected
+        assert relay.send({'type': 'target', 'phrase': 'blue shoe', 'box': [1, 2, 3, 4]})
+        header, _ = bridge.next('target')
+        assert header['phrase'] == 'blue shoe' and header['box'] == [1, 2, 3, 4]
+    finally:
+        bridge.close()
+    assert not relay.connected and relay.send({'type': 'target'}) is False
+
+
+def test_without_frames_the_header_is_exactly_what_it_was():
+    bridge = Bridge(FakeRobot(yaw=0.25), slow_encoder(0.01))
+    try:
+        for _ in range(8):
+            header, _ = bridge.next('frame')
+        assert set(header) == {'type', 'stamp', 'head_yaw', 'seq', 'bytes'}
+    finally:
+        bridge.close()
