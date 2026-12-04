@@ -13,6 +13,35 @@ The header says how long the payload is in its "bytes" field (0 if there is none
 
 Frame stamps are in the BRIDGE's clock, which on the robot ran about 7.5 s behind
 the laptop's (2026-11-22). Use ClockSync to turn them into the receiver's clock.
+
+When the bridge runs with --mode (head_control.py), the on-robot head controller owns the
+head and the camera, and two things change on this port:
+
+    bridge -> ROS   frame headers also carry "head_pitch": <rad>; "head_yaw" and "head_pitch" are
+                    the measured head pose at that frame's exposure
+                    the operator's target message, forwarded unchanged (see below)
+    ROS -> bridge   head_cmd is ignored
+
+Operator port (OPERATOR_PORT, only with --mode). The bridge listens on 127.0.0.1 on the robot
+(the laptop reaches it through an SSH tunnel), one client at a time, same framing as above.
+
+    bridge -> operator, about 6 per second, followed by n bytes of JPEG at most 960 px wide:
+        {"type": "frame", "seq": n, "stamp": <bridge clock>, "head_yaw": <rad>, "head_pitch": <rad>,
+         "mode": "follow"|"scan"|"manual", "moving": bool, "width": W, "height": H,
+         "ros": bool, "bytes": n}
+      width/height are the full-resolution frame the JPEG was made from. moving is true if the
+      head command changed in the 0.4 s before the frame was read, so moving: false is a still
+      frame. ros is true while a ROS client is connected on PORT.
+    operator -> bridge (no payload):
+        {"type": "mode", "mode": "follow"|"scan"|"manual"}   manual holds the current aim
+        {"type": "look", "pan": <rad>, "pitch": <rad>}       manual, aimed there (clamped)
+        {"type": "nudge", "pan": <drad>, "pitch": <drad>}    manual, aim moved by this much
+        {"type": "target", "phrase": str, "box": [x1, y1, x2, y2], "score": float,
+         "stamp": <bridge clock>}
+      target is the isolated object: box is in full-resolution pixels of the frame with that
+      stamp. The bridge sends it unchanged to the ROS client (dropped if none is connected) and
+      switches to follow. Unknown or malformed messages are ignored. When the operator leaves,
+      the bridge returns to the mode it started in.
 """
 import json
 import struct
@@ -20,6 +49,7 @@ import time
 from collections import deque
 
 PORT = 8106
+OPERATOR_PORT = 8107
 
 
 def pack(header, payload=b''):
