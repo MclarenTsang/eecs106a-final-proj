@@ -1,6 +1,6 @@
 """Check the ROS audio-transcript adapter using only synthetic sensor publishers."""
+import argparse
 import math
-import os
 import subprocess
 import sys
 import time
@@ -13,14 +13,35 @@ from nav_msgs.msg import Odometry
 from sensor_msgs.msg import CameraInfo, Image, LaserScan
 from std_msgs.msg import Float64, String
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'tools'))
-from rehearse_voice import TARGET, scene_image
+from voice_fixture import BOX, TARGET, target_frame
 from eye_perception.tag_localizer import camera_body
 from eye_perception.tag_pipeline import quaternion
 
 
-def main():
-    process = subprocess.Popen(['ros2', 'run', 'eye_mission', 'voice_rehearsal'])
+def run_open_fixture_worker():
+    from unittest.mock import patch
+
+    from eye_mission import rehearsal_node
+    from eye_mission.open_vision import Detection
+
+    class InjectedDetector:
+        def __init__(self, model_dir, image_size):
+            assert model_dir == 'fixture' and image_size == 640
+
+        def load(self):
+            return None
+
+        def __call__(self, image, name):
+            assert image.shape == (560, 840, 3) and name == 'blue shoe'
+            time.sleep(0.35)
+            return [Detection(BOX, 0.60)]
+
+    with patch.object(rehearsal_node, 'Owlv2Predictor', InjectedDetector):
+        rehearsal_node.main(['--ros-args', '-p', 'open_model_dir:=fixture'])
+
+
+def smoke():
+    process = subprocess.Popen([sys.executable, __file__, '--fixture-worker'])
     rclpy.init()
     node = rclpy.create_node('voice_rehearsal_fixture')
     voice = node.create_publisher(String, '/eye/voice_transcript', 10)
@@ -33,7 +54,8 @@ def main():
     node.create_subscription(PoseStamped, '/eye/voice_goal', goals.append, 10)
     node.create_subscription(Float64, '/eye/voice_head_cmd', pans.append, 10)
     node.create_subscription(String, '/eye/voice_report', reports.append, 10)
-    pixels, optical, k = scene_image('red ball')
+    target = 'blue shoe'
+    pixels, optical, k = target_frame()
     image = CvBridge().cv2_to_imgmsg(pixels, 'bgr8')
     image.header.frame_id = 'camera'
     info = CameraInfo(width=image.width, height=image.height, k=k.ravel().tolist())
@@ -71,17 +93,18 @@ def main():
             images.publish(image)
             cameras.publish(cam)
             if not sent and voice.get_subscription_count():
-                voice.publish(String(data='Find the red ball, please.'))
+                voice.publish(String(data=f'Find the {target}, please.'))
                 sent = True
             rclpy.spin_once(node, timeout_sec=0.05)
             time.sleep(0.06)
         assert pans, 'scan command was not produced'
+        assert len(pans) > 1, 'scan timer did not continue while inference ran'
         assert len(goals) == 1, f'expected one isolated goal, got {len(goals)}'
         point = goals[0].pose.position
         assert np.isclose(math.dist((point.x, point.y), TARGET), 0.30, atol=0.015)
-        assert [report.data for report in reports] == ['I am at the red ball.']
+        assert [report.data for report in reports] == [f'I am at the {target}.']
         assert node.count_publishers('/goal') == 0 and node.count_publishers('/eye/head_cmd') == 0
-        print('ROS voice rehearsal published an isolated goal and confirmed the red ball.')
+        print(f'ROS rehearsal with injected detections published an isolated goal and confirmed the {target}.')
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
@@ -95,4 +118,10 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--fixture-worker', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.fixture_worker:
+        run_open_fixture_worker()
+    else:
+        smoke()

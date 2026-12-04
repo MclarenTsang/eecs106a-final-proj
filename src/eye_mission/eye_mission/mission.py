@@ -1,8 +1,8 @@
 """The voice mission as a state machine: command in, spoken report out. Pure Python, no ROS.
 
-One `step(Inputs) -> Outputs` per tick. A node feeds it the topics and sends the outputs on
-(goal to /goal, pan to /eye/head_cmd, say to speech). Pass `command` only on the tick it
-arrives, or the mission restarts as soon as it is back in IDLE.
+Run `step(Inputs) -> Outputs` once per tick. The rehearsal node publishes the
+goal, pan and report on isolated voice topics. Pass `command` only on the tick
+it arrives so the mission does not restart when it returns to IDLE.
 """
 import math
 from dataclasses import dataclass
@@ -38,6 +38,7 @@ class Inputs:
     pose: tuple = (0.0, 0.0, 0.0)  # robot (x, y, yaw) in W (yaw is not used yet)
     lidar_range: float = None      # m, LiDAR range toward the target
     path_empty: bool = False       # the planner's path for the current goal has no points
+    target_ambiguous: bool = False  # the camera saw multiple credible matches
 
 
 @dataclass
@@ -79,7 +80,9 @@ class Mission:
         elif s is State.TURN_TO_SPEAKER and age >= TURN_TIME:
             self._go(State.SCAN, i.t)
         elif s is State.SCAN:
-            if i.target is not None:
+            if i.target_ambiguous:
+                self._go(State.NOT_FOUND, i.t, f'I saw more than one match for the {self.name}.')
+            elif i.target is not None:
                 self.target = i.target
                 self.approach = approach_point(i.target, i.pose)
                 self._go(State.DRIVE, i.t)

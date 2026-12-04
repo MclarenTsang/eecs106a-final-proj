@@ -4,13 +4,18 @@ import math
 import pytest
 
 from eye_mission.mission import State
-from rehearse_voice import TARGET, rehearse
+from eye_mission.command_parser import open_target
+from eye_mission.open_vision import Detection, estimate_target
+from rehearse_voice import rehearse
+from voice_fixture import BOX, TARGET, target_frame
 
 
 @pytest.mark.parametrize('seed', range(10))
 def test_mission_drives_to_the_approach_point_and_reports(seed):
-    name = ('red ball', 'blue box')[seed % 2]
-    result = rehearse(f'Find the {name}, please.', seed, sound_pan=0.5)
+    name = open_target(('Find the blue shoe, please.', 'Find the backpack, please.')[seed % 2])
+    image, camera, intrinsics = target_frame()
+    estimate = estimate_target([Detection(BOX, 0.8)], image, camera, intrinsics, phrase=name)
+    result = rehearse(name, estimate, seed, sound_pan=0.5)
     assert result['states'] == [State.IDLE, State.TURN_TO_SPEAKER, State.SCAN, State.DRIVE,
                                 State.CONFIRM, State.REPORT, State.IDLE]
     assert result['target'] == pytest.approx(TARGET, abs=0.015)

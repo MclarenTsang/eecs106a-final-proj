@@ -1,0 +1,6 @@
+# Local OWLv2 inference. The Python and ROS fixture tests inject detections.
+torch==2.7.1
+torchvision==0.22.1
+transformers==4.53.3
+Pillow==11.3.0
+scipy==1.15.3

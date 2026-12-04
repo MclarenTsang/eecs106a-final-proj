@@ -5,17 +5,20 @@ from collections import OrderedDict
 import cv2
 import numpy as np
 import rclpy
-from cv_bridge import CvBridge
+from cv_bridge import CvBridge, CvBridgeError
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry, Path
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image, LaserScan
 from std_msgs.msg import Float64, String
 
-from eye_mission.mission import Inputs, Mission, State
+from eye_mission.command_parser import open_target
+from eye_mission.mission import SCAN_TIMEOUT, Inputs, Mission, State
+from eye_mission.open_vision import DEFAULT_IMAGE_SIZE, Owlv2Predictor, estimate_target, reachable_contact
 from eye_mission.scan import target_range
-from eye_mission.target_detector import locate, spoken_target
+from eye_mission.vision_worker import FrameTag, VisionWorker
 from eye_perception.tag_localizer import R_CV_BODY, make_T
 from eye_planning.costmap import laser_pose
 
@@ -52,9 +55,26 @@ class RehearsalNode(Node):
                            (('arena_width', 3.0), ('arena_height', 2.0)))
         self.laser = tuple(self.declare_parameter('laser_' + axis, 0.0).value
                            for axis in ('x', 'y', 'yaw'))
-        self.ball_radius = self.declare_parameter('ball_radius', 0.04).value
+        model_dir = self.declare_parameter('open_model_dir', '').value
+        model_image_size = self.declare_parameter('open_image_size', DEFAULT_IMAGE_SIZE).value
+        max_age = self.declare_parameter('open_max_frame_age', 4.0).value
+        if not model_dir:
+            raise ValueError('Set open_model_dir to a local OWLv2 checkpoint directory.')
+        if not math.isfinite(max_age) or not 0.6 <= max_age <= 6.0:
+            raise ValueError('open_max_frame_age must be between 0.6 and 6.0 seconds.')
+        self.open_max_frame_age_ns = int(max_age * 1e9)
+        predictor = Owlv2Predictor(model_dir, model_image_size)
+
+        def infer(bgr, name, transform, intrinsics, distortion):
+            return estimate_target(predictor(bgr, name), bgr, transform, intrinsics,
+                                   distortion, arena=self.arena, phrase=name)
+
+        self.vision = VisionWorker(infer, prepare=predictor.load)
+        self.mission_id = 0
+        self.scan_start_ns = None
         self.images, self.cameras = OrderedDict(), OrderedDict()
-        self.info = self.state = self.scan = self.plan = self.sound = None
+        self.camera_infos = OrderedDict()
+        self.state = self.scan = self.plan = self.sound = None
         self.goal_stamp = None
         self.pending = None
         self.processed = None
@@ -74,9 +94,18 @@ class RehearsalNode(Node):
     def on_transcript(self, msg):
         if self.mission.state is not State.IDLE or self.pending is not None:
             return
-        name = spoken_target(msg.data)
+        name = open_target(msg.data)
         if name is None:
-            self.report_pub.publish(String(data='Please ask me to find one supported object.'))
+            self.report_pub.publish(String(data='Please ask me to find one object, like the blue shoe.'))
+            return
+        try:
+            ready = self.vision.ready()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.get_logger().error(f'Could not load open vision model: {exc}', throttle_duration_sec=2.0)
+            self.report_pub.publish(String(data='I could not load the camera model.'))
+            return
+        if not ready:
+            self.report_pub.publish(String(data='My camera model is still loading. Please try again shortly.'))
             return
         now = self.get_clock().now().nanoseconds
         pan = self.sound[1] if self.sound is not None and 0 <= now - self.sound[0] < 1e9 else None
@@ -90,7 +119,7 @@ class RehearsalNode(Node):
         retain_sample(self.images, msg)
 
     def on_info(self, msg):
-        self.info = msg
+        retain_sample(self.camera_infos, msg)
 
     def on_camera(self, msg):
         if msg.header.frame_id == 'world':
@@ -105,13 +134,14 @@ class RehearsalNode(Node):
     def on_plan(self, msg):
         self.plan = msg
 
-    def target(self, now):
-        info = self.info
-        stamp = max(self.images.keys() & self.cameras.keys(), default=None)
-        if stamp is None or info is None or stamp == self.processed:
+    def target_frame(self, now):
+        stamps = self.images.keys() & self.cameras.keys() & self.camera_infos.keys()
+        stamp = max(stamps, default=None)
+        if stamp is None or stamp == self.processed:
             return None
+        info = self.camera_infos[stamp]
         image, camera = self.images[stamp], self.cameras[stamp]
-        if (not 0 <= now - stamp <= 600_000_000 or stamp * 1e-9 < self.mission.since or
+        if (not 0 <= now - stamp <= 600_000_000 or stamp < self.scan_start_ns or
                 image.header.frame_id != info.header.frame_id or
                 (image.width, image.height) != (info.width, info.height) or
                 info.distortion_model not in ('', 'plumb_bob', 'rational_polynomial')):
@@ -121,14 +151,29 @@ class RehearsalNode(Node):
         transform = optical_transform(camera.pose)
         if transform is None or not np.isfinite(k).all() or min(k[0, 0], k[1, 1]) <= 0:
             return None
+        bgr = self.converter.imgmsg_to_cv2(image, 'bgr8')
+        return stamp, bgr, transform, k, np.asarray(info.d)
+
+    def target(self, now, pose):
         try:
-            bgr = self.converter.imgmsg_to_cv2(image, 'bgr8')
-            return locate(bgr, self.mission.name, transform, k, np.asarray(info.d),
-                          arena=self.arena, ball_radius=self.ball_radius)
-        except (cv2.error, ValueError, RuntimeError) as exc:
+            result = self.vision.poll(self.mission_id, self.scan_start_ns, now,
+                                      self.open_max_frame_age_ns)
+            if result is not None:
+                if result.status == 'ambiguous':
+                    return None, True
+                if reachable_contact(result, pose, self.arena):
+                    return result.contact, False
+            if self.vision.busy:
+                return None, False
+            frame = self.target_frame(now)
+            if frame is not None:
+                stamp, bgr, *calibration = frame
+                self.vision.submit(FrameTag(self.mission_id, stamp), bgr, self.mission.name,
+                                   *calibration)
+        except (cv2.error, CvBridgeError, ImportError, OSError, ValueError, RuntimeError) as exc:
             self.get_logger().warn(f'Could not process voice target frame: {exc}',
                                    throttle_duration_sec=2.0)
-            return None
+        return None, False
 
     def tick(self):
         now = self.get_clock().now()
@@ -154,9 +199,16 @@ class RehearsalNode(Node):
         command = pan = None
         if pending is not None and 0 <= ns - pending[0] < 1e9:
             _, command, pan = pending
-        target = self.target(ns) if self.mission.state is State.SCAN else None
+            self.mission_id += 1
+        previous = self.mission.state
+        target, ambiguous = None, False
+        if previous is State.SCAN and ns - self.scan_start_ns < int(SCAN_TIMEOUT * 1e9):
+            target, ambiguous = self.target(ns, pose)
         output = self.mission.step(Inputs(ns * 1e-9, command=command, sound_pan=pan, target=target,
-                                          pose=pose, lidar_range=reading, path_empty=path_empty))
+                                          pose=pose, lidar_range=reading, path_empty=path_empty,
+                                          target_ambiguous=ambiguous))
+        if previous is not State.SCAN and self.mission.state is State.SCAN:
+            self.scan_start_ns = ns
         if output.goal is not None and self.goal_stamp is None:
             goal = PoseStamped()
             goal.header.stamp, goal.header.frame_id = now.to_msg(), 'world'
@@ -173,11 +225,18 @@ class RehearsalNode(Node):
 
 def main(args=None):
     rclpy.init(args=args)
-    node = RehearsalNode()
+    node = None
     try:
+        node = RehearsalNode()
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.destroy_node()
+        if node is not None:
+            node.vision.close()
+            node.destroy_node()
         rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

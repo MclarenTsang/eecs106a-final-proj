@@ -193,7 +193,7 @@ Prepare the CSV from tape and time-aligned video with columns `t,x,y` in seconds
 
 ## Reach extension · voice-commanded find and report
 
-**On a laptop.** Use a separate checkout of `reach`. All **57 focused tests passed**, including ten seeded missions. The rehearsal detects a coloured object in a synthetic calibrated image, plans a goal 0.30 m beside it and checks simulated LiDAR returns toward it. With seed 0, the typed red-ball command finished **0.090 m** from the approach point and printed “I am at the red ball.” The CLI has no measured speaker bearing, so it goes directly to the scan state.
+**On a laptop.** Use a separate checkout of `reach`. Ask for one object, for example `Reachy, find the blue shoe` or `please go to the small green watering can`. The detector uses the description as a prompt. It accepts identifying modifiers and rejects alternatives, negation, multiple actions and relative descriptions such as `the cup next to the box`. Use a compact, stationary object with visible floor contact. For a physical run it also needs to intersect Ember's LiDAR scan plane.
 
 ```bash
 git clone --branch reach https://github.com/MclarenTsang/eecs106a-final-proj.git eecs106a-reach
@@ -201,30 +201,60 @@ cd eecs106a-reach
 git rev-parse --short HEAD
 python -m pip install numpy pytest opencv-contrib-python pyyaml
 python -m pytest -q src/eye_mission tests/test_mission_sim.py
-python tools/rehearse_voice.py --text "find the red ball" --seed 0
 ```
 
-**Recorded speech on the same laptop.** In Python 3.12, install the pinned recognizer and audio decoder and download the model once while online. Save a short command recording as `find-red-ball.wav`, then run the last command offline. Four synthesized WAVs named the red ball, blue ball, red box and blue box. All four produced the correct report and finished **9.0–9.3 cm** from the approach point (seed 0). The recognizer transcribed “Reachy” as “Ricci” once and preserved the target name. Live microphone accuracy and physical speaker playback remain to be measured.
+Use Python 3.10–3.12 and download the OWLv2 model once while online. The model weights are about 620 MB. The inspector, simulator and ROS node load the same local safetensors model for offline inference. [OWLv2 model card](https://huggingface.co/google/owlv2-base-patch16-ensemble) · [Transformers OWLv2 documentation](https://huggingface.co/docs/transformers/v4.53.3/model_doc/owlv2)
+
+```bash
+python -m pip install -r requirements-open-vision.txt
+python -c "from huggingface_hub import snapshot_download; snapshot_download('google/owlv2-base-patch16-ensemble', revision='cfd3195ba4ea9592eec887ded089f4c08eff231d', local_dir='runs/models/owlv2', allow_patterns=['*.json', 'merges.txt', 'model.safetensors'])"
+HF_HUB_OFFLINE=1 python tools/inspect_open_target.py --text 'find the blue shoe' \
+  --image floor-shoe.jpg --model-dir runs/models/owlv2 --annotate floor-shoe-boxes.png
+```
+
+The inspector prints raw confidence scores and `xyxy` boxes in the saved image's original pixels. A separate `colour_match` field checks evidence for common leading colours such as blue or red. With `--calibration frame.json`, it also gives a floor-contact estimate in metres and exits 1 if the frame is rejected. Supply the calibration and camera pose measured for that exact image. The JSON fields are `image_size` as `[width, height]` in pixels, `intrinsics` as the 3×3 OpenCV matrix, `distortion` as the OpenCV coefficient list (`[]` for a rectified image), `optical_to_world` as the 4×4 rigid transform from OpenCV optical axes to the arena world frame at capture, and `arena` as `[width, height]` in metres with floor at world `z=0`. An ordinary uncalibrated photo only supports box inspection.
+
+Use the same calibrated image to rehearse the approach in the simulator’s 3 × 2 m Realistic layout. The simulator places a small LiDAR target at the estimated position and uses the Realistic layout’s own obstacle map.
+
+```bash
+HF_HUB_OFFLINE=1 python tools/rehearse_voice.py --text 'find the blue shoe' \
+  --image floor-shoe.jpg --calibration frame.json --vision-model-dir runs/models/owlv2
+```
+
+For a saved spoken command, install the pinned audio dependencies and download the speech model while online. Then pass the WAV and the local speech model to the same rehearsal.
 
 ```bash
 python -m pip install -r requirements-voice.txt
-python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-tiny.en', revision='0d3d19a32d3338f10357c0889762bd8d64bbdeba', local_dir='models/tiny.en')"
-HF_HUB_OFFLINE=1 python tools/rehearse_voice.py --audio find-red-ball.wav --model-dir models/tiny.en --seed 0
+python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-tiny.en', revision='0d3d19a32d3338f10357c0889762bd8d64bbdeba', local_dir='runs/models/tiny.en')"
+HF_HUB_OFFLINE=1 python tools/rehearse_voice.py --audio find-blue-shoe.wav \
+  --speech-model-dir runs/models/tiny.en --image floor-shoe.jpg \
+  --calibration frame.json --vision-model-dir runs/models/owlv2
 ```
 
-**ROS 2 Humble on the Ubuntu base station.** In the separate `reach` checkout, run the rosdep and colcon build commands from step 2, source `install/setup.bash`, then run:
+On ROS 2 Humble, build and source the Reach checkout as above. Use a venv with access to the system ROS packages, or install the open-vision dependencies into the same Python environment used to start the node. On a CPU-only Linux station the PyTorch CPU wheels avoid downloading CUDA libraries. In a new terminal with the normal Humble and Reach setup files sourced, run:
 
 ```bash
-ROS_DOMAIN_ID=89 ROS_LOCALHOST_ONLY=1 python3 tests/ros_voice_rehearsal_smoke.py
+python3 -m venv --system-site-packages runs/open-vision-venv
+. runs/open-vision-venv/bin/activate
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1 torchvision==0.22.1
+python -m pip install 'numpy<2' -r requirements-open-vision.txt
+HF_HUB_OFFLINE=1 python -m eye_mission.rehearsal_node --ros-args \
+  -p open_model_dir:="$PWD/runs/models/owlv2"
 ```
 
-This test uses synthetic ROS inputs and checks the isolated outputs `/eye/voice_goal`, `/eye/voice_head_cmd` and `/eye/voice_report`. The optional `/eye/voice_sound_bearing` takes an injected `std_msgs/Float64` angle in radians. Bringing this to the robots still requires a live microphone/bearing source, routing each goal to navigation, giving one node control of the head at a time, and sending the report to Reachy’s speaker.
+Send the recognized phrase to `/eye/voice_transcript` as before. The node publishes the same isolated `/eye/voice_goal`, `/eye/voice_head_cmd` and `/eye/voice_report` topics. If a command arrives while weights are loading, the node asks the operator to retry. It matches the image, intrinsics and optical pose by capture timestamp and runs one inference at a time without blocking the timer. Results from earlier missions or frames older than four seconds are discarded. Both entry points default to 640-pixel inference. The inspector's `--image-size` and the ROS parameter `open_image_size` also accept 480 and 960. On a six-thread CPU laptop, the two sample photos took about 1.0–1.1 s at 480 and 2.0–2.5 s at 640 after the weights loaded. One 960-pixel inference took 10.6 s. Measure capture-to-result latency in a parked ROS run before using open mode. `open_max_frame_age` accepts a value from 0.6 to 6.0 seconds for a static rehearsal. The scan still ends after 12 seconds without a usable result.
+
+The ROS projection estimates floor contact from the bottom centre of the detected box. Its checks reject clipped, tiny, oversized, shallow-ray and out-of-arena candidates. Explicit common colours also need matching pixels in the box interior. Lighting, shadows and multicoloured objects can change this evidence. Overlapping boxes for one object are suppressed and two credible distinct matches end the request without an approach goal. The existing 0.30 m approach also has to leave 0.16 m of clearance from the projected box and arena edge. Bounding boxes provide a floor-contact approximation and can be wrong for elevated, occluded, reflected or unusually shaped objects. Check contact against a taped position and keep the planner and LiDAR confirmation in the loop. Open-vision image inspection and software projection checks are separate from the filmed robot acceptance below.
+
+For the ROS software smoke, run `ROS_DOMAIN_ID=89 ROS_LOCALHOST_ONLY=1 python3 tests/ros_voice_rehearsal_smoke.py` in the sourced Reach checkout. This injects a blue-shoe detection to check the asynchronous worker, isolated goal and LiDAR report. The optional `/eye/voice_sound_bearing` accepts an injected angle in radians. Hardware integration still needs a live microphone and sound bearing, exclusive head control, navigation goal routing and playback through Reachy.
+
+During offline verification, the model found a blue shoe and a black backpack in saved product photos. The colour check rejected a high-scoring red-shoe prediction on a blue-shoe photo. With a test calibration, both the typed request and a synthesized WAV for “find the blue shoe” ran through the real model and finished 9 cm from the commanded approach point in simulation. The camera pose and LiDAR returns in that navigation test were simulated. [Test image dataset](https://huggingface.co/datasets/hgjun/fashion-product-images-small)
 
 **Acceptance and what to record**
 
 | Where | Check | Passing evidence |
 |---|---|---|
-| Laptop microphone | Speak every supported target five times, with the speech model already installed and networking off. Try an ambiguous request. | At least 4/5 correct per target. Log end-of-speech to recognition latency and the response to ambiguity. |
+| Laptop microphone | Choose several demo objects and ask for each one five times with the speech model installed and networking off. Try an ambiguous request. | At least 4/5 correct per demo target. Log end-of-speech to recognition latency and the response to ambiguity. |
 | Reachy parked | Clap at measured bearings, then trigger a spoken report. Record target and empty-arena frames under the demo lighting. | Direction within about 20°, audible speech from Reachy, each target within about 10 cm of its taped floor position, and no detections in empty frames. |
 | Both robots | First park a real target in Ember’s scan plane and check its return. Then film the request, turn to the speaker, search, approach, range confirmation, final gaze and audible report. Rehearse one missing target or blocked route. | Aim 0.30 m beside the object, confirm range within about 0.10 m of expected, and save the bag and video for each attempt. The Reach criterion is **3/5 filmed end-to-end missions** after Realistic passes its run count. |
 

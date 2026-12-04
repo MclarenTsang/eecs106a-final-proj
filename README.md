@@ -60,7 +60,7 @@ nodes consume on hardware.
 | `src/eye_estimation` | C · Estimation, head tracking | open | Working EKF (late camera fixes applied at their capture time) and baseline head tracker. |
 | `src/eye_planning` | D · Costmap, planning | open | Working baseline costmap, A*, replanning. The LiDAR layer adds hits and clears unknown space. Known-space routing is available as a launch option. |
 | `src/eye_perception` | B · Perception | Mclaren (B1, B2, B3) | Anchor pose, multi-tag robot fit, tagged boxes and optional floor-colour obstacle mapping. Needs real-camera calibration and validation. |
-| `src/eye_mission` | D · Voice command (Reach tier) | open | Offline transcript and recording rehearsal, colour target detection and an isolated ROS mission node. See the [demo guide](docs/demo-audit.md). Live microphone, speaker and hardware trials are pending. |
+| `src/eye_mission` | D · Voice command (Reach tier) | open | Text-prompted object detection, calibrated floor localization, offline navigation rehearsal and an isolated ROS mission node. See the [demo guide](docs/demo-audit.md). Live microphone, speaker and hardware trials are pending. |
 | `tools/calibrate_camera.py` | B | Mclaren | Checkerboard calibration to `camera.yaml` (B1). The checked-in `camera.yaml` is a placeholder until it's run on Reachy's camera. |
 | `tools/perception_check.py` | B | Mclaren | Runs perception on saved frames (`view_camera.py --record`) and checks tag ranges against a tape (B1) and fixes against a checkpoint (B2). |
 | `tools/make_tags.py` | A | Mclaren | Print-ready tag sheets from `tags.yaml` (300 dpi PNG, one per id, with the size and a 100 mm ruler to check the print scale). The tags are not printed or measured yet (A4). |

@@ -1,4 +1,4 @@
-"""Run the Reach mission without hardware using a transcript or a saved recording."""
+"""Detect an object in a calibrated image and rehearse the approach in simulation."""
 import argparse
 import math
 import sys
@@ -8,51 +8,30 @@ import cv2
 import numpy as np
 
 import run_sim
+from inspect_open_target import read_calibration
 from stack import CONTROL_PERIOD, Stack
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src' / 'eye_mission'))
+from eye_mission.command_parser import open_target
 from eye_mission.mission import Inputs, Mission, State
+from eye_mission.open_vision import (DEFAULT_IMAGE_SIZE, IMAGE_SIZES, Owlv2Predictor,
+                                    estimate_target, reachable_contact)
 from eye_mission.scan import target_range
 from eye_mission.speech import transcribe
-from eye_mission.target_detector import TARGETS, locate, spoken_target
 from eye_sim.simulator import Simulator
 from eye_sim.world import Box
 
 
-TARGET = (2.5, 1.5)
-RADIUS = 0.04
-
-
-def scene_image(name):
-    """A calibrated overhead test image with the same object position as the simulator."""
-    camera = np.diag([1., -1., -1., 1.])
-    camera[:3, 3] = (1.5, 1.0, 1.2)
-    intrinsics = np.array([[300., 0, 420.], [0, 300., 280.], [0, 0, 1.]])
-    image = np.full((560, 840, 3), 145, np.uint8)
-    colour, shape = name.split()
-    ink = (0, 0, 255) if colour == 'red' else (255, 0, 0)
-    depth = camera[2, 3] - (RADIUS if shape == 'ball' else 0.0)
-    x = round(420 + 300 * (TARGET[0] - camera[0, 3]) / depth)
-    y = round(280 - 300 * (TARGET[1] - camera[1, 3]) / depth)
-    size = round(300 * RADIUS / depth)
-    if shape == 'ball':
-        cv2.circle(image, (x, y), size, ink, -1)
-    else:
-        cv2.rectangle(image, (x - size, y - 2 * size), (x + size, y), ink, -1)
-    return image, camera, intrinsics
-
-
-def rehearse(text, seed=0, sound_pan=None):
-    name = spoken_target(text)
-    if name is None:
-        raise ValueError('say one of: ' + ', '.join(TARGETS))
-    image, camera, intrinsics = scene_image(name)
-    target = locate(image, name, camera, intrinsics, ball_radius=RADIUS)
+def rehearse(name, estimate, seed=0, sound_pan=None):
+    """Use the projected object position as a simulated LiDAR target."""
     cfg = run_sim.build_config('realistic')
-    # The box is a range target for the simulated scanner. The mission's position
-    # measurement comes from the image, while the navigation camera omits the object.
-    cfg.boxes.append(Box(name='reach_target', cx=TARGET[0], cy=TARGET[1], w=2 * RADIUS,
-                         h=2 * RADIUS, height=0.12, visible=False))
+    if not reachable_contact(estimate, cfg.start, cfg.arena):
+        raise ValueError('The detected object has no clear approach from the simulated starting side.')
+    target = estimate.contact
+    # Supply a small range proxy in the simulator. The image cannot establish what
+    # part of the physical object actually crosses Ember's scan plane.
+    cfg.boxes.append(Box(name='reach_target', cx=target[0], cy=target[1], w=0.08,
+                         h=0.08, height=0.12, visible=False))
     sim = Simulator(cfg, seed)
     nav = Stack(None, robot_radius=cfg.robot.radius)
     mission = Mission()
@@ -103,20 +82,39 @@ def rehearse(text, seed=0, sound_pan=None):
                 truth=tuple(out.truth), collided=sim.robot.collided)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--text', help='a typed or previously transcribed command')
     source.add_argument('--audio', type=Path, help='a saved recording')
-    parser.add_argument('--model-dir', type=Path, help='local faster-whisper model for --audio')
+    parser.add_argument('--speech-model-dir', type=Path, help='local faster-whisper model for --audio')
+    parser.add_argument('--vision-model-dir', required=True, type=Path, help='local OWLv2 model')
+    parser.add_argument('--image', required=True, type=Path, help='saved image with visible floor contact')
+    parser.add_argument('--calibration', required=True, type=Path, help='calibration JSON for this image')
+    parser.add_argument('--image-size', type=int, choices=IMAGE_SIZES, default=DEFAULT_IMAGE_SIZE)
     parser.add_argument('--seed', type=int, default=0)
-    args = parser.parse_args()
-    if args.audio and (args.model_dir is None or not args.model_dir.is_dir() or not args.audio.is_file()):
-        parser.error('--audio needs an existing recording and --model-dir')
+    args = parser.parse_args(argv)
+    if args.audio and (args.speech_model_dir is None or not args.speech_model_dir.is_dir() or
+                       not args.audio.is_file()):
+        parser.error('--audio needs an existing recording and --speech-model-dir')
     try:
-        transcript = args.text if args.text is not None else transcribe(args.audio, args.model_dir)
-        result = rehearse(transcript, args.seed)
-    except (RuntimeError, ValueError) as exc:
+        transcript = args.text if args.text is not None else transcribe(args.audio, args.speech_model_dir)
+        name = open_target(transcript)
+        if name is None:
+            raise ValueError('Ask for one object, for example: find the blue shoe.')
+        image = cv2.imread(str(args.image), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+        if image is None:
+            raise ValueError(f'Could not read the image: {args.image}')
+        transform, k, distortion, arena = read_calibration(args.calibration, image.shape)
+        if arena != run_sim.build_config('realistic').arena:
+            raise ValueError('The rehearsal expects calibration in the 3 × 2 m Realistic arena.')
+        boxes = Owlv2Predictor(args.vision_model_dir, args.image_size)(image, name)
+        estimate = estimate_target(boxes, image, transform, k, distortion, arena=arena, phrase=name)
+        if estimate.contact is None:
+            print(f'No goal for {name}: {estimate.status.replace("_", " ")}.')
+            return 1
+        result = rehearse(name, estimate, args.seed)
+    except (cv2.error, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
         parser.exit(2, f'{exc}\n')
     print('Transcript:', transcript)
     print('States:', ' -> '.join(state.value for state in result['states']))
@@ -127,8 +125,8 @@ def main():
     arrived = (result['goal'] is not None and not result['collided'] and
                math.dist(result['truth'][:2], result['goal']) < run_sim.SUCCESS_RADIUS and
                any(report.startswith('I am at') for report in result['reports']))
-    raise SystemExit(0 if arrived else 1)
+    return 0 if arrived else 1
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
