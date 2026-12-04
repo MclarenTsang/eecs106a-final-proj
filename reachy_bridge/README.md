@@ -152,8 +152,9 @@ gst-inspect-1.0 webrtcsrc | head -5      # should describe the element, not "No 
 
 **Networking.** WSL's default (NAT) networking reaches devices on the home network: checked from WSL
 to the router. The bridge connects out to the robot, so it needs no network changes. A ROS node in the
-same WSL reaches the bridge at `localhost:8106`. The TurtleBot is different: ROS 2 discovery from WSL
-will need mirrored networking. That isn't written up or tested yet.
+same WSL reaches the bridge at `localhost:8106`. The TurtleBot is different: its ROS topics
+reach the base station through a Zenoh bridge, see
+[docs/setup.md](../docs/setup.md#turtlebot-link-its-ros-driver-to-the-base-station-zenoh).
 
 If the robot is updated past 1.3.0, redo step 2 with the new pin. Step 3 may then be unnecessary,
 since newer SDKs bring their own GStreamer.

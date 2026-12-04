@@ -152,8 +152,8 @@ true age. Copy `pipeline.py` across with the other two files, as above. What to 
 is in [reachy_bridge/README.md](reachy_bridge/README.md#frame-rate-and-clock).
 
 WSL's default networking reaches the robot with no extra setup. The TurtleBot is different:
-ROS 2 discovery from WSL will need mirrored networking (`networkingMode=mirrored` under `[wsl2]` in
-`%UserProfile%\.wslconfig`). That isn't written up or tested yet.
+its ROS topics reach the base station through a Zenoh bridge, see
+[docs/setup.md](docs/setup.md#turtlebot-link-its-ros-driver-to-the-base-station-zenoh).
 
 Next steps:
 
