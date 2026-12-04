@@ -129,18 +129,18 @@ def test_ambiguous_frame_never_locks_and_the_status_says_so():
     assert search.state == 'steering' and 'More than one match' in search.message
 
 
-def test_eight_seconds_without_a_lock_resumes_scanning():
+def test_a_hold_without_a_lock_times_out_and_resumes_scanning():
     search = auto_search()
     feed(search, frame(101.0), now=10.0)
-    assert search.tick(17.9) == []
-    assert search.tick(18.0) == [vs.mode('scan')]
+    assert search.tick(10.0 + vs.HOLD_TIMEOUT - 0.1) == []
+    assert search.tick(10.0 + vs.HOLD_TIMEOUT) == [vs.mode('scan')]
     assert search.state == 'scanning'
     assert search.tick(30.0) == []
 
 
 def test_a_late_result_also_triggers_the_timeout_before_it_is_judged():
     search = holding_search()
-    messages = feed(search, frame(105.0, mode='manual'), now=9.0)
+    messages = feed(search, frame(105.0, mode='manual'), now=vs.HOLD_TIMEOUT + 1)
     assert messages == [vs.mode('scan')] and search.state == 'scanning'
 
 

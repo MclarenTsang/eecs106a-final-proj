@@ -14,7 +14,9 @@ import math
 
 STYLES = ('auto', 'manual')
 STILL_FRAMES = 2        # isolated still frames in a row that lock on
-HOLD_TIMEOUT = 8.0      # s after `look` without a lock before scanning resumes
+# s after `look` without a lock before scanning resumes. The detector can take 3 s a frame:
+# one frame already in hand when `look` goes out, then the two still ones.
+HOLD_TIMEOUT = 12.0
 NUDGE = math.radians(5)
 # left turns the head left (positive pan); up looks up (negative pitch)
 NUDGES = {'left': (NUDGE, 0.0), 'right': (-NUDGE, 0.0), 'up': (0.0, -NUDGE), 'down': (0.0, NUDGE)}
