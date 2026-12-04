@@ -1,4 +1,10 @@
-"""Receive Reachy JPEG frames and relay head commands over the shared TCP protocol."""
+"""Receive Reachy JPEG frames and relay head commands over the shared TCP protocol.
+
+A frame header's head_pitch goes out as vector.y of /eye/head_yaw (yaw stays in vector.z). The
+operator's isolated object arrives as a `target` message and is published on
+/eye/operator_target as JSON, with its frame's stamp converted to this clock like image stamps.
+"""
+import json
 import math
 import socket
 import threading
@@ -14,10 +20,25 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, String
 
 from eye_perception.camera_info import load_camera_yaml
 from reachy_bridge import protocol
+
+
+def _finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def target_json(header, sync):
+    """The /eye/operator_target JSON for a bridge `target` message, or None if it is malformed."""
+    phrase, box = header.get('phrase'), header.get('box')
+    score, stamp = header.get('score'), header.get('stamp')
+    if (not isinstance(phrase, str) or not isinstance(box, list) or len(box) != 4 or
+            not all(map(_finite, (*box, score, stamp)))):
+        return None
+    stamp_ns = round(sync.to_local(float(stamp)) * 1_000_000_000)
+    return json.dumps({'phrase': phrase, 'box': box, 'score': score, 'stamp_ns': stamp_ns})
 
 
 class ReachyBridgeNode(Node):
@@ -33,11 +54,12 @@ class ReachyBridgeNode(Node):
         self.images = self.create_publisher(Image, '/image_raw', qos_profile_sensor_data)
         self.infos = self.create_publisher(CameraInfo, '/camera_info', 10)
         self.yaws = self.create_publisher(Vector3Stamped, '/eye/head_yaw', 10)
+        self.targets = self.create_publisher(String, '/eye/operator_target', 10)
         self.create_subscription(Float64, '/eye/head_cmd', self.on_pan, 10)
         self.create_timer(0.01, self.publish_latest)
         self.lock = threading.Lock()
         self.stop = threading.Event()
-        self.latest = self.pan = None
+        self.latest = self.pan = self.target = None
         self.receiver = threading.Thread(target=self.receive, daemon=True)
         self.receiver.start()
 
@@ -81,14 +103,25 @@ class ReachyBridgeNode(Node):
                 age = time.time() - stamp
                 if math.isfinite(stamp) and -0.1 <= age <= 1.0:
                     with self.lock:
-                        self.latest = (stamp, jpeg, header.get('head_yaw'))
+                        self.latest = (stamp, jpeg, header.get('head_yaw'), header.get('head_pitch'))
+            elif header['type'] == 'target' and sync.ready:
+                target = target_json(header, sync)
+                if target is None:
+                    self.get_logger().warn('Dropped a malformed operator target',
+                                           throttle_duration_sec=5.0)
+                else:
+                    with self.lock:
+                        self.target = target
 
     def publish_latest(self):
         with self.lock:
             latest, self.latest = self.latest, None
+            target, self.target = self.target, None
+        if target is not None:
+            self.targets.publish(String(data=target))
         if latest is None:
             return
-        stamp, jpeg, yaw = latest
+        stamp, jpeg, yaw, pitch = latest
         if not jpeg:
             return
         try:
@@ -116,6 +149,8 @@ class ReachyBridgeNode(Node):
             heading = Vector3Stamped()
             heading.header = msg.header
             heading.vector.z = float(yaw)
+            if pitch is not None and math.isfinite(pitch):
+                heading.vector.y = float(pitch)
             self.yaws.publish(heading)
         self.infos.publish(info)
         self.images.publish(msg)

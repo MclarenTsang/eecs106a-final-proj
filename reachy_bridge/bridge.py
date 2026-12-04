@@ -14,6 +14,13 @@ separate threads, and a stats line every few seconds shows where the time goes.
     python bridge.py --encoders 3 --stats 2       # more encode threads, report every 2 s
     python bridge.py --scale 0.5                  # 640x360: faster, but tags get smaller
 
+    python bridge.py --mode follow                # the head follows tags; also serves the operator
+                                                  # preview on port 8107, see head_control.py
+
+Without --mode the bridge only streams frames and obeys head_cmd from ROS. With it, head_control.py
+owns the camera and the head, so follow_tags.py and preview_stream.py must not run next to it.
+Any follow_tags.py flag (--ids, --hfov, --no-body ...) is accepted too.
+
 The SDK version must match the robot's daemon version (see requirements.txt).
 Read the robot's version from http://<robot-ip>:8000/api/daemon/status.
 
@@ -27,7 +34,10 @@ import inspect
 import json
 import math
 import os
+import signal
 import socket
+import sys
+import threading
 
 import cv2
 import numpy as np
@@ -127,8 +137,10 @@ def jpeg_encoder(quality=JPEG_QUALITY, scale=1.0):
     return encode
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                     epilog='With --mode, flags of follow_tags.py (see its --help) '
+                                            'are accepted as well.')
     parser.add_argument('--reachy-ip', default=os.environ.get('REACHY_IP'),
                         help="robot's IP address when running on a laptop (default: $REACHY_IP; "
                              "leave unset when running on the robot)")
@@ -140,26 +152,106 @@ def main():
                         help='shrink frames before encoding, e.g. 0.5 (default: 1, full size)')
     parser.add_argument('--stats', type=float, default=5.0,
                         help='seconds between timing reports, 0 for none (default: 5)')
-    args = parser.parse_args()
+    parser.add_argument('--mode', choices=['follow', 'scan', 'manual'], default=None,
+                        help='run the on-robot head controller, starting in this mode, and serve the '
+                             'operator port (default: off; the bridge obeys head_cmd from ROS)')
+    parser.add_argument('--scan-step', type=float, default=25.0,
+                        help='scan mode: degrees between stops (default: 25)')
+    parser.add_argument('--scan-dwell', type=float, default=2.5,
+                        help='scan mode: seconds to stare at each stop (default: 2.5)')
+    parser.add_argument('--scan-pitch', type=float, default=None,
+                        help='scan mode: pitch in degrees, positive looks down (default: --start-pitch)')
+    parser.add_argument('--no-pitch', action='store_true',
+                        help='follow mode: keep the pitch at --start-pitch instead of following tags '
+                             'up and down')
+    args, rest = parser.parse_known_args(argv)
+    args.follow = None
+    if args.mode is None:
+        if rest:
+            parser.error('unrecognized arguments: ' + ' '.join(rest))
+    else:
+        if args.scan_step <= 0 or args.scan_dwell < 0:
+            parser.error('--scan-step must be positive and --scan-dwell must not be negative')
+        import follow_tags
+        args.follow = follow_tags.parse_args(rest)
+    return args
 
+
+def serve_client(robot, conn, addr, encode, args, **extra):
+    """Stream to one ROS client until it goes. A client's failure never escapes."""
+    print(f'connected: {addr}')
+    try:
+        pipeline.serve(robot, conn, encode, workers=args.encoders, stats_period=args.stats, **extra)
+    except (ConnectionError, OSError) as err:
+        print(f'disconnected: {err}')
+    except Exception as err:                # noqa: BLE001  keep serving the next client
+        print(f'client failed: {err!r}')
+    finally:
+        conn.close()
+
+
+def run_controlled(mini, args, server, encode, operator_sock, stop):
+    """--mode: head_control owns the camera and the head; ROS and the operator share them."""
+    import head_control
+    tee = head_control.FrameTee(mini.media.get_frame, on_error=stop.set)
+    controller = head_control.HeadController(
+        mini, args.follow, tee.reader(), args.mode, scan_step=args.scan_step,
+        scan_dwell=args.scan_dwell, scan_pitch=args.scan_pitch, no_pitch=args.no_pitch)
+    relay = pipeline.Relay()
+    operator = head_control.OperatorServer(operator_sock, controller, tee.reader(), relay)
+    ignore = head_control.IgnoreHeadCmd()
+
+    def serve_ros():
+        while True:
+            try:
+                conn, addr = server.accept()
+            except OSError:
+                return
+            serve_client(ignore, conn, addr, encode, args, frames=tee.reader(),
+                         pose_at=controller.exposure_pose, relay=relay)
+
+    tee.start()
+    operator.start()
+    threading.Thread(target=serve_ros, daemon=True, name='ros-accept').start()
+    print(f'head controller running in {args.mode} mode; ROS on port {protocol.PORT}, '
+          f'operator on 127.0.0.1:{protocol.OPERATOR_PORT}')
+    try:
+        controller.run(stop)
+    finally:
+        operator.close()
+        server.close()
+        tee.stop()
+    if tee.error is not None:
+        raise RuntimeError(f'camera thread failed: {tee.error!r}') from tee.error
+
+
+def main():
+    args = parse_args()
+    operator_sock = None
+    if args.mode:
+        import head_control
+        try:
+            operator_sock = head_control.bind_operator()
+        except RuntimeError as err:
+            sys.exit(f'bridge.py: {err}')
     server = socket.create_server(('0.0.0.0', protocol.PORT))
     print(f'connecting to Reachy at {args.reachy_ip or "(SDK defaults: local daemon if on the robot)"}')
     encode = jpeg_encoder(args.quality, args.scale)
     with connect(args.reachy_ip, automatic_body_yaw=False) as mini:
+        if args.mode:
+            stop = threading.Event()
+            signal.signal(signal.SIGTERM, lambda signum, frame: stop.set())
+            try:
+                run_controlled(mini, args, server, encode, operator_sock, stop)
+            except KeyboardInterrupt:
+                pass
+            print('stopped')
+            return
         robot = Robot(mini)
         print(f'waiting for the ROS side on port {protocol.PORT}')
         while True:
             conn, addr = server.accept()
-            print(f'connected: {addr}')
-            try:
-                pipeline.serve(robot, conn, encode, workers=args.encoders,
-                               stats_period=args.stats)
-            except (ConnectionError, OSError) as err:
-                print(f'disconnected: {err}')
-            except Exception as err:                # noqa: BLE001  keep serving the next client
-                print(f'client failed: {err!r}')
-            finally:
-                conn.close()
+            serve_client(robot, conn, addr, encode, args)
 
 
 if __name__ == '__main__':

@@ -1,4 +1,15 @@
-"""Exercise the voice mission over ROS using isolated goal and pan topics."""
+"""Exercise the voice mission over ROS using isolated goal and pan topics.
+
+Operator target. With `target_source:=operator` the node does not run OWLv2 or listen to
+/eye/voice_transcript. The operator's laptop app isolates the object and the Reachy bridge
+publishes its pixel box on /eye/operator_target. When the mission is idle the node finds the
+camera pose from that frame, puts the box on the floor, and starts the same mission (DRIVE,
+CONFIRM, REPORT) with that position as the target. If it cannot, it says why on
+/eye/voice_report. `goal_topic` and `plan_topic` default to the isolated voice topics; a live
+run uses the planner's own:
+
+    ros2 run eye_mission voice_rehearsal --ros-args -p target_source:=operator -p goal_topic:=/goal -p plan_topic:=/plan
+"""
 import math
 from collections import OrderedDict
 
@@ -17,6 +28,7 @@ from std_msgs.msg import Float64, String
 from eye_mission.command_parser import open_target
 from eye_mission.mission import SCAN_TIMEOUT, Inputs, Mission, State
 from eye_mission.open_vision import DEFAULT_IMAGE_SIZE, Owlv2Predictor, estimate_target, reachable_contact
+from eye_mission.operator_target import PoseBuffer, TargetResolver, camera_calibration, parse_target
 from eye_mission.scan import target_range
 from eye_mission.vision_worker import FrameTag, VisionWorker
 from eye_perception.tag_localizer import R_CV_BODY, make_T
@@ -58,18 +70,26 @@ class RehearsalNode(Node):
         model_dir = self.declare_parameter('open_model_dir', '').value
         model_image_size = self.declare_parameter('open_image_size', DEFAULT_IMAGE_SIZE).value
         max_age = self.declare_parameter('open_max_frame_age', 4.0).value
-        if not model_dir:
-            raise ValueError('Set open_model_dir to a local OWLv2 checkpoint directory.')
-        if not math.isfinite(max_age) or not 0.6 <= max_age <= 6.0:
-            raise ValueError('open_max_frame_age must be between 0.6 and 6.0 seconds.')
-        self.open_max_frame_age_ns = int(max_age * 1e9)
-        predictor = Owlv2Predictor(model_dir, model_image_size)
+        target_source = self.declare_parameter('target_source', 'camera').value
+        goal_topic = self.declare_parameter('goal_topic', '/eye/voice_goal').value
+        plan_topic = self.declare_parameter('plan_topic', '/eye/voice_plan').value
+        if target_source not in ('camera', 'operator'):
+            raise ValueError("target_source must be 'camera' or 'operator'.")
+        self.operator = target_source == 'operator'
+        self.vision = None
+        if not self.operator:
+            if not model_dir:
+                raise ValueError('Set open_model_dir to a local OWLv2 checkpoint directory.')
+            if not math.isfinite(max_age) or not 0.6 <= max_age <= 6.0:
+                raise ValueError('open_max_frame_age must be between 0.6 and 6.0 seconds.')
+            self.open_max_frame_age_ns = int(max_age * 1e9)
+            predictor = Owlv2Predictor(model_dir, model_image_size)
 
-        def infer(bgr, name, transform, intrinsics, distortion):
-            return estimate_target(predictor(bgr, name), bgr, transform, intrinsics,
-                                   distortion, arena=self.arena, phrase=name)
+            def infer(bgr, name, transform, intrinsics, distortion):
+                return estimate_target(predictor(bgr, name), bgr, transform, intrinsics,
+                                       distortion, arena=self.arena, phrase=name)
 
-        self.vision = VisionWorker(infer, prepare=predictor.load)
+            self.vision = VisionWorker(infer, prepare=predictor.load)
         self.mission_id = 0
         self.scan_start_ns = None
         self.images, self.cameras = OrderedDict(), OrderedDict()
@@ -78,17 +98,23 @@ class RehearsalNode(Node):
         self.goal_stamp = None
         self.pending = None
         self.processed = None
-        self.goal_pub = self.create_publisher(PoseStamped, '/eye/voice_goal', 10)
+        self.goal_pub = self.create_publisher(PoseStamped, goal_topic, 10)
         self.pan_pub = self.create_publisher(Float64, '/eye/voice_head_cmd', 10)
         self.report_pub = self.create_publisher(String, '/eye/voice_report', 10)
-        self.create_subscription(String, '/eye/voice_transcript', self.on_transcript, 10)
+        if self.operator:
+            self.poses, self.resolver, self.operator_floor = PoseBuffer(), TargetResolver(), None
+            self.create_subscription(String, '/eye/operator_target', self.on_operator_target, 10)
+            self.create_timer(0.1, self.place_operator_target)
+        else:
+            self.poses = None
+            self.create_subscription(String, '/eye/voice_transcript', self.on_transcript, 10)
         self.create_subscription(Float64, '/eye/voice_sound_bearing', self.on_sound, 10)
         self.create_subscription(Image, '/image_raw', self.on_image, qos_profile_sensor_data)
         self.create_subscription(CameraInfo, '/camera_info', self.on_info, 10)
         self.create_subscription(PoseStamped, '/eye/camera_pose', self.on_camera, 10)
         self.create_subscription(Odometry, '/state', self.on_state, 10)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
-        self.create_subscription(Path, '/eye/voice_plan', self.on_plan, 10)
+        self.create_subscription(Path, plan_topic, self.on_plan, 10)
         self.create_timer(0.1, self.tick)
 
     def on_transcript(self, msg):
@@ -124,6 +150,9 @@ class RehearsalNode(Node):
     def on_camera(self, msg):
         if msg.header.frame_id == 'world':
             retain_sample(self.cameras, msg)
+            transform = optical_transform(msg.pose) if self.poses is not None else None
+            if transform is not None:
+                self.poses.add(nanos(msg), transform)
 
     def on_state(self, msg):
         self.state = msg
@@ -133,6 +162,40 @@ class RehearsalNode(Node):
 
     def on_plan(self, msg):
         self.plan = msg
+
+    def on_operator_target(self, msg):
+        target = parse_target(msg.data)
+        if target is None:
+            self.get_logger().warn('Ignored a malformed operator target', throttle_duration_sec=2.0)
+        elif self.mission.state is State.IDLE and self.pending is None:
+            self.resolver.accept(target, self.get_clock().now().nanoseconds)
+
+    def place_operator_target(self):
+        """Put the operator's box on the floor, then hand the mission its command and target."""
+        if not self.resolver.busy:
+            return
+        ns = self.get_clock().now().nanoseconds
+        info = self.camera_infos[max(self.camera_infos)] if self.camera_infos else None
+        calibration = camera_calibration(info) if info is not None else None
+        result = self.resolver.poll(ns, self.poses, calibration, self.fresh_pose(ns), self.arena)
+        if result is None:
+            return
+        if result.contact is None:
+            self.report_pub.publish(String(data=result.say))
+        else:
+            self.operator_floor = result.contact
+            self.pending = (ns, result.phrase, None)
+
+    def fresh_pose(self, ns):
+        """The robot's (x, y, yaw) in world if its state is recent, else None."""
+        if (self.state is None or self.state.header.frame_id != 'world' or
+                not 0 <= ns - nanos(self.state) < 500_000_000):
+            return None
+        state = self.state.pose.pose
+        q = state.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        pose = (state.position.x, state.position.y, yaw)
+        return pose if np.isfinite(pose).all() else None
 
     def target_frame(self, now):
         stamps = self.images.keys() & self.cameras.keys() & self.camera_infos.keys()
@@ -155,6 +218,9 @@ class RehearsalNode(Node):
         return stamp, bgr, transform, k, np.asarray(info.d)
 
     def target(self, now, pose):
+        if self.operator:
+            floor, self.operator_floor = self.operator_floor, None
+            return floor, False
         try:
             result = self.vision.poll(self.mission_id, self.scan_start_ns, now,
                                       self.open_max_frame_age_ns)
@@ -178,14 +244,8 @@ class RehearsalNode(Node):
     def tick(self):
         now = self.get_clock().now()
         ns = now.nanoseconds
-        if (self.state is None or self.state.header.frame_id != 'world' or
-                not 0 <= ns - nanos(self.state) < 500_000_000):
-            return
-        state = self.state.pose.pose
-        q = state.orientation
-        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-        pose = (state.position.x, state.position.y, yaw)
-        if not np.isfinite(pose).all():
+        pose = self.fresh_pose(ns)
+        if pose is None:
             return
         reading = None
         if self.scan is not None and 0 <= ns - nanos(self.scan) < 250_000_000:
@@ -233,7 +293,8 @@ def main(args=None):
         pass
     finally:
         if node is not None:
-            node.vision.close()
+            if node.vision is not None:
+                node.vision.close()
             node.destroy_node()
         rclpy.try_shutdown()
 

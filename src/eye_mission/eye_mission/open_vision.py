@@ -187,20 +187,32 @@ def validate_calibration(optical_to_world, intrinsics, distortion, arena):
         raise ValueError('Calibration needs a positive arena width and height in metres.')
 
 
+def isolate(detections, image, phrase):
+    """Pick the one credible match for a phrase, or say why there is not exactly one.
+
+    Returns (status, detection): 'isolated' with the best detection, else 'low_confidence',
+    'colour_mismatch' or 'ambiguous' with None.
+    """
+    ordered = sorted(filter(_valid_detection, detections), key=lambda item: item.score, reverse=True)
+    if not ordered or ordered[0].score < MIN_SCORE:
+        return 'low_confidence', None
+    matching = [item for item in ordered if item.score >= MIN_OTHER_SCORE and
+                colour_match(image, phrase, item) is not False]
+    if not matching or matching[0].score < MIN_SCORE:
+        return 'colour_mismatch', None
+    best = matching[0]
+    if any(_iou(best.box, other.box) < SAME_OBJECT_IOU for other in matching[1:]):
+        return 'ambiguous', None
+    return 'isolated', best
+
+
 def estimate_target(detections, image, optical_to_world, intrinsics, distortion=None, *,
                     arena=(3.0, 2.0), phrase=''):
     """Require a single credible, unclipped, compact floor-standing target."""
     validate_calibration(optical_to_world, intrinsics, distortion, arena)
-    ordered = sorted(filter(_valid_detection, detections), key=lambda item: item.score, reverse=True)
-    if not ordered or ordered[0].score < MIN_SCORE:
-        return TargetEstimate('low_confidence')
-    matching = [item for item in ordered if item.score >= MIN_OTHER_SCORE and
-                colour_match(image, phrase, item) is not False]
-    if not matching or matching[0].score < MIN_SCORE:
-        return TargetEstimate('colour_mismatch')
-    best = matching[0]
-    if any(_iou(best.box, other.box) < SAME_OBJECT_IOU for other in matching[1:]):
-        return TargetEstimate('ambiguous')
+    status, best = isolate(detections, image, phrase)
+    if best is None:
+        return TargetEstimate(status)
     projection = _floor_contact(best.box, image.shape, optical_to_world, intrinsics, distortion, arena)
     return TargetEstimate('located', *projection) if projection is not None else TargetEstimate('unsafe_contact')
 

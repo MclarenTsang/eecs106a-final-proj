@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reachy Vision Preview</title>
+  <style>
+    :root { color-scheme: dark; font: 15px system-ui, sans-serif; color: #e4eae7; background: #101513; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1360px; margin: auto; padding: 40px 28px; }
+    header { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+    h1 { font-size: clamp(25px, 5vw, 39px); letter-spacing: -.045em; margin: 0 0 7px; }
+    p { margin: 0; color: #a1aea8; }
+    #camera-status { padding: 7px 11px; border-radius: 8px; border: 1px solid #3e574a; color: #a4f4c2; }
+    form { margin: 28px 0 21px; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+    label { display: grid; gap: 6px; min-width: min(290px, 100%); font-size: 13px; }
+    input, button { font: inherit; border-radius: 7px; padding: 9px 12px; }
+    input { background: #18201c; color: #f2f6f4; border: 1px solid #526158; }
+    button { border: 1px solid #88edb6; background: #88edb6; color: #0d291b; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .4; cursor: not-allowed; }
+    button.quiet { background: transparent; color: #88edb6; }
+    #query-status { align-self: center; color: #b8c8bf; }
+    .style { position: relative; display: flex; margin: 0; padding: 0; border: 0; }
+    .style label { display: block; min-width: 0; }
+    .style input { position: absolute; opacity: 0; pointer-events: none; }
+    .style span { display: block; padding: 9px 14px; border: 1px solid #526158; background: #18201c; color: #b8c8bf; cursor: pointer; }
+    .style label:first-child span { border-radius: 7px 0 0 7px; }
+    .style label:last-child span { border-radius: 0 7px 7px 0; border-left: 0; }
+    .style input:checked + span { background: #2b4538; color: #d6ffe6; border-color: #88edb6; }
+    .style input:focus-visible + span { outline: 2px solid #88edb6; outline-offset: 2px; }
+    .style input:disabled + span { opacity: .4; cursor: not-allowed; }
+    .steer { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin: 0 0 21px; }
+    .arrows { display: grid; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(2, 36px); gap: 4px; }
+    .arrows button { padding: 0; font-size: 17px; line-height: 1; }
+    .arrows [data-dir=up] { grid-column: 2; }
+    .arrows [data-dir=left] { grid-row: 2; grid-column: 1; }
+    .arrows [data-dir=down] { grid-row: 2; grid-column: 2; }
+    .arrows [data-dir=right] { grid-row: 2; grid-column: 3; }
+    #search-status { color: #b8c8bf; }
+    #search-status b { color: #e4eae7; font-weight: 650; }
+    .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    figure { min-width: 0; margin: 0; border: 1px solid #32453b; border-radius: 11px; overflow: hidden; background: #18201c; }
+    figcaption { display: flex; justify-content: space-between; align-items: center; gap: 9px; padding: 12px 14px; font-weight: 650; }
+    figcaption span { color: #a1aea8; font-size: 13px; font-weight: 400; }
+    .image { position: relative; aspect-ratio: 16 / 9; background: #0a0d0b; display: grid; place-items: center; }
+    img { width: 100%; height: 100%; min-height: 0; object-fit: contain; position: absolute; inset: 0; }
+    small { color: #a8b4ad; }
+    footer { margin-top: 18px; color: #a1aea8; font-size: 13px; }
+    @media (max-width: 750px) { main { padding: 25px 16px; } .panels { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>Reachy vision</h1><p>Live camera and object detection</p></div>
+    <span id="camera-status" role="status">Connecting</span>
+  </header>
+  <form id="search">
+    <label>Object to find<input id="query" maxlength="48" value="blue shoe" required></label>
+    <button id="find" type="submit">Find</button>
+    <button id="back" class="quiet" type="button" disabled>Back to following</button>
+    <fieldset class="style" aria-label="How the head looks">
+      <label><input type="radio" name="style" value="auto" checked disabled><span>Automatic</span></label>
+      <label><input type="radio" name="style" value="manual" disabled><span>Manual</span></label>
+    </fieldset>
+    <span id="query-status" role="status"></span>
+  </form>
+  <div class="steer">
+    <div class="arrows" role="group" aria-label="Aim the head (Manual only)">
+      <button type="button" data-dir="up" aria-label="Look up" disabled>&#8593;</button>
+      <button type="button" data-dir="left" aria-label="Turn left" disabled>&#8592;</button>
+      <button type="button" data-dir="down" aria-label="Look down" disabled>&#8595;</button>
+      <button type="button" data-dir="right" aria-label="Turn right" disabled>&#8594;</button>
+    </div>
+    <span id="search-status" role="status"></span>
+  </div>
+  <div class="panels">
+    <figure>
+      <figcaption>Camera<span id="camera-age">Waiting for frames</span></figcaption>
+      <div class="image"><small>Waiting for Reachy’s camera</small><img id="camera" alt="Live view from Reachy" hidden></div>
+    </figure>
+    <figure>
+      <figcaption>Detections<span id="detection-status">Loading OWLv2</span></figcaption>
+      <div class="image"><small>Waiting for the first detection pass</small><img id="detections" alt="Reachy camera with detection boxes" hidden></div>
+    </figure>
+  </div>
+  <footer>The detector runs on this computer. With the bridge connected, this page can steer Reachy&rsquo;s head and send the object it finds to the base station.</footer>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let camera = 0, prediction = 0, styled = false, manual = false, operator = false, lastNudge = 0;
+  const radios = document.querySelectorAll('input[name=style]');
+  const arrows = document.querySelectorAll('.arrows button');
+  async function post(path, body) {
+    const response = await fetch(path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    });
+    return response.ok;
+  }
+  function display(id, number, category) {
+    const image = $(id);
+    if (!number) { image.hidden = true; return; }
+    if (number !== category) {
+      image.onload = () => { image.hidden = false; };
+      image.src = '/' + id + '.jpg?v=' + number;
+    }
+  }
+  async function refresh() {
+    try {
+      const response = await fetch('/status', {cache: 'no-store'});
+      if (!response.ok) throw Error();
+      const state = await response.json();
+      $('camera-status').textContent = state.camera;
+      $('camera-age').textContent = state.camera_age === null ? 'Waiting for frames' : state.camera_age + ' s ago';
+      const matches = state.matches ? state.matches + ' match' + (state.matches === 1 ? '' : 'es') : 'No match';
+      $('detection-status').textContent = state.prediction ? matches + ' · ' + state.detection_age + ' s ago' : state.model;
+      operator = state.operator;
+      manual = state.style === 'manual';
+      if (!styled) {
+        styled = true;
+        radios.forEach((radio) => { radio.checked = radio.value === state.style; });
+      }
+      radios.forEach((radio) => { radio.disabled = !operator; });
+      $('back').disabled = !operator;
+      arrows.forEach((button) => { button.disabled = !(operator && manual); });
+      const base = state.base_station === null ? 'unknown' : state.base_station ? 'connected' : 'not connected';
+      const parts = [['Head', state.bridge_mode || 'unknown'], ['Search', state.search_message],
+                     ['Base station', base]];
+      $('search-status').replaceChildren();
+      parts.forEach(([name, value], index) => {
+        const label = document.createElement('b');
+        label.textContent = name + ' ';
+        $('search-status').append(index ? ' · ' : '', label, value);
+      });
+      display('camera', state.frame, camera);
+      display('detections', state.prediction, prediction);
+      camera = state.frame;
+      prediction = state.prediction;
+    } catch (_) {
+      $('camera-status').textContent = 'Preview unavailable';
+    } finally {
+      setTimeout(refresh, 250);
+    }
+  }
+  $('search').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    try {
+      const response = await fetch(operator ? '/search/start' : '/query', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({query: $('query').value.trim()})
+      });
+      $('query-status').textContent = response.ok ? (operator ? 'Search started' : 'Searching camera frames')
+        : response.status === 409 ? 'Not connected to Reachy' : 'Enter one short object description.';
+    } catch (_) {
+      $('query-status').textContent = 'Preview unavailable';
+    }
+  });
+  async function command(path, body, done) {
+    try {
+      $('query-status').textContent = await post(path, body) ? done : 'Not available right now';
+    } catch (_) {
+      $('query-status').textContent = 'Preview unavailable';
+    }
+  }
+  $('back').addEventListener('click', () => command('/search/stop', {}, 'Back to following'));
+  radios.forEach((radio) => radio.addEventListener('change', () => {
+    if (radio.checked) command('/search/style', {style: radio.value}, radio.value === 'manual' ? 'Manual aim' : 'Automatic scan');
+  }));
+  function nudge(direction) {
+    const now = Date.now();
+    if (now - lastNudge < 120) return;
+    lastNudge = now;
+    command('/search/nudge', {direction}, 'Aiming');
+  }
+  arrows.forEach((button) => button.addEventListener('click', () => nudge(button.dataset.dir)));
+  document.addEventListener('keydown', (event) => {
+    const direction = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down'}[event.key];
+    const field = document.activeElement;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(field.tagName) && field.type !== 'radio';
+    if (!direction || !operator || !manual || typing) return;
+    event.preventDefault();
+    nudge(direction);
+  });
+  refresh();
+</script>
+</body>
+</html>

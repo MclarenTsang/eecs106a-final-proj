@@ -250,6 +250,37 @@ For the ROS software smoke, run `ROS_DOMAIN_ID=89 ROS_LOCALHOST_ONLY=1 python3 t
 
 During offline verification, the model found a blue shoe and a black backpack in saved product photos. The colour check rejected a high-scoring red-shoe prediction on a blue-shoe photo. With a test calibration, both the typed request and a synthesized WAV for “find the blue shoe” ran through the real model and finished 9 cm from the commanded approach point in simulation. The camera pose and LiDAR returns in that navigation test were simulated. [Test image dataset](https://huggingface.co/datasets/hgjun/fashion-product-images-small)
 
+### Live camera and detection preview
+
+The preview is the operator's search console: Reachy's live camera beside the latest OWLv2 detections, with the controls to find an object and send it to the base station. It talks to the operator port of the bridge, so start the bridge on the robot first and leave it running. It owns the camera and the head, so close any other Reachy camera client.
+
+```bash
+python bridge.py --mode follow        # on the robot; the head follows the TurtleBot's tags
+```
+
+From the laptop, open a plain tunnel to the bridge's operator port and leave its terminal open. Verify the SSH host key first.
+
+```bash
+ssh -N -L 127.0.0.1:18107:127.0.0.1:8107 pollen@reachy-mini
+```
+
+In a second terminal, run the detector and open the printed localhost address. If the image is dark, illuminate the object in the camera's field of view.
+
+```bash
+python -m pip install -r requirements-vision-preview.txt
+HF_HUB_OFFLINE=1 python tools/preview_reachy_vision.py --model-dir runs/models/owlv2
+```
+
+Type an object description and press **Find**. In **Automatic** (the default) the head scans the room; in **Manual** you steer it with the four arrow buttons or the keyboard arrows (not while typing in the box). Either way the page locks on when the object is isolated on two still frames in a row, with exactly one credible match, then sends it to the bridge, which passes it to the base station and returns to following. In Automatic the head first goes back to where the object was seen and checks it there. **Back to following** ends a search at any time. The status line shows the bridge's mode, the search state and whether a base station is connected; if none is, the object is still sent but the TurtleBot will not move.
+
+If the bridge is not running, use the old camera-only way instead. It shows the camera and detections only, and the search controls stay disabled with a note to start `bridge.py --mode follow`. Use the same detector command as above.
+
+```bash
+ssh -T -o ExitOnForwardFailure=yes -L 127.0.0.1:18107:127.0.0.1:8107 pollen@reachy-mini   '/venvs/apps_venv/bin/python -' < reachy_bridge/preview_stream.py
+```
+
+Both ends of the tunnel and the browser preview listen only on loopback. The detector runs on the laptop. The page can switch the head between following, scanning and manual aim and send the isolated object to the base station, still only over loopback and the SSH tunnel; it has no other navigation or motor controls.
+
 **Acceptance and what to record**
 
 | Where | Check | Passing evidence |
