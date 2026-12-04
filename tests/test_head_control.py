@@ -356,6 +356,7 @@ def test_moving_means_the_command_changed_in_the_last_0_4_s():
     drive(c, t, 0.5)
     assert not c.moving_at(t[0])
     c.look(D(40), D(20))
+    assert c.moving_at(t[0])                                  # re-aimed: not still, even before a tick
     drive(c, t, 0.1)                                          # moves from here to about 15 deg
     assert c.moving_at(t[0])
     arrived = None
@@ -368,7 +369,21 @@ def test_moving_means_the_command_changed_in_the_last_0_4_s():
                 break
     assert c.moving_at(arrived - 0.05) and not c.moving_at(t[0])
     assert not c.moving_at(arrived + 0.5)
-    assert not c.moving_at(0.1)                               # long before: it was still then
+    assert c.moving_at(0.1)                                   # from before the look: not this aim
+
+
+def test_returning_to_follow_goes_back_to_where_the_tag_was_last_seen():
+    c, t = make('follow')
+    drive(c, t, 1.0, snap_of(detection(1, 0.0, offset_yaw=D(30), measured=(0.0, D(20)))))
+    home = c.goal[0]
+    assert home > D(10)
+    c.look(-D(40), D(20))
+    drive(c, t, 2.0)
+    assert c.pan_cmd == pytest.approx(-D(40))
+    c.set_mode('follow')
+    assert c.goal[0] == pytest.approx(home) and c.sweep_center == pytest.approx(home)
+    drive(c, t, 0.9)                                          # still holding: no sweep yet
+    assert c.pan_cmd == pytest.approx(home)
 
 
 # ---------------------------------------------------------------- run: start-up, loop, parking
@@ -474,6 +489,9 @@ def test_frames_carry_the_contract_fields_and_a_960_wide_jpeg(operator):
     cv2 = pytest.importorskip('cv2')
     op = operator()
     header, payload = op.frame()
+    assert header['moving'] is True                 # the mode was entered under MOVE_WINDOW ago
+    while header['moving']:
+        header, payload = op.frame()
     assert header['type'] == 'frame' and header['bytes'] == len(payload)
     assert header['mode'] == 'follow' and header['moving'] is False and header['ros'] is False
     assert (header['width'], header['height']) == (1280, 720)       # the full-resolution frame

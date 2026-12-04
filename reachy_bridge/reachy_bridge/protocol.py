@@ -30,8 +30,9 @@ Operator port (OPERATOR_PORT, only with --mode). The bridge listens on 127.0.0.1
          "mode": "follow"|"scan"|"manual", "moving": bool, "width": W, "height": H,
          "ros": bool, "bytes": n}
       width/height are the full-resolution frame the JPEG was made from. moving is true if the
-      head command changed in the 0.4 s before the frame was read, so moving: false is a still
-      frame. ros is true while a ROS client is connected on PORT.
+      head command changed in the 0.4 s before the frame was read, or the mode or aim has
+      changed since, so moving: false is a still frame of the current aim. ros is true while a
+      ROS client is connected on PORT.
     operator -> bridge (no payload):
         {"type": "mode", "mode": "follow"|"scan"|"manual"}   manual holds the current aim
         {"type": "look", "pan": <rad>, "pitch": <rad>}       manual, aimed there (clamped)

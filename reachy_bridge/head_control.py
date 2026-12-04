@@ -168,6 +168,8 @@ class HeadController:
         self._cmd = None                # (head yaw, pitch, body) sent by the previous tick
         self._changes = collections.deque(maxlen=500)   # tick times at which the command changed
         self._seen_seq = 0              # newest detection number seen by tick()
+        self._aimed = -math.inf         # when the mode or the manual aim last changed
+        self.home = None                # goal (pan, pitch) at the follower's last tag sighting
         self._enter(mode)
 
     # -- modes
@@ -175,14 +177,19 @@ class HeadController:
     def _enter(self, mode):
         """Switch to `mode` (lock held). Nothing jumps: every mode starts from the current command."""
         self.mode = mode
+        self._aimed = self._clock()
         self.bias = [0.0, 0.0]
         self.goal = [self.pan_cmd, self.pitch_cmd]
         if mode == 'follow':            # as at start-up: hold, then sweep from here
+            if self.home is not None:
+                # The TurtleBot has not been sent anywhere while the head was away, so it is
+                # where the follower last saw it: go back there and sweep around that.
+                self.goal = list(self.home)
             if self.no_pitch:
                 self.goal[1] = self.neutral_pitch
             self.last_seen, self.seen_ever = self._clock(), False
             self.last_seq = self._seen_seq      # detections from before now do not count
-            self.sweep_center = self.pan_cmd
+            self.sweep_center = self.goal[0]
         elif mode == 'scan':
             self.stop_idx = min(range(len(self.stops)), key=lambda i: abs(self.stops[i] - self.pan_cmd))
             self.stop_dir = 1 if self.stop_idx < len(self.stops) - 1 else -1
@@ -205,6 +212,7 @@ class HeadController:
         with self._lock:
             if self.mode != 'manual':
                 self._enter('manual')
+            self._aimed = self._clock()
             self.aim = [ft.clamp(pan, self.pan_lo, self.pan_hi),
                         ft.clamp(pitch, self.pitch_min, self.pitch_max)]
 
@@ -215,6 +223,7 @@ class HeadController:
         with self._lock:
             if self.mode != 'manual':
                 self._enter('manual')
+            self._aimed = self._clock()
             self.aim = [ft.clamp(self.aim[0] + dpan, self.pan_lo, self.pan_hi),
                         ft.clamp(self.aim[1] + dpitch, self.pitch_min, self.pitch_max)]
 
@@ -279,6 +288,7 @@ class HeadController:
                 goal[0] = ft.clamp(goal[0], self.pan_lo, self.pan_hi)
                 goal[1] = ft.clamp(goal[1], self.pitch_min, self.pitch_max)
                 self.sweep_center = goal[0]
+                self.home = (goal[0], goal[1])
         state, sweep_t = ft.lost_state(now - self.last_seen, a.hold)
         if state == 'searching':
             bias[0] = bias[1] = 0.0
@@ -304,9 +314,11 @@ class HeadController:
         return self.history.at(arrival - self.args.latency)
 
     def moving_at(self, t):
-        """True if the head command changed in the MOVE_WINDOW seconds before monotonic time t."""
+        """True if a frame that arrived at monotonic time t is not a still view of the current aim:
+        the command changed in the MOVE_WINDOW seconds before it, or the mode or the manual aim
+        has changed since (or just before) it, so the head had not started for the new aim yet."""
         with self._lock:
-            return any(t - MOVE_WINDOW < c <= t for c in self._changes)
+            return t - MOVE_WINDOW < self._aimed or any(t - MOVE_WINDOW < c <= t for c in self._changes)
 
     # -- the loop
 

@@ -70,8 +70,10 @@ it starts in and returns to when the operator leaves):
 | `manual` | Holds an aim that the operator sets with `look` and `nudge`. |
 
 Switching modes never jumps: all modes share the follower's speed limits, pan range and body following.
-On the way back to `follow` it holds for `--hold` seconds, then sweeps from where it is. Ctrl-C or SIGTERM
-returns the head and body to where they started and disables the motors.
+On the way back to `follow` the head returns to where the follower last saw the tag (the TurtleBot
+has not been sent anywhere while the head was away), holds for `--hold` seconds, then sweeps around
+that. If it never saw a tag it sweeps from where it is. Ctrl-C or SIGTERM returns the head and body to
+where they started and disables the motors.
 
 **Operator port.** The bridge listens on `127.0.0.1:8107` on the robot (one client; frames about 6 per
 second, at most 960 px wide, with the head pose and whether the head is moving; messages `mode`, `look`,
@@ -87,10 +89,34 @@ from the operator is passed to the ROS client and the head goes back to `follow`
 **ROS side.** `head_cmd` from ROS is ignored in this mode (logged once). Frame headers gain `head_pitch`,
 and `head_yaw` and `head_pitch` are the head pose at the frame's exposure, not the 20 Hz poll.
 
-**Known limit.** ROS's camera-pose model between anchor-tag sightings only accounts for yaw, so any
-pitch change the head makes (follower tracking up and down, `scan --scan-pitch`, `look`/`nudge` in
-manual) can leave the camera pose off until an anchor tag is seen again. The safe setting is fixed pitch:
-run with `--no-pitch` and leave `--scan-pitch` unset.
+**Known limits.**
+
+- ROS's camera-pose model between anchor-tag sightings only accounts for yaw, so any pitch change the
+  head makes (follower tracking up and down, `scan --scan-pitch`, the up and down arrows in manual) can
+  leave the camera pose off until an anchor tag is seen again. The safe setting is fixed pitch: run
+  with `--no-pitch` and leave `--scan-pitch` unset.
+- ROS can only place an object on the floor if it knows the camera pose for that frame: an anchor tag
+  in the same view, or one seen within perception's `camera_pose_max_age` (1 s by default). If the
+  mission node reports that it could not tell where the camera was looking, that is why.
+- Do not combine `--mode` with `--scale`: the operator's box is in full-resolution pixels.
+
+**The whole search, end to end** (three terminals on the laptop, one on the robot):
+
+```bash
+# robot
+/venvs/apps_venv/bin/python bridge.py --mode follow --no-pitch --ids <TurtleBot tag ids>
+# laptop: tunnel to the operator port
+ssh -N -L 127.0.0.1:18107:127.0.0.1:8107 pollen@<robot-ip>
+# laptop: the search page (see docs/demo-audit.md for the model download)
+python tools/preview_reachy_vision.py --model-dir <owlv2 dir>
+# laptop, in ROS: the usual stack with head_tracker:=true (perception then expects a moving camera;
+# the tracker's own head commands are ignored by the bridge), plus the mission node
+ros2 run eye_mission voice_rehearsal --ros-args -p target_source:=operator     -p goal_topic:=/goal -p plan_topic:=/plan
+```
+
+Type the object in the page and press Find. The head scans (or you steer it in Manual); when the
+object is isolated on two still frames the page sends it, the head goes back to the TurtleBot, and
+the mission node publishes the goal 0.30 m short of the object.
 
 ## Frame rate and clock
 
