@@ -210,7 +210,7 @@ def test_stuck_hold_resumes_scanning_when_the_page_polls_status(monkeypatch):
                           (640, 360), 'blue shoe', 0.0)
     assert preview.search.state == 'holding'
     sent(preview)
-    monkeypatch.setattr(tool.time, 'monotonic', lambda: 9.0)
+    monkeypatch.setattr(tool.time, 'monotonic', lambda: tool.vision_search.HOLD_TIMEOUT + 1)
     assert preview.status()['search'] == 'scanning'
     assert sent(preview) == [{'type': 'mode', 'mode': 'scan'}]
 
