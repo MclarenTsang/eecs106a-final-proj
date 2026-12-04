@@ -250,6 +250,24 @@ For the ROS software smoke, run `ROS_DOMAIN_ID=89 ROS_LOCALHOST_ONLY=1 python3 t
 
 During offline verification, the model found a blue shoe and a black backpack in saved product photos. The colour check rejected a high-scoring red-shoe prediction on a blue-shoe photo. With a test calibration, both the typed request and a synthesized WAV for “find the blue shoe” ran through the real model and finished 9 cm from the commanded approach point in simulation. The camera pose and LiDAR returns in that navigation test were simulated. [Test image dataset](https://huggingface.co/datasets/hgjun/fashion-product-images-small)
 
+### Live camera and detection preview
+
+With the Reachy daemon running and its SSH host key verified, open a camera-only tunnel from the laptop. Leave the tunnel terminal open while using the preview. Close any other Reachy camera test client before starting the tunnel.
+
+```bash
+ssh -T -o ExitOnForwardFailure=yes -L 127.0.0.1:18107:127.0.0.1:8107 pollen@reachy-mini \
+  '/venvs/apps_venv/bin/python -' < reachy_bridge/preview_stream.py
+```
+
+In a second terminal, run the detector and open the printed localhost address. The browser shows the live camera beside the latest annotated frame. Use the search box to change the object description. If the image is dark, illuminate the object in the camera’s field of view.
+
+```bash
+python -m pip install -r requirements-vision-preview.txt
+HF_HUB_OFFLINE=1 python tools/preview_reachy_vision.py --model-dir runs/models/owlv2
+```
+
+Both ends of the camera tunnel and the browser preview listen only on loopback. The camera process reads frames and the laptop draws boxes. The preview has no head, navigation, or motor controls.
+
 **Acceptance and what to record**
 
 | Where | Check | Passing evidence |

@@ -1,0 +1,2 @@
+-r requirements-open-vision.txt
+opencv-contrib-python
