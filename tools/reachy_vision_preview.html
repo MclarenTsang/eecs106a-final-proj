@@ -18,7 +18,27 @@
     input, button { font: inherit; border-radius: 7px; padding: 9px 12px; }
     input { background: #18201c; color: #f2f6f4; border: 1px solid #526158; }
     button { border: 1px solid #88edb6; background: #88edb6; color: #0d291b; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .4; cursor: not-allowed; }
+    button.quiet { background: transparent; color: #88edb6; }
     #query-status { align-self: center; color: #b8c8bf; }
+    .style { position: relative; display: flex; margin: 0; padding: 0; border: 0; }
+    .style label { display: block; min-width: 0; }
+    .style input { position: absolute; opacity: 0; pointer-events: none; }
+    .style span { display: block; padding: 9px 14px; border: 1px solid #526158; background: #18201c; color: #b8c8bf; cursor: pointer; }
+    .style label:first-child span { border-radius: 7px 0 0 7px; }
+    .style label:last-child span { border-radius: 0 7px 7px 0; border-left: 0; }
+    .style input:checked + span { background: #2b4538; color: #d6ffe6; border-color: #88edb6; }
+    .style input:focus-visible + span { outline: 2px solid #88edb6; outline-offset: 2px; }
+    .style input:disabled + span { opacity: .4; cursor: not-allowed; }
+    .steer { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin: 0 0 21px; }
+    .arrows { display: grid; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(2, 36px); gap: 4px; }
+    .arrows button { padding: 0; font-size: 17px; line-height: 1; }
+    .arrows [data-dir=up] { grid-column: 2; }
+    .arrows [data-dir=left] { grid-row: 2; grid-column: 1; }
+    .arrows [data-dir=down] { grid-row: 2; grid-column: 2; }
+    .arrows [data-dir=right] { grid-row: 2; grid-column: 3; }
+    #search-status { color: #b8c8bf; }
+    #search-status b { color: #e4eae7; font-weight: 650; }
     .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     figure { min-width: 0; margin: 0; border: 1px solid #32453b; border-radius: 11px; overflow: hidden; background: #18201c; }
     figcaption { display: flex; justify-content: space-between; align-items: center; gap: 9px; padding: 12px 14px; font-weight: 650; }
@@ -38,9 +58,23 @@
   </header>
   <form id="search">
     <label>Object to find<input id="query" maxlength="48" value="blue shoe" required></label>
-    <button type="submit">Find object</button>
+    <button id="find" type="submit">Find</button>
+    <button id="back" class="quiet" type="button" disabled>Back to following</button>
+    <fieldset class="style" aria-label="How the head looks">
+      <label><input type="radio" name="style" value="auto" checked disabled><span>Automatic</span></label>
+      <label><input type="radio" name="style" value="manual" disabled><span>Manual</span></label>
+    </fieldset>
     <span id="query-status" role="status"></span>
   </form>
+  <div class="steer">
+    <div class="arrows" role="group" aria-label="Aim the head (Manual only)">
+      <button type="button" data-dir="up" aria-label="Look up" disabled>&#8593;</button>
+      <button type="button" data-dir="left" aria-label="Turn left" disabled>&#8592;</button>
+      <button type="button" data-dir="down" aria-label="Look down" disabled>&#8595;</button>
+      <button type="button" data-dir="right" aria-label="Turn right" disabled>&#8594;</button>
+    </div>
+    <span id="search-status" role="status"></span>
+  </div>
   <div class="panels">
     <figure>
       <figcaption>Camera<span id="camera-age">Waiting for frames</span></figcaption>
@@ -51,11 +85,19 @@
       <div class="image"><small>Waiting for the first detection pass</small><img id="detections" alt="Reachy camera with detection boxes" hidden></div>
     </figure>
   </div>
-  <footer>Read-only preview. The detector runs on this computer.</footer>
+  <footer>The detector runs on this computer. With the bridge connected, this page can steer Reachy&rsquo;s head and send the object it finds to the base station.</footer>
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
-  let camera = 0, prediction = 0;
+  let camera = 0, prediction = 0, styled = false, manual = false, operator = false, lastNudge = 0;
+  const radios = document.querySelectorAll('input[name=style]');
+  const arrows = document.querySelectorAll('.arrows button');
+  async function post(path, body) {
+    const response = await fetch(path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    });
+    return response.ok;
+  }
   function display(id, number, category) {
     const image = $(id);
     if (!number) { image.hidden = true; return; }
@@ -73,6 +115,24 @@
       $('camera-age').textContent = state.camera_age === null ? 'Waiting for frames' : state.camera_age + ' s ago';
       const matches = state.matches ? state.matches + ' match' + (state.matches === 1 ? '' : 'es') : 'No match';
       $('detection-status').textContent = state.prediction ? matches + ' · ' + state.detection_age + ' s ago' : state.model;
+      operator = state.operator;
+      manual = state.style === 'manual';
+      if (!styled) {
+        styled = true;
+        radios.forEach((radio) => { radio.checked = radio.value === state.style; });
+      }
+      radios.forEach((radio) => { radio.disabled = !operator; });
+      $('back').disabled = !operator;
+      arrows.forEach((button) => { button.disabled = !(operator && manual); });
+      const base = state.base_station === null ? 'unknown' : state.base_station ? 'connected' : 'not connected';
+      const parts = [['Head', state.bridge_mode || 'unknown'], ['Search', state.search_message],
+                     ['Base station', base]];
+      $('search-status').replaceChildren();
+      parts.forEach(([name, value], index) => {
+        const label = document.createElement('b');
+        label.textContent = name + ' ';
+        $('search-status').append(index ? ' · ' : '', label, value);
+      });
       display('camera', state.frame, camera);
       display('detections', state.prediction, prediction);
       camera = state.frame;
@@ -86,14 +146,41 @@
   $('search').addEventListener('submit', async (event) => {
     event.preventDefault();
     try {
-      const response = await fetch('/query', {
+      const response = await fetch(operator ? '/search/start' : '/query', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({query: $('query').value.trim()})
       });
-      $('query-status').textContent = response.ok ? 'Searching camera frames' : 'Enter one short object description.';
+      $('query-status').textContent = response.ok ? (operator ? 'Search started' : 'Searching camera frames')
+        : response.status === 409 ? 'Not connected to Reachy' : 'Enter one short object description.';
     } catch (_) {
       $('query-status').textContent = 'Preview unavailable';
     }
+  });
+  async function command(path, body, done) {
+    try {
+      $('query-status').textContent = await post(path, body) ? done : 'Not available right now';
+    } catch (_) {
+      $('query-status').textContent = 'Preview unavailable';
+    }
+  }
+  $('back').addEventListener('click', () => command('/search/stop', {}, 'Back to following'));
+  radios.forEach((radio) => radio.addEventListener('change', () => {
+    if (radio.checked) command('/search/style', {style: radio.value}, radio.value === 'manual' ? 'Manual aim' : 'Automatic scan');
+  }));
+  function nudge(direction) {
+    const now = Date.now();
+    if (now - lastNudge < 120) return;
+    lastNudge = now;
+    command('/search/nudge', {direction}, 'Aiming');
+  }
+  arrows.forEach((button) => button.addEventListener('click', () => nudge(button.dataset.dir)));
+  document.addEventListener('keydown', (event) => {
+    const direction = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down'}[event.key];
+    const field = document.activeElement;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(field.tagName) && field.type !== 'radio';
+    if (!direction || !operator || !manual || typing) return;
+    event.preventDefault();
+    nudge(direction);
   });
   refresh();
 </script>
