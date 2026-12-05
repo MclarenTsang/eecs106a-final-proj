@@ -204,3 +204,39 @@ def test_sender_drops_a_frame_that_would_go_backwards():
     finally:
         a.close()
         b.close()
+
+
+def test_sender_counts_requests_once_the_client_asks():
+    a, b = socket.socketpair()
+    try:
+        sender = pipeline.Sender(a)
+        stop = threading.Event()
+        assert sender.reserve(stop) and sender.reserve(stop)    # no request yet: push mode
+        sender.grant()
+        assert sender.reserve(stop)                              # the one request
+        assert not sender.reserve(stop, timeout=0.05)            # nothing left
+        sender.unreserve()                                       # frame not sent, give it back
+        assert sender.reserve(stop)
+    finally:
+        a.close()
+        b.close()
+
+
+def test_after_the_first_request_sends_one_frame_per_request():
+    bridge = Bridge(FakeRobot(), slow_encoder(0.001))
+    try:
+        bridge.client.sendall(protocol.frame_request())
+        bridge.client.settimeout(0.5)
+        with pytest.raises(socket.timeout):     # frames pushed before the request, then quiet
+            while True:
+                bridge.next('frame')
+        bridge.client.settimeout(5.0)
+        for _ in range(3):
+            bridge.client.sendall(protocol.frame_request())
+        seqs = [bridge.next('frame')[0]['seq'] for _ in range(3)]
+        assert seqs == sorted(seqs)
+        bridge.client.settimeout(0.5)
+        with pytest.raises(socket.timeout):     # exactly three, no more
+            bridge.next('frame')
+    finally:
+        bridge.close()

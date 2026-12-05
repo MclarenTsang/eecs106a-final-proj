@@ -45,8 +45,11 @@ def test_sync_relay_and_publish_frame(monkeypatch):
         node.stream(conn)
     node.publish_latest()
 
-    assert conn.output[0] == protocol.sync_request(100.0)
-    assert conn.output[1] == protocol.pack({'type': 'head_cmd', 'pan': 1.05})
+    sent = [m for m in conn.output if m != protocol.frame_request()]
+    assert sent[0] == protocol.sync_request(100.0)
+    assert sent[1] == protocol.pack({'type': 'head_cmd', 'pan': 1.05})
+    # two requests up front, then one more for each of the two frames received
+    assert conn.output.count(protocol.frame_request()) == protocol.FRAMES_IN_FLIGHT + 2
     image_msg = node.pubs['/image_raw'].last
     info = node.pubs['/camera_info'].last
     yaw = node.pubs['/eye/head_yaw'].last
