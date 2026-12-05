@@ -148,9 +148,10 @@ It asks for the robot's password, installs Tailscale (slow on Reachy: 10 to 20 m
 a login link. Open the link and sign in with the account that owns the network. If it then says
 "To approve your machine", approve it on the Machines page of the Tailscale admin console.
 
-**Not tested yet:** ROS 2 topics and `reachy_bridge` over Tailscale. ROS 2 normally finds other
-machines by multicast, which Tailscale does not carry, so expect that to need extra setup. Logging in
-and running things on the robot itself works today.
+ROS 2 normally finds other machines by multicast, which Tailscale does not carry. The TurtleBot's
+topics cross it through the Zenoh bridge described
+[below](#turtlebot-link-its-ros-driver-to-the-base-station-zenoh). **Not tested yet:**
+`reachy_bridge` over Tailscale. Logging in and running things on the robot itself works today.
 
 ### TurtleBot: get it on Wi-Fi and log in
 
@@ -255,6 +256,83 @@ partition. That release ships as a disk image, so take those files out of its FA
 write the image itself to the robot's card, which would wipe it. Boot once, and the green LED
 blinks rapidly when it's done. Then put the card back in the laptop and delete or rename
 `RECOVERY.BIN`, or the Pi repeats the recovery on every boot.
+
+### TurtleBot: link its ROS driver to the base station (Zenoh)
+
+Tested on 2026-12-03 from a Windows 11 laptop running ROS in Docker Desktop, on the home Wi-Fi and
+over Tailscale. The TurtleBot's driver runs on the robot with `ROS_DOMAIN_ID=73` and
+`ROS_LOCALHOST_ONLY=1`, so its topics never leave the robot on their own. Plain ROS discovery also
+cannot cross Docker Desktop, WSL or Tailscale. A [Zenoh bridge](https://github.com/eclipse-zenoh/zenoh-plugin-ros2dds)
+on each side carries the topics over one TCP connection that the base station opens to the robot's
+port 7447.
+
+Only these topics cross, set in `tools/zenoh/*.json5`: `/scan`, `/odom`, `/imu`, `/tf`, `/tf_static`,
+`/battery_state` and `/joint_states` from the robot, and `/cmd_vel` to it. Camera images stay on the
+base station.
+
+**On the robot** (once the driver is running; no sudo needed). The first run downloads the bridge
+(10 MB) and checks its checksum:
+
+```bash
+scp -r tools/zenoh ember@<robot-ip>:
+ssh ember@<robot-ip> 'bash zenoh/ember_bridge.sh'        # add "stop" to stop it
+```
+
+It prints one route per driver topic. If it prints none, the driver is not running. The bridge does
+not survive a reboot: run the second line again. To stop it:
+`ssh ember@<robot-ip> 'bash zenoh/ember_bridge.sh stop'`.
+
+**On the base station** (needs Docker). Use the robot's address, or `ember` over Tailscale. If ROS
+is installed on the Ubuntu machine itself:
+
+```bash
+bash tools/zenoh/base_station_bridge.sh <robot-ip>
+```
+
+If ROS runs in a container (Docker Desktop on Windows or Mac), start that container first with a
+name and the domain, then give the script the name. On Windows, run the script in Git Bash: `bash`
+in PowerShell is WSL, which has no Docker by default.
+
+```bash
+docker run -it --name <ros-container> -e ROS_DOMAIN_ID=106 <your usual options and image>
+bash tools/zenoh/base_station_bridge.sh <robot-ip> container:<ros-container>
+```
+
+Only the container form has been run so far. The bridge joins that container's network, so run the
+script again whenever you restart the ROS container. Stop the bridge with `docker rm -f eye-zenoh`.
+
+Run the stack with `ROS_DOMAIN_ID=106` on the base station. The robot's side stays on 73. The
+numbers differ on purpose: the simulator rehearsal in [demo-audit.md](demo-audit.md) uses domain 73
+on the base station, and a simulated controller must never reach the real `/cmd_vel`.
+
+If the robot's bridge restarts, the base station's reconnects by itself within a few seconds.
+`/cmd_vel` then shows two subscriptions until you run the base-station script again.
+
+**Check it**, from the base station's ROS shell. Nothing here moves the robot:
+
+```bash
+ros2 topic hz /scan          # about 9 Hz
+ros2 topic hz /odom          # about 19 Hz
+ros2 topic info /cmd_vel     # Subscription count: 1
+```
+
+Measured through the bridge with the robot parked: `/scan` 9.2 Hz, `/odom` 18.8 Hz, `/imu` 19 Hz,
+`/tf` 30 Hz, and the laser, IMU and base frames in `/tf_static`. No `/cmd_vel` message has been sent
+through it yet: that waits for the first drive test.
+
+**Who can drive the robot.** The robot's bridge listens on every network the robot is on and asks
+for no password. While it runs, any machine on the same Wi-Fi or on our Tailscale network can send
+`/cmd_vel`, including a second teammate's base station. So:
+
+- Only one base station connects at a time.
+- Stop the base station's bridge before you run the simulator or the tests on that machine.
+- Stop the robot's bridge when the robot is unattended with the motors powered.
+
+Known problem: on Mclaren's laptop the Linux virtual machine that Docker Desktop and WSL share keeps
+time badly. Its clock ran 6 % fast and was pulled back by about 1.7 s every 25 s, while the laptop's
+own clock and both robots' clocks stayed steady. Message stamps from the robot therefore looked
+between 0 and 1.7 s old, which is enough to trip the stack's freshness checks. Measure it before a
+run: compare `date +%s.%N` in the container and on the robot a few times over a minute.
 
 ## 5. Measured numbers
 

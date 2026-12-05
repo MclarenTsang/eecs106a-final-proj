@@ -1,0 +1,18 @@
+// Zenoh bridge on the TurtleBot. It joins the driver's ROS graph on loopback and
+// serves the topics below to the base station over one TCP port.
+{
+  mode: "router",
+  listen: { endpoints: ["tcp/0.0.0.0:7447"] },
+  // Reachy's own Zenoh sessions use this network and the same port. Without this they
+  // and this bridge could find each other by multicast.
+  scouting: { multicast: { enabled: false } },
+  plugins: {
+    ros2dds: {
+      domain: 73,   // the driver's ROS_DOMAIN_ID
+      allow: {
+        publishers: ["/scan", "/odom", "/imu", "/tf", "/tf_static", "/battery_state", "/joint_states"],
+        subscribers: ["/cmd_vel"],
+      },
+    },
+  },
+}
