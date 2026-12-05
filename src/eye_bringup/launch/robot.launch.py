@@ -9,7 +9,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, SetEnvironmentVariable
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import PythonExpression, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from eye_bringup.calibration import validate_paths
@@ -49,6 +49,9 @@ def generate_launch_description():
         DeclareLaunchArgument('tags_file', default_value='',
                               description='Measured tag layout YAML; required'),
         DeclareLaunchArgument('head_tracker', default_value='false'),
+        DeclareLaunchArgument('tag_follow', default_value='false',
+                              description='bench test: head follows the robot tag in the image, '
+                                          'no anchor needed; overrides head_tracker'),
         DeclareLaunchArgument('reachy_pivot', default_value='',
                               description='Measured world x,y of the Reachy pan axis'),
         DeclareLaunchArgument('arena_width', default_value='2.0'),
@@ -80,7 +83,12 @@ def generate_launch_description():
         Node(package='eye_estimation', executable='ekf_node', output='screen', parameters=[params, laser]),
         Node(package='eye_estimation', executable='head_tracker_node', output='screen',
              parameters=[params, {'tags_file': LaunchConfiguration('tags_file')}],
-             condition=IfCondition(LaunchConfiguration('head_tracker'))),
+             condition=IfCondition(PythonExpression([
+                 "'", LaunchConfiguration('head_tracker'), "' == 'true' and '",
+                 LaunchConfiguration('tag_follow'), "' != 'true'"]))),
+        Node(package='eye_perception', executable='tag_follow_node', output='screen',
+             parameters=[{'tags_file': LaunchConfiguration('tags_file')}],
+             condition=IfCondition(LaunchConfiguration('tag_follow'))),
         Node(package='eye_planning', executable='planner_node', output='screen',
              parameters=[params, laser, {'require_lidar_clearance': ParameterValue(
                  LaunchConfiguration('require_lidar_clearance'), value_type=bool)}]),
