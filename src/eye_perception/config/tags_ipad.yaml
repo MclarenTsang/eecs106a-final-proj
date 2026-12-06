@@ -1,0 +1,33 @@
+# Bench setup with one anchor shown on an iPad lying flat on the floor, for testing the full
+# pipeline (anchor -> camera pose -> robot fix -> EKF -> head tracker) before the anchors are
+# printed. Tag 10 full-screen (portrait). The room's origin is the centre of the iPad tag.
+#
+#   ros2 launch eye_bringup robot.launch.py ... tags_file:=<this file>
+#
+# Measured 2026-12-05: iPad tag 17 cm, robot tags 8 cm (black square, edge to edge).
+# Only one anchor, so Reachy has to keep the iPad in view: the head tracker does that.
+# Lengths in metres, angles in radians.
+
+dictionary: DICT_5X5_250
+robot_tag_size: 0.08          # measured
+anchor_tag_size: 0.17         # measured, on the iPad screen
+
+robot_tag_offset: 0.05        # robot centre to each side face of the cube
+robot_tags:
+  0: {side: front, z: 0.25}
+  1: {side: left,  z: 0.25}
+  2: {side: back,  z: 0.25}
+  3: {side: right, z: 0.25}
+  4: {side: top,   z: 0.30}
+
+anchor_tags:
+  10: {x: 0.0, y: 0.0, yaw: 0.0}
+
+# Tagged boxes (the obstacles). One tag, centred on the top face, tag x along the box's w side.
+# Same rules as above: PLACEHOLDER numbers until A4 (#5) measures the real boxes and tags.
+# w, h: footprint along the tag's x and y axes; height: top face above the floor. All metres.
+# Ids 20 and up; the robot uses 0-4 and the anchors 10-13.
+box_tag_size: 0.10
+box_tags:
+  20: {w: 0.20, h: 0.20, height: 0.20}
+  21: {w: 0.30, h: 0.15, height: 0.15}
