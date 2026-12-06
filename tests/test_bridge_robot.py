@@ -96,7 +96,8 @@ def test_actual_adapter_stream_survives_command_and_reconnect(bridge_module):
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
         try:
-            client.sendall(protocol.pack({'type': 'head_cmd', 'pan': pan}) + protocol.sync_request())
+            client.sendall(protocol.pack({'type': 'head_cmd', 'pan': pan}) + protocol.sync_request()
+                           + protocol.frame_request())     # no frames until the client asks
             kinds = set()
             while kinds != {'frame', 'sync_rep'}:
                 header, _ = protocol.receive(client)
