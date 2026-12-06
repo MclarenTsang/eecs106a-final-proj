@@ -15,7 +15,9 @@ The header says how long the payload is in its "bytes" field (0 if there is none
 A client that sends next_frame gets one frame per request (FRAMES_IN_FLIGHT at a time).
 Without it the bridge pushes every frame, and on slow Wi-Fi they queue up in the socket
 buffers: frames arrived ~1-2 s late, and clock-sync replies stuck behind them threw the
-offset off by about half that. Clients that never send next_frame still get pushed frames.
+offset off by about half that. The bridge sends nothing until the first next_frame, or frames
+pushed before it would stay in flight for good. Clients that never send next_frame get pushed
+frames after a few seconds.
 
 Frame stamps are in the BRIDGE's clock, which on the robot ran about 7.5 s behind
 the laptop's (2026-11-22). Use ClockSync to turn them into the receiver's clock.

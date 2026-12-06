@@ -22,8 +22,9 @@ viewer never goes backwards.
 
 Once the client sends next_frame, each frame needs one request (see protocol.py). The
 encoders wait for a request before taking a frame, so what goes out is fresh and
-nothing piles up in the socket. Clients that never ask still get every frame pushed. Every `stats_period` seconds serve() prints how long
-each stage takes, which shows where the time goes on the real robot.
+nothing piles up in the socket. Nothing is sent before the first request; clients that
+never ask get every frame pushed after a few seconds. Every `stats_period` seconds serve()
+prints how long each stage takes, which shows where the time goes on the real robot.
 """
 import socket
 import threading
@@ -99,28 +100,39 @@ class LatestFrame:
 class Sender:
     """Serialises everything written to the socket, and drops frames that would go backwards.
 
-    Also counts the client's frame requests. `credits` is None until the first next_frame
-    (push mode: send everything), then the number of frames the client still wants.
+    Also counts the client's frame requests: `credits` is the number of frames the client still
+    wants. A new client gets nothing until its first next_frame. If none comes in `push_after` s
+    it's an old client that never asks, and `credits` goes to None (push mode: send everything).
+
+    Waiting matters: the client asks for one frame per frame it gets, so any frame pushed
+    before its first request stays in the pipe for good and adds lag that never drains.
     """
 
-    def __init__(self, conn):
+    def __init__(self, conn, push_after=3.0):
         self.conn = conn
         self._lock = threading.Lock()
         self.last_seq = 0
         self._credit = threading.Condition()
-        self.credits = None
+        self.credits = 0
+        self._asked = False
+        self._push_at = time.monotonic() + push_after
 
     def grant(self):
         """The client asked for one more frame."""
         with self._credit:
+            self._asked = True
             self.credits = (self.credits or 0) + 1
             self._credit.notify()
+
+    def _ready(self, stop):
+        if not self._asked and self.credits == 0 and time.monotonic() >= self._push_at:
+            self.credits = None
+        return stop.is_set() or self.credits is None or self.credits > 0
 
     def reserve(self, stop, timeout=0.2):
         """Take one request before encoding a frame. Always True in push mode."""
         with self._credit:
-            ok = self._credit.wait_for(
-                lambda: stop.is_set() or self.credits is None or self.credits > 0, timeout)
+            ok = self._credit.wait_for(lambda: self._ready(stop), timeout)
             if stop.is_set() or not ok:
                 return False
             if self.credits is not None:
@@ -148,12 +160,13 @@ class Sender:
             self.conn.sendall(protocol.pack(header))
 
 
-def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log=print):
+def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log=print,
+          push_after=3.0):
     """Stream frames to one client until it disconnects. Raises ConnectionError when it does."""
     stop = threading.Event()
     errors = []
     latest = LatestFrame()
-    sender = Sender(conn)
+    sender = Sender(conn, push_after)
     stats = Stats()
     yaw = [None]
 
