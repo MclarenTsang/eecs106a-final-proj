@@ -12,6 +12,7 @@ plans a path around the boxes and drives it.
 
 | Doc | What it is |
 |---|---|
+| [Handoff](docs/handoff.md) | Where the real-robot work stands, what works and what's next. Paste it into an AI to catch up. |
 | [Demo guide and audit](docs/demo-audit.md) | What works, gaps to fix, and which commands to run on each machine. |
 | [docs/plan.pdf](docs/plan.pdf) | The three-page plan: requirements, task split, timeline. |
 | [SPEC.md](SPEC.md) | The long version. |
