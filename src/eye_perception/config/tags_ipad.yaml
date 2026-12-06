@@ -4,6 +4,14 @@
 #
 #   ros2 launch eye_bringup robot.launch.py ... tags_file:=<this file>
 #
+# With the head tracker, also give it Reachy's pivot so the camera pose survives the iPad going
+# out of view (tools/fit_pivot.py finds it; redo it if Reachy or the iPad moves):
+#
+#   ... head_tracker:=true reachy_pivot:=x,y camera_pose_max_age:=30.0
+#
+# 2026-12-05 setup: reachy_pivot:=-0.316,-1.046. With it the head tracker kept ~9 fixes/s
+# while the robot was carried around and the iPad went in and out of view.
+#
 # Measured 2026-12-05: iPad tag 17 cm, robot tags 8 cm (black square, edge to edge).
 # Only one anchor, so Reachy has to keep the iPad in view: the head tracker does that.
 # Lengths in metres, angles in radians.

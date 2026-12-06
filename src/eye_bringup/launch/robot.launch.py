@@ -54,6 +54,9 @@ def generate_launch_description():
                                           'no anchor needed; overrides head_tracker'),
         DeclareLaunchArgument('reachy_pivot', default_value='',
                               description='Measured world x,y of the Reachy pan axis'),
+        DeclareLaunchArgument('camera_pose_max_age', default_value='1.0',
+                              description='s to keep the camera pose with no anchor in view '
+                                          '(longer is fine once reachy_pivot is set)'),
         DeclareLaunchArgument('arena_width', default_value='2.0'),
         DeclareLaunchArgument('arena_height', default_value='1.5'),
         DeclareLaunchArgument('laser_x', default_value='0.0', description='Laser forward of axle (m)'),
@@ -79,7 +82,9 @@ def generate_launch_description():
                           'moving_camera': ParameterValue(LaunchConfiguration('head_tracker'),
                                                           value_type=bool),
                           'reachy_pivot': ParameterValue(LaunchConfiguration('reachy_pivot'),
-                                                         value_type=str)}]),
+                                                         value_type=str),
+                          'camera_pose_max_age': ParameterValue(
+                              LaunchConfiguration('camera_pose_max_age'), value_type=float)}]),
         Node(package='eye_estimation', executable='ekf_node', output='screen', parameters=[params, laser]),
         Node(package='eye_estimation', executable='head_tracker_node', output='screen',
              parameters=[params, {'tags_file': LaunchConfiguration('tags_file')}],
