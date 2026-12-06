@@ -92,11 +92,47 @@ installed, use Reachy's address instead.)
 
 ## Next steps, in order
 
-1. **Drive the TurtleBot near the iPad** (keyboard teleop, slow) with the head tracker on, and check
-   the EKF warnings go away. `/cmd_vel` was blocked on the base station during the carried tests.
+1. **Drive the TurtleBot near the iPad** (keyboard, slow) with McLaren's head tracker on, and check
+   the EKF warnings go away. Steps in "Next session" below.
 2. **Calibrate the camera** (issue #7).
 3. **Run the path controller** at low speed with someone ready to stop it (issue #30).
 4. **Print and measure the anchors** (issue #5), then switch from `tags_ipad.yaml` to `tags.yaml`.
+
+## Next session: head tracker plus keyboard driving
+
+Before: Reachy plugged in, the iPad back in the same spot, the TurtleBot on the floor near it, and
+someone standing next to the robot.
+
+1. **TurtleBot:** start `ember_bridge.sh` as before.
+2. **Reachy:** wake it (the head lifts) and start the camera bridge (connect guide, Mac section).
+3. **Base station:** the two SSH tunnels, then Zenoh with the normal config, which lets `/cmd_vel`
+   through: `bash tools/zenoh/base_station_bridge.sh 192.168.5.2 container:<ros-container>`.
+   `ros2 topic info /cmd_vel` should show 1 subscription (the TurtleBot).
+4. **Pivot:** if Reachy or the iPad moved, run `python3 tools/fit_pivot.py` (head moves +-20 deg for
+   40 s, iPad in view) and use the `reachy_pivot` it prints.
+5. **Launch** with the controller off:
+
+   ```bash
+   ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 head_tracker:=true autonomy:=false \
+     reachy_pivot:=<x,y> camera_pose_max_age:=30.0 \
+     tags_file:=<repo>/src/eye_perception/config/tags_ipad.yaml \
+     camera_file:=<repo>/src/eye_perception/config/camera.yaml
+   ```
+
+   `autonomy:=false` leaves out the planner and controller. The controller sends a stop on
+   `/cmd_vel` every 0.05 s even with no goal, which would fight the keyboard.
+6. **Drive**, slowly, within about 1.5 m of the iPad, passing near it now and then. Either the usual
+   commands on the TurtleBot, or keyboard teleop from the base station (needs
+   `ros-humble-teleop-twist-keyboard` in the ROS container):
+
+   ```bash
+   docker exec -it <ros-container> bash -c 'source /opt/ros/humble/setup.bash && \
+     ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p speed:=0.1 -p turn:=0.5'
+   ```
+
+   Its default speed (0.5 m/s) is above the Burger's top speed: start at 0.1. `k` stops.
+7. **Watch:** `ros2 topic hz /eye/robot_fix` (about 10), the EKF's "fixes gated out" warnings (should
+   mostly stop now the wheels turn), and the head following.
 
 ## Safety
 

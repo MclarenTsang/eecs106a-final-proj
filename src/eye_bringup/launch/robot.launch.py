@@ -42,6 +42,10 @@ def generate_launch_description():
         DeclareLaunchArgument('controller', default_value='pure_pursuit',
                               description='pure_pursuit | feedback_lin'),
         DeclareLaunchArgument('rviz', default_value='false', description='open RViz'),
+        DeclareLaunchArgument('autonomy', default_value='true',
+                              description='start the planner and controller. false for keyboard '
+                                          'driving: the controller sends a stop on /cmd_vel every '
+                                          'tick even with no goal, which fights teleop'),
         DeclareLaunchArgument('reachy_host', default_value='',
                               description='Reachy TCP bridge host, or empty for external image topics'),
         DeclareLaunchArgument('camera_file', default_value='',
@@ -96,11 +100,13 @@ def generate_launch_description():
              condition=IfCondition(LaunchConfiguration('tag_follow'))),
         Node(package='eye_planning', executable='planner_node', output='screen',
              parameters=[params, laser, {'require_lidar_clearance': ParameterValue(
-                 LaunchConfiguration('require_lidar_clearance'), value_type=bool)}]),
+                 LaunchConfiguration('require_lidar_clearance'), value_type=bool)}],
+             condition=IfCondition(LaunchConfiguration('autonomy'))),
         Node(package='eye_control', executable='controller_node', output='screen',
              parameters=[params, laser, {'controller': LaunchConfiguration('controller'),
                                   'v_cruise': ParameterValue(LaunchConfiguration('v_cruise'),
-                                                             value_type=float)}]),
+                                                             value_type=float)}],
+             condition=IfCondition(LaunchConfiguration('autonomy'))),
         Node(package='rviz2', executable='rviz2', arguments=['-d', rviz_config], output='screen',
              condition=IfCondition(LaunchConfiguration('rviz'))),
     ])
