@@ -18,15 +18,15 @@ anchor_tag_size: 0.08         # the same printed tags
 
 robot_tag_offset: 0.05        # robot centre to each side face of the cube
 robot_tags:
-  5: {side: front, z: 0.25, size: 0.091}  # hand-drawn, redrawn; size worked out from the
-                                          # turn test (2026-12-07), check it with a ruler
+  5: {side: front, z: 0.25, size: 0.086}  # hand-drawn, redrawn; size worked out from the
+                                          # turn tests (2026-12-07: 8 cm put it 12.6 cm close, 9.1 cm 9.8 cm far)
   1: {side: left,  z: 0.25}
   2: {side: back,  z: 0.25}
   3: {side: right, z: 0.25}
   4: {side: top,   z: 0.30}
 
 anchor_tags:
-  0: {x: 1.3, y: 0.9, yaw: 0.0}    # moved off the origin so the 2.0 x 1.5 m arena covers the course
+  0: {x: 1.611, y: 1.037, yaw: 0.032}  # tag moved nearer Reachy 2026-12-07, shifted so the robot reads where it did
 
 # Tagged boxes (the obstacles). One tag, centred on the top face, tag x along the box's w side.
 # Same rules as above: PLACEHOLDER numbers until A4 (#5) measures the real boxes and tags.

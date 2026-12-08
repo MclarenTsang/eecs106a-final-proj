@@ -1,6 +1,6 @@
 # Where we left off (handoff)
 
-Last updated 2026-12-07 (evening), on `main`. If you are new, paste this whole file into an AI assistant along
+Last updated 2026-12-07 (late evening), on `main`. If you are new, paste this whole file into an AI assistant along
 with your question, or read it yourself. Then read the root `README.md`, `docs/setup.md`,
 `docs/interfaces.md` and `how_to_connect_to_reachy_robot.md`.
 
@@ -137,18 +137,16 @@ What happened, in order, so the next session doesn't repeat it:
      -0.93); turns agreed. So every fix heading was 180 deg off. The cube is now turned around (tag 5
      faces the way `i` drives). In the replay that alone took the median miss from 12 cm to 1 cm and
      the resets from 17 to 5-7.
-   - **Hand-drawn tag 5 is bigger than 8 cm.** Turn test with the robot still at each quarter turn:
-     tags 1, 2 and 3 put the robot centre within 5 cm of each other, tag 5 put it 22 cm off toward
-     the camera (and looked 1.4x bigger in pixels). Every time the front face came round the robot
-     "jumped" and the EKF reset. Redrawn smaller, it was still 12 cm off, so robot tags can now
-     have their own `size` in the tags file; tag 5 has `size: 0.091`, worked out from that turn
-     test. Not yet checked on the robot with the new size: do the turn test again (each face
-     should put the robot within ~5 cm of the others). Once a printer is around, print it at 8 cm
-     and drop the `size`.
+   - **Hand-drawn tag 5 was bigger than 8 cm.** In a turn test (robot still at each quarter turn)
+     the first drawing put the robot 22 cm off the other faces. Robot tags can now have their own
+     `size`; the redrawn tag 5 has `size: 0.086`, found from two turn tests (8 cm put it 12.6 cm
+     close, 9.1 cm 9.8 cm far). With 0.086 all four faces agree within ~5 cm, tag 5 within 1 cm
+     of the others' average. Print it at 8 cm when there's a printer and drop the `size`.
    - Also learnt: keep the robot well inside the image. At the bottom edge (too close to Reachy)
      only tag 2 was ever detected and fixes dropped to ~0.3/s.
-   - Still to try: the replay says telling the EKF fixes are 3x noisier than they claim (perception's
-     `pixel_noise`) cuts the remaining resets by about a third. Re-test a drive with tag 5 off first.
+   - After both fixes a keyboard drive had a median 1.3 cm miss and 2 small resets in 60 s. The
+     pose fit claimed too little noise, so `params.yaml` now sets perception's `pixel_noise` 3 and
+     `heading_noise_deg` 4 (x4 covariance): no resets in a replay of the same drive.
 6. **Reported head yaw is ~10 deg off the commanded pan** (e.g. command -22 deg, reported -11).
    Not explained yet; may be the head's roll (~11 deg) mixing into the yaw read from the pose.
 7. **Head motors can give out after a long session** (2026-12-07, see above). Rest Reachy between
@@ -156,9 +154,10 @@ What happened, in order, so the next session doesn't repeat it:
 
 ## Next steps, in order
 
-1. **Confirm the EKF gap is gone** (Known problems 5): print tag 5 at 8 cm and turn it back on in the
-   tags file, then a short keyboard drive; the EKF's "fixes gated out" / "lost" warnings should be
-   rare. Steps for a driving session in "Next session" below.
+1. **First self-driving run around box 20** ("First obstacle run" below). The EKF gap is fixed:
+   on 2026-12-07 a keyboard drive had a median 1.3 cm miss (90 % under 3.6 cm), and with the fix
+   noise raised (`pixel_noise` 3, `heading_noise_deg` 4 in `params.yaml`) a replay of it had no
+   resets.
 2. **Calibrate the camera** (issue #7).
 3. **Run the path controller** at low speed with someone ready to stop it (issue #30).
 4. **Print and measure the anchors** (issue #5), then switch from `tags_ipad.yaml` to `tags.yaml`.
@@ -230,18 +229,24 @@ recorded run around one or two boxes before the presentation (12/10-12/11), not 
 
 **Run** (base-station steps 1-4 of "Next session" first; Reachy's head tilted down before the bridge):
 
-1. Leave robot tag 0 taped where it was on 2026-12-07. `tags_course.yaml` puts it at (1.3, 0.9) so
-   the 2.0 x 1.5 m arena, which the obstacle map and planner cover, lies in front of Reachy.
-   Check: `/eye/camera_pose` near (1.87, 1.39). If not, the tag moved: shift its x, y.
+1. Floor tag 0 was moved nearer Reachy on the evening of 2026-12-07 (it sat in the robot's way and
+   only read 1 frame in 4). `tags_course.yaml` now puts it at (1.611, 1.037, yaw 0.032), shifted so
+   the robot reads where it did before. Check: `/eye/camera_pose` near (1.96, 1.42). If not, the
+   tag moved: put the robot somewhere fixed, note its pose, move the tag, and shift the anchor so
+   the robot reads the same again (the head tracker's `reachy_pivot` moves with it).
 2. One box between the robot and where it should go, its tag in Reachy's view.
 3. Launch with the planner and controller on:
 
    ```bash
-   ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 head_tracker:=true \
-     reachy_pivot:=1.871,1.387 camera_pose_max_age:=30.0 \
+   ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 planner_lidar:=false \
      tags_file:=<repo>/src/eye_perception/config/tags_course.yaml \
      camera_file:=<repo>/src/eye_perception/config/camera.yaml
    ```
+
+   Head tracker off for the first run: keep the robot, box and goal all in Reachy's fixed view.
+   `planner_lidar:=false` plans around what Reachy sees only. With it on, the LiDAR map also
+   blocks the person kneeling by the robot and anything along the wall, and the planner found no
+   route at all. The controller still stops for LiDAR obstacles within 0.2 m either way.
 
 4. Check before any goal: `/eye/obstacle_grid` shows the box (RViz, or `rviz:=true`), `/state`
    follows the robot, `ros2 topic hz /eye/robot_fix` about 10.
@@ -257,6 +262,26 @@ recorded run around one or two boxes before the presentation (12/10-12/11), not 
    stop), or `bash ember_bridge.sh stop` on the TurtleBot.
 6. Record it: phone video from above, and `ros2 bag record /state /eye/robot_fix /plan /cmd_vel
    /eye/obstacle_grid` for the report.
+
+**Layout lessons (2026-12-07 evening, first run not sent yet):**
+
+- Tag 20 (10 cm, flat on a 9 cm box) reads in every frame at about 0.75-1.1 m from Reachy. Further
+  out it is too squashed; at some angles marker ink glares: turn the box ~45 deg until it reads.
+- The robot reads best ~1 m from Reachy with a side facing the camera.
+- Lay the course along a wall, not towards it, at least 45 cm out from the wall and anything on the
+  floor (the LiDAR is ~17 cm up: it sees shoes and walls, not the 9 cm box):
+
+  ```
+  ════════ wall ══════════════════════════════════════
+         >= 45 cm
+  robot  ->  ~45 cm  ->  box  ->  ~45 cm  ->  goal
+  ```
+
+- Goal: ~0.35-0.45 m past the box on the same line. Check its cell on `/costmap` is free before
+  sending (cost < 99), and that Reachy sees the robot, box and goal spots.
+- A live view (camera with tags outlined) helped a lot with placing things; the scratch script that
+  made it is not in the repo. `rviz:=true` showing `/image_raw` does the same on a machine with a
+  display.
 
 ## Safety
 

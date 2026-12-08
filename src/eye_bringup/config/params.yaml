@@ -12,6 +12,15 @@ ekf_node:
     fix_input_timeout: 1.0    # maximum camera capture age for fusion, s; match the EKF history
     future_stamp_tolerance: 0.05
 
+perception_node:
+  ros__parameters:
+    # Real robot only (sim.launch.py has no perception_node). The pose fit's own uncertainty was
+    # too small: with 1.5 px / 2 deg the EKF gated a third of the fixes and reset every ~30 s while
+    # driving. Doubling both (x4 covariance) gave no resets in a replay of the 2026-12-07 drive,
+    # same 1.5 cm median miss.
+    pixel_noise: 3.0
+    heading_noise_deg: 4.0
+
 planner_node:
   ros__parameters:
     robot_radius: 0.105       # TurtleBot3 Burger. TODO(A) confirm the model at Sam's.

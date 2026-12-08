@@ -70,13 +70,16 @@ def generate_launch_description():
                               description='Empty-arena colour reference image for tag-free mapping'),
         DeclareLaunchArgument('v_cruise', default_value='0.08'),
         DeclareLaunchArgument('require_lidar_clearance', default_value='false'),
+        DeclareLaunchArgument('planner_lidar', default_value='true',
+                              description='false: plan around what Reachy sees only (the '
+                                          'controller still stops for LiDAR obstacles)'),
         SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE',
                                os.environ.get('FASTRTPS_DEFAULT_PROFILES_FILE', dds)),
         OpaqueFunction(function=validate_calibration),
         OpaqueFunction(function=reachy_client),
 
         Node(package='eye_perception', executable='perception_node', output='screen',
-             parameters=[{'tags_file': LaunchConfiguration('tags_file'),
+             parameters=[params, {'tags_file': LaunchConfiguration('tags_file'),
                           'arena_width': ParameterValue(LaunchConfiguration('arena_width'),
                                                         value_type=float),
                           'arena_height': ParameterValue(LaunchConfiguration('arena_height'),
@@ -100,7 +103,8 @@ def generate_launch_description():
              condition=IfCondition(LaunchConfiguration('tag_follow'))),
         Node(package='eye_planning', executable='planner_node', output='screen',
              parameters=[params, laser, {'require_lidar_clearance': ParameterValue(
-                 LaunchConfiguration('require_lidar_clearance'), value_type=bool)}],
+                 LaunchConfiguration('require_lidar_clearance'), value_type=bool),
+                 'use_lidar': ParameterValue(LaunchConfiguration('planner_lidar'), value_type=bool)}],
              condition=IfCondition(LaunchConfiguration('autonomy'))),
         Node(package='eye_control', executable='controller_node', output='screen',
              parameters=[params, laser, {'controller': LaunchConfiguration('controller'),
