@@ -12,6 +12,22 @@ the robot; the TurtleBot adds odometry (`/odom`) and LiDAR (`/scan`), plans a pa
 and drives it. The whole stack runs in simulation (`ros2 launch eye_bringup sim.launch.py`). The
 work now is the real robots.
 
+## How it compares with the class labs
+
+The project grows out of Lab 8 (drive around a cone). Every part of that lab has a counterpart here:
+
+| Lab 8 | This project | Where |
+|---|---|---|
+| YOLO finds the cone in the TurtleBot's own camera; distance from its known size (Z = f W / w) | Reachy's camera finds the tags on the boxes and on the robot; distance from the tag's known size (same idea) | `eye_perception` |
+| Robot position from odometry alone; restart bringup to reset `/odom` | EKF fuses Reachy's camera fixes with odometry, so no drift and no restarts | `eye_estimation` |
+| Straight line, push waypoints clear of the cone, Bezier corners | A* on an obstacle grid (boxes from Reachy's view + LiDAR), clearance cost, replans when blocked | `eye_planning` |
+| Point-offset controller (eq. 21) | The same controller, `FeedbackLinearization`, following the path by progress instead of time; pure pursuit is the default (`controller:=feedback_lin` to switch) | `eye_control/controllers.py` |
+| No safety layer | LiDAR slow-down/stop, stop on a stale or uncertain position, back up and replan when stuck | `eye_control` |
+
+Lab 4 (SLAM with Cartographer) isn't used: Reachy's camera gives the robot's position, and the
+planner builds its obstacle map live, so there is no map to make first. From Lab 6 only the camera
+calibration carries over: same checkerboard method, `tools/calibrate_camera.py` (issue #7).
+
 ## How it fits together on the real robots
 
 ```
