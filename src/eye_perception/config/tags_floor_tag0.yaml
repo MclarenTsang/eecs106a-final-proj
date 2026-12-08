@@ -1,7 +1,7 @@
 # Bench setup with one anchor: robot tag 0 taken off the TurtleBot and taped flat on the floor
 # in front of Reachy (2026-12-07). The iPad screen reflected the ceiling light at night and its
 # tag could not be read; the paper tag is matte. The room's origin is the centre of this tag.
-# The robot keeps tags 1-4, so its front (tag 0's side) can't be seen.
+# The robot keeps tags 1-4; a hand-drawn tag 5 (8 cm) replaces tag 0 on its front.
 #
 #   ros2 launch eye_bringup robot.launch.py ... tags_file:=<this file>
 #
@@ -16,6 +16,7 @@ anchor_tag_size: 0.08         # the same printed tags
 
 robot_tag_offset: 0.05        # robot centre to each side face of the cube
 robot_tags:
+  5: {side: front, z: 0.25}    # hand-drawn 8 cm, replaces tag 0 (now on the floor)
   1: {side: left,  z: 0.25}
   2: {side: back,  z: 0.25}
   3: {side: right, z: 0.25}
