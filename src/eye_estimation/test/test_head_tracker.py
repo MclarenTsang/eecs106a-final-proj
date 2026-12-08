@@ -104,6 +104,17 @@ def test_sweeps_outward_after_a_second_without_a_fix_and_returns_with_the_next_o
     assert tracker.update(20.1, robot, 0.0, CAMERA) == cmd                      # and it holds
 
 
+def test_base_facing_comes_from_the_first_camera_pose_with_the_head_yaw():
+    tracker = HeadTracker(base_facing=math.pi / 2, deadband=0.0)   # the default, far off here
+    camera_yaw = math.radians(-151.0)                       # 2026-12-07: camera's yaw in W
+    tracker.on_camera(0.0, camera_yaw, head_yaw=math.radians(-6.0))
+    assert tracker.base_facing == pytest.approx(math.radians(-145.0))
+    # robot straight along the camera's view: pan stays at the head's -6 deg, no swing away
+    camera = (0.53, 0.47)
+    robot = (camera[0] + math.cos(camera_yaw), camera[1] + math.sin(camera_yaw), 0.0)
+    assert tracker.update(0.0, robot, 0.0, camera) == pytest.approx(math.radians(-6.0))
+
+
 def test_a_long_search_stops_widening():
     robot = (0.3, 0.3, 0.0)
     tracker = HeadTracker(base_facing=FACING)

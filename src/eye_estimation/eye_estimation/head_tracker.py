@@ -13,8 +13,12 @@ HeadTracker (below) adds, on top of pan_command:
   - after LOST_AFTER s without a robot fix it sweeps around the current predicted bearing
     until a fix arrives, each pass wider up to SWEEP_MAX (search_pan covers start-up, before
     there is an estimate);
-  - once the command has been steady for STEADY_FOR s it re-estimates `base_facing` as the
-    camera's yaw minus the commanded pan, so nobody has to measure it.
+  - it works out `base_facing` from the camera pose, so nobody has to measure it: the camera's
+    yaw minus the head yaw Reachy reports for the same frame, from the first anchor sighting.
+    Without that yaw it falls back to the camera's yaw minus the commanded pan once the command
+    has been steady for STEADY_FOR s. (A wrong starting value isn't safe to wait out: on
+    2026-12-07 the default 90 deg was 235 deg off, the head turned away at once and never held
+    still long enough to correct it.)
 
 Still to do: the anchors are tested by bearing only, not by range or occlusion.
 """
@@ -119,9 +123,15 @@ class HeadTracker:
     def on_fix(self, t):
         self.last_fix = t
 
-    def on_camera(self, t, camera_yaw):
-        """The camera's yaw in W is base_facing + pan: base_facing, once the head has settled."""
-        if t - self.steady_since >= STEADY_FOR:
+    def on_camera(self, t, camera_yaw, head_yaw=None):
+        """The camera's yaw in W is base_facing + pan.
+
+        `head_yaw`: the pan Reachy reported for the frame the pose came from. With it base_facing
+        follows at once; without it, only once the commanded pan has settled.
+        """
+        if head_yaw is not None:
+            self.base_facing = wrap(camera_yaw - head_yaw)
+        elif t - self.steady_since >= STEADY_FOR:
             self.base_facing = wrap(camera_yaw - self.cmd)
 
     def update(self, t, robot, v, camera_xy):

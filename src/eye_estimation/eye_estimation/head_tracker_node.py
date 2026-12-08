@@ -3,10 +3,12 @@
 Subscribes   /state (Odometry)                  where the EKF thinks the robot is, and its twist
              /eye/camera_pose (PoseStamped)     where the camera is and which way it points
              /eye/robot_fix (PoseWithCovarianceStamped)  only to know when the last fix arrived
+             /eye/head_yaw (Vector3Stamped)     head yaw for each frame, same stamp as the image:
+                                                with the camera pose it gives base_facing
 Publishes    /eye/head_cmd (Float64)            pan in rad, relative to Reachy's base facing, 10 Hz
 
 Parameters   base_facing      starting value for the direction Reachy's base faces in W (rad); the
-                             tracker re-estimates it from /eye/camera_pose once steady
+                             tracker works it out from /eye/camera_pose and /eye/head_yaw
              deadband_deg, pan_limit_deg
              tags_file        path to tags.yaml, the same file perception_node loads; its anchors
                              are kept in view. Empty: no anchor keeping.
@@ -23,7 +25,7 @@ import math
 import time
 
 import rclpy
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Vector3Stamped
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -50,16 +52,27 @@ class HeadTrackerNode(Node):
             t0=time.monotonic())
         self.camera_xy = self.robot = None
         self.v = 0.0
+        self.yaws = {}              # image stamp -> head yaw at capture
 
         self.pub = self.create_publisher(Float64, '/eye/head_cmd', 10)
         self.create_subscription(PoseStamped, '/eye/camera_pose', self.on_camera, 10)
         self.create_subscription(Odometry, '/state', self.on_state, 10)
         self.create_subscription(PoseWithCovarianceStamped, '/eye/robot_fix', self.on_fix, 10)
+        self.create_subscription(Vector3Stamped, '/eye/head_yaw', self.on_yaw, 10)
         self.create_timer(0.1, self.tick)
+
+    def on_yaw(self, msg):
+        stamp = msg.header.stamp
+        self.yaws[(stamp.sec, stamp.nanosec)] = msg.vector.z
+        if len(self.yaws) > 50:
+            for key in sorted(self.yaws)[:-50]:
+                del self.yaws[key]
 
     def on_camera(self, msg):
         self.camera_xy = (msg.pose.position.x, msg.pose.position.y)
-        self.tracker.on_camera(time.monotonic(), yaw_of(msg.pose.orientation))
+        stamp = msg.header.stamp
+        self.tracker.on_camera(time.monotonic(), yaw_of(msg.pose.orientation),
+                               self.yaws.get((stamp.sec, stamp.nanosec)))
 
     def on_state(self, msg):
         if self.robot is None:
