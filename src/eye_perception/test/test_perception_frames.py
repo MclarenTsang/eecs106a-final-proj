@@ -236,3 +236,22 @@ def test_moving_camera_uses_recent_yaw_about_measured_pivot():
     assert np.allclose(turned[:3, 3], [0.4, -0.5, 0.75])
     assert np.allclose(turned[:3, :3], rot_z(np.pi / 2))
     assert pipeline.camera_pose(11.1, np.pi / 2) is None
+
+
+def test_a_robot_tag_can_have_its_own_size():
+    # tag 2 drawn by hand at 9.1 cm while the rest are 8 cm: with its own size the fix is right,
+    # with the shared size it comes out too close to the camera
+    import copy
+    cfg, robot_tags, anchor_tags, _ = load_tags(TAGS)
+    T_world_robot = make_T(rot_z(ROBOT[2]), [ROBOT[0], ROBOT[1], 0.0])
+    scene = Scene(K, dictionary=cfg['dictionary'])
+    scene.add_tag_world(10, cfg['anchor_tag_size'], T_WORLD_CAM, anchor_tags[10])
+    scene.add_tag_world(2, 0.091, T_WORLD_CAM, T_world_robot @ robot_tags[2])
+    image = scene.render()
+
+    shared = TagPipeline(cfg, robot_tags, anchor_tags).process(image, 10.0, K).fix
+    own_cfg = copy.deepcopy(cfg)
+    own_cfg['robot_tags'][2]['size'] = 0.091
+    own = TagPipeline(own_cfg, robot_tags, anchor_tags).process(image, 10.0, K).fix
+    assert np.hypot(*(own.pose[:2] - ROBOT[:2])) < 0.03
+    assert np.hypot(*(shared.pose[:2] - ROBOT[:2])) > 0.06

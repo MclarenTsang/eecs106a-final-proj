@@ -124,9 +124,11 @@ What happened, in order, so the next session doesn't repeat it:
    - **Hand-drawn tag 5 is bigger than 8 cm.** Turn test with the robot still at each quarter turn:
      tags 1, 2 and 3 put the robot centre within 5 cm of each other, tag 5 put it 22 cm off toward
      the camera (and looked 1.4x bigger in pixels). Every time the front face came round the robot
-     "jumped" and the EKF reset. Tag 5 is commented out in `tags_course.yaml` and
-     `tags_floor_tag0.yaml` until it is printed at 8 cm (or drawn with 1.14 cm cells, not the 1.43 cm
-     box-tag grid).
+     "jumped" and the EKF reset. Redrawn smaller, it was still 12 cm off, so robot tags can now
+     have their own `size` in the tags file; tag 5 has `size: 0.091`, worked out from that turn
+     test. Not yet checked on the robot with the new size: do the turn test again (each face
+     should put the robot within ~5 cm of the others). Once a printer is around, print it at 8 cm
+     and drop the `size`.
    - Also learnt: keep the robot well inside the image. At the bottom edge (too close to Reachy)
      only tag 2 was ever detected and fixes dropped to ~0.3/s.
    - Still to try: the replay says telling the EKF fixes are 3x noisier than they claim (perception's
