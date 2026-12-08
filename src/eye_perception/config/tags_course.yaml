@@ -18,7 +18,8 @@ anchor_tag_size: 0.08         # the same printed tags
 
 robot_tag_offset: 0.05        # robot centre to each side face of the cube
 robot_tags:
-  5: {side: front, z: 0.25}    # hand-drawn 8 cm, replaces tag 0 (now on the floor)
+  # 5: {side: front, z: 0.25}  # off until reprinted: the hand-drawn one is bigger than 8 cm and
+  #                             # put the robot 22 cm off (turn test, 2026-12-07)
   1: {side: left,  z: 0.25}
   2: {side: back,  z: 0.25}
   3: {side: right, z: 0.25}

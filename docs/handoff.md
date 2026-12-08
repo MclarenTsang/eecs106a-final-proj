@@ -1,6 +1,6 @@
 # Where we left off (handoff)
 
-Last updated 2026-12-07, on `main`. If you are new, paste this whole file into an AI assistant along
+Last updated 2026-12-07 (evening), on `main`. If you are new, paste this whole file into an AI assistant along
 with your question, or read it yourself. Then read the root `README.md`, `docs/setup.md`,
 `docs/interfaces.md` and `how_to_connect_to_reachy_robot.md`.
 
@@ -114,14 +114,23 @@ What happened, in order, so the next session doesn't repeat it:
    connect guide). Its Wi-Fi power saving is still on.
 4. **Carried robot = EKF warnings.** When the TurtleBot is carried its wheels don't turn, so odometry
    disagrees with the camera and the EKF logs "fixes gated out" and resets. Expected.
-5. **EKF gap while driving (unsolved).** Driven by keyboard, camera fixes sat a median 16 cm from
-   the EKF estimate and it reset 22 to 46 times in 3 min. Ruled out: clocks (odometry arrives 0.08 s
-   after its stamp, fixes 0.25 s), tag sides (over a 1 m straight drive camera and odometry agree
-   within 9 deg and 1 cm), fix noise (raising `pixel_noise` to 4 and `heading_noise_deg` to 10
-   halved the resets but not the gap), pivot (as big with the anchor in the same frame). Next
-   suspect: where the tag cube sits relative to the wheel axle (`robot_tag_offset`, side and z in
-   the tags file). Test: spin in place with the head still; if the fixes trace a circle, its radius
-   and direction give the offset.
+5. **EKF gap while driving: found, two causes (2026-12-07 evening).** Fixes sat a median 12-16 cm
+   from the EKF estimate and it reset 17 to 46 times in 3 min. Found by recording bags and replaying
+   them through `PoseEKF` offline:
+   - **Tag cube was on backwards.** When odometry said forward, the camera said backward (slope
+     -0.93); turns agreed. So every fix heading was 180 deg off. The cube is now turned around (tag 5
+     faces the way `i` drives). In the replay that alone took the median miss from 12 cm to 1 cm and
+     the resets from 17 to 5-7.
+   - **Hand-drawn tag 5 is bigger than 8 cm.** Turn test with the robot still at each quarter turn:
+     tags 1, 2 and 3 put the robot centre within 5 cm of each other, tag 5 put it 22 cm off toward
+     the camera (and looked 1.4x bigger in pixels). Every time the front face came round the robot
+     "jumped" and the EKF reset. Tag 5 is commented out in `tags_course.yaml` and
+     `tags_floor_tag0.yaml` until it is printed at 8 cm (or drawn with 1.14 cm cells, not the 1.43 cm
+     box-tag grid).
+   - Also learnt: keep the robot well inside the image. At the bottom edge (too close to Reachy)
+     only tag 2 was ever detected and fixes dropped to ~0.3/s.
+   - Still to try: the replay says telling the EKF fixes are 3x noisier than they claim (perception's
+     `pixel_noise`) cuts the remaining resets by about a third. Re-test a drive with tag 5 off first.
 6. **Reported head yaw is ~10 deg off the commanded pan** (e.g. command -22 deg, reported -11).
    Not explained yet; may be the head's roll (~11 deg) mixing into the yaw read from the pose.
 7. **Head motors can give out after a long session** (2026-12-07, see above). Rest Reachy between
@@ -129,9 +138,9 @@ What happened, in order, so the next session doesn't repeat it:
 
 ## Next steps, in order
 
-1. **Find the EKF gap** (Known problems 5): the spin-in-place test, then fix the tag cube's offset
-   in the tags file and drive again. Steps for a driving session in "Next session" below; use
-   `tags_floor_tag0.yaml` if the iPad reflects.
+1. **Confirm the EKF gap is gone** (Known problems 5): print tag 5 at 8 cm and turn it back on in the
+   tags file, then a short keyboard drive; the EKF's "fixes gated out" / "lost" warnings should be
+   rare. Steps for a driving session in "Next session" below.
 2. **Calibrate the camera** (issue #7).
 3. **Run the path controller** at low speed with someone ready to stop it (issue #30).
 4. **Print and measure the anchors** (issue #5), then switch from `tags_ipad.yaml` to `tags.yaml`.
@@ -198,7 +207,7 @@ recorded run around one or two boxes before the presentation (12/10-12/11), not 
   reflect the ceiling light.
 - **Measure each box** (footprint w x h, height) into `box_tags` in
   `src/eye_perception/config/tags_course.yaml`. Tag x (its right-hand edge when read) runs along w.
-- **Fix the EKF gap first** (Known problems 5), or the robot follows a position ~16 cm off and
+- **Check the EKF gap is gone first** (Known problems 5), or the robot follows a wrong position and
   clips the box.
 
 **Run** (base-station steps 1-4 of "Next session" first; Reachy's head tilted down before the bridge):
