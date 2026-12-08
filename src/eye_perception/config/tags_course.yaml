@@ -1,0 +1,36 @@
+# First obstacle run (B3 + closed loop): the floor-tag setup of tags_floor_tag0.yaml, with the
+# anchor placed so the arena (x 0..2.0, y 0..1.5 m, what the obstacle grid and planner cover)
+# lies in front of Reachy. Only valid while robot tag 0 stays taped where it was on 2026-12-07:
+# on that setup the camera came out at about (1.87, 1.39) looking toward (0.5, 0.6), the robot
+# around (1.1, 1.0). If the tag is moved or turned, check /eye/camera_pose and shift x, y.
+#
+# Pivot for this file: reachy_pivot:=1.871,1.387 (tags_floor_tag0's 0.571,0.487 + the shift).
+# Run tools/fit_pivot.py again if Reachy moved.
+#
+# Boxes: tag 20 and 21 on top, 10 cm black square, centred on the top face, tag x (its right-hand
+# edge when read) along the box's w side. MEASURE each box and replace w, h, height below.
+# Hand-drawn tags work: a 7 x 7 grid of 1.43 cm cells inside a white border of at least 1.5 cm.
+# Lengths in metres, angles in radians.
+
+dictionary: DICT_5X5_250
+robot_tag_size: 0.08          # measured
+anchor_tag_size: 0.08         # the same printed tags
+
+robot_tag_offset: 0.05        # robot centre to each side face of the cube
+robot_tags:
+  1: {side: left,  z: 0.25}
+  2: {side: back,  z: 0.25}
+  3: {side: right, z: 0.25}
+  4: {side: top,   z: 0.30}
+
+anchor_tags:
+  0: {x: 1.3, y: 0.9, yaw: 0.0}    # moved off the origin so the 2.0 x 1.5 m arena covers the course
+
+# Tagged boxes (the obstacles). One tag, centred on the top face, tag x along the box's w side.
+# Same rules as above: PLACEHOLDER numbers until A4 (#5) measures the real boxes and tags.
+# w, h: footprint along the tag's x and y axes; height: top face above the floor. All metres.
+# Ids 20 and up; the robot uses 0-4 and the anchors 10-13.
+box_tag_size: 0.10
+box_tags:
+  20: {w: 0.20, h: 0.20, height: 0.20}
+  21: {w: 0.30, h: 0.15, height: 0.15}

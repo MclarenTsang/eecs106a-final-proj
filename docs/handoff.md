@@ -172,6 +172,65 @@ someone standing next to the robot.
 7. **Watch:** `ros2 topic hz /eye/robot_fix` (about 10), the EKF's "fixes gated out" warnings (should
    mostly stop now the wheels turn), and the head following.
 
+## First obstacle run: Reachy guides the TurtleBot around a box
+
+The project's goal: the TurtleBot drives around obstacles using Reachy's camera. Aim for one clean,
+recorded run around one or two boxes before the presentation (12/10-12/11), not a full maze.
+
+**Prepare (no robots needed):**
+
+- **Box tags 20 and 21**, 10 cm black square, on top of each box, centred. `python tools/make_tags.py
+  --ids 20 21` makes print sheets. Without a printer, draw them with a thick black marker: a 7 x 7
+  grid of 1.43 cm cells, white border of at least 1.5 cm around it (`#` = black):
+
+  ```
+  tag 20            tag 21
+  # # # # # # #     # # # # # # #
+  # . # # . # #     # . # . # . #
+  # . . # . . #     # # # # # . #
+  # . # . . # #     # . . # # . #
+  # . # # . . #     # # # # . # #
+  # . # . # . #     # # # # # # #
+  # # # # # # #     # # # # # # #
+  ```
+
+  Both grids were checked with the detector (they read as 20 and 21). Paper, not a screen: screens
+  reflect the ceiling light.
+- **Measure each box** (footprint w x h, height) into `box_tags` in
+  `src/eye_perception/config/tags_course.yaml`. Tag x (its right-hand edge when read) runs along w.
+- **Fix the EKF gap first** (Known problems 5), or the robot follows a position ~16 cm off and
+  clips the box.
+
+**Run** (base-station steps 1-4 of "Next session" first; Reachy's head tilted down before the bridge):
+
+1. Leave robot tag 0 taped where it was on 2026-12-07. `tags_course.yaml` puts it at (1.3, 0.9) so
+   the 2.0 x 1.5 m arena, which the obstacle map and planner cover, lies in front of Reachy.
+   Check: `/eye/camera_pose` near (1.87, 1.39). If not, the tag moved: shift its x, y.
+2. One box between the robot and where it should go, its tag in Reachy's view.
+3. Launch with the planner and controller on:
+
+   ```bash
+   ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 head_tracker:=true \
+     reachy_pivot:=1.871,1.387 camera_pose_max_age:=30.0 \
+     tags_file:=<repo>/src/eye_perception/config/tags_course.yaml \
+     camera_file:=<repo>/src/eye_perception/config/camera.yaml
+   ```
+
+4. Check before any goal: `/eye/obstacle_grid` shows the box (RViz, or `rviz:=true`), `/state`
+   follows the robot, `ros2 topic hz /eye/robot_fix` about 10.
+5. Someone at the robot, ready to lift it or stop the base. Send a goal on the far side of the
+   box, inside the arena (x 0.2-1.8, y 0.2-1.3):
+
+   ```bash
+   ros2 topic pub --once /goal geometry_msgs/msg/PoseStamped \
+     "{header: {frame_id: world}, pose: {position: {x: 0.6, y: 0.5}, orientation: {w: 1.0}}}"
+   ```
+
+   Cruise speed is 0.08 m/s (`v_cruise`). To stop: Ctrl-C the launch (the controller sends a last
+   stop), or `bash ember_bridge.sh stop` on the TurtleBot.
+6. Record it: phone video from above, and `ros2 bag record /state /eye/robot_fix /plan /cmd_vel
+   /eye/obstacle_grid` for the report.
+
 ## Safety
 
 - While `ember_bridge.sh` runs on the TurtleBot, anyone on the same Wi-Fi can send `/cmd_vel`. Stop
