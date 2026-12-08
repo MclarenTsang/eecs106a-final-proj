@@ -1,6 +1,6 @@
 # Where we left off (handoff)
 
-Last updated 2026-12-05, on `main`. If you are new, paste this whole file into an AI assistant along
+Last updated 2026-12-07, on `main`. If you are new, paste this whole file into an AI assistant along
 with your question, or read it yourself. Then read the root `README.md`, `docs/setup.md`,
 `docs/interfaces.md` and `how_to_connect_to_reachy_robot.md`.
 
@@ -77,6 +77,31 @@ installed, use Reachy's address instead.)
 4. **Head whipped around after Reachy was off for a while**: the lost-robot sweep kept widening. Now
    capped at 60 deg either side (`SWEEP_MAX` in `head_tracker.py`).
 
+## 2026-12-07 session: keyboard driving with McLaren's head tracker
+
+What happened, in order, so the next session doesn't repeat it:
+
+1. **`ember_bridge.sh` wasn't running** although the TurtleBot's ROS driver was (the driver starts on
+   boot; the Zenoh bridge doesn't). Check `ss -tln | grep 7447` on the robot, start it with
+   `cd ~/zenoh && bash ember_bridge.sh`.
+2. **After a wake-up Reachy looks level,** not at the floor: the floor tags were out of view. Before
+   starting the camera bridge, tilt the head down (the bridge keeps the tilt it starts with):
+   `curl -X POST localhost:8000/api/move/goto -H "Content-Type: application/json" -d
+   '{"head_pose": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0.30, "yaw": 0}, "duration": 2.0}'`
+   on Reachy (pitch 0.30 rad, about 17 deg down).
+3. **The iPad tag couldn't be read at night:** the ceiling light reflected off the screen (tag
+   blacks read mid-grey). Robot tag 0 taped flat on the floor worked instead:
+   `tags_floor_tag0.yaml` (anchor 8 cm, robot keeps tags 1-4). Pivot for that setup:
+   `reachy_pivot:=0.571,0.487`.
+4. **McLaren's tracker turned the head away from the robot at start-up** (base_facing started at
+   90 deg, really -145). Fixed in a4202e7: base_facing now comes from the head yaw at the first
+   anchor sighting.
+5. **After that the head followed the driving robot,** ~10 fixes/s, steady to 5 mm when still.
+6. **But the EKF disagrees with odometry while driving** (see Known problems 5).
+7. **Reachy's head sank and stopped obeying** after ~40 min (pitch 16 -> 34 deg, goto accepted but
+   no motion; the daemon still said "running", motors "enabled"). Likely overheated or overloaded
+   head motors. Turned off to cool.
+
 ## Known problems
 
 1. **Camera not calibrated.** `camera.yaml` is a placeholder (f = 828 px, no distortion), so
@@ -88,12 +113,25 @@ installed, use Reachy's address instead.)
    pose and goes off the network. After a power-on, wake it before starting the bridge (see the
    connect guide). Its Wi-Fi power saving is still on.
 4. **Carried robot = EKF warnings.** When the TurtleBot is carried its wheels don't turn, so odometry
-   disagrees with the camera and the EKF logs "fixes gated out" and resets. Expected; driving fixes it.
+   disagrees with the camera and the EKF logs "fixes gated out" and resets. Expected.
+5. **EKF gap while driving (unsolved).** Driven by keyboard, camera fixes sat a median 16 cm from
+   the EKF estimate and it reset 22 to 46 times in 3 min. Ruled out: clocks (odometry arrives 0.08 s
+   after its stamp, fixes 0.25 s), tag sides (over a 1 m straight drive camera and odometry agree
+   within 9 deg and 1 cm), fix noise (raising `pixel_noise` to 4 and `heading_noise_deg` to 10
+   halved the resets but not the gap), pivot (as big with the anchor in the same frame). Next
+   suspect: where the tag cube sits relative to the wheel axle (`robot_tag_offset`, side and z in
+   the tags file). Test: spin in place with the head still; if the fixes trace a circle, its radius
+   and direction give the offset.
+6. **Reported head yaw is ~10 deg off the commanded pan** (e.g. command -22 deg, reported -11).
+   Not explained yet; may be the head's roll (~11 deg) mixing into the yaw read from the pose.
+7. **Head motors can give out after a long session** (2026-12-07, see above). Rest Reachy between
+   long runs.
 
 ## Next steps, in order
 
-1. **Drive the TurtleBot near the iPad** (keyboard, slow) with McLaren's head tracker on, and check
-   the EKF warnings go away. Steps in "Next session" below.
+1. **Find the EKF gap** (Known problems 5): the spin-in-place test, then fix the tag cube's offset
+   in the tags file and drive again. Steps for a driving session in "Next session" below; use
+   `tags_floor_tag0.yaml` if the iPad reflects.
 2. **Calibrate the camera** (issue #7).
 3. **Run the path controller** at low speed with someone ready to stop it (issue #30).
 4. **Print and measure the anchors** (issue #5), then switch from `tags_ipad.yaml` to `tags.yaml`.
@@ -108,7 +146,7 @@ someone standing next to the robot.
 3. **Base station:** the two SSH tunnels, then Zenoh with the normal config, which lets `/cmd_vel`
    through: `bash tools/zenoh/base_station_bridge.sh 192.168.5.2 container:<ros-container>`.
    `ros2 topic info /cmd_vel` should show 1 subscription (the TurtleBot).
-4. **Pivot:** if Reachy or the iPad moved, run `python3 tools/fit_pivot.py` (head moves +-20 deg for
+4. **Pivot:** if Reachy or the anchor moved, run `python3 tools/fit_pivot.py` (head moves +-20 deg for
    40 s, iPad in view) and use the `reachy_pivot` it prints.
 5. **Launch** with the controller off:
 
