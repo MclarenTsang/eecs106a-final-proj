@@ -159,6 +159,7 @@ def test_serve_client_never_raises_for_a_client_that_leaves(bridge_module):
                               args=(robot, server, 'test', lambda image: b'x', args), daemon=True)
     thread.start()
     client.settimeout(3)
+    client.sendall(protocol.frame_request())      # a ROS client asks; nothing is pushed first
     protocol.receive(client)
     client.close()
     thread.join(timeout=3)
