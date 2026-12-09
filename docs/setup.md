@@ -63,6 +63,8 @@ not the code.
 Hardware lives at Sam's place. Login details and addresses are shared in the team chat, **never in
 this repo**.
 
+**Drive the TurtleBot with the keyboard, and see what runs on it:** [turtlebot.md](turtlebot.md).
+
 ### Bring-up and evaluation plan
 
 1. **Identify and connect the TurtleBot.** The supplied Pi is documented as Ubuntu 20.04 with a staff
