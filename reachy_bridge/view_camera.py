@@ -107,6 +107,8 @@ def main(argv=None):
             print("Connected! Press q in the camera window to quit"
                   + (", s to save a frame." if args.save_dir else "."))
             conn.sendall(protocol.sync_request())
+            for _ in range(protocol.FRAMES_IN_FLIGHT):
+                conn.sendall(protocol.frame_request())
 
             while True:
                 header, payload = protocol.receive(conn)
@@ -117,6 +119,7 @@ def main(argv=None):
                     continue
                 if header["type"] != "frame":
                     continue
+                conn.sendall(protocol.frame_request())
 
                 frames += 1
                 stamp = float(header.get("stamp", 0.0))

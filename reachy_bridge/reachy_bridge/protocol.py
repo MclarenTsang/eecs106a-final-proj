@@ -10,6 +10,14 @@ The header says how long the payload is in its "bytes" field (0 if there is none
                     {"type": "sync_rep", "t0": <echoed>, "t1": <bridge clock when the request came>}
     ROS -> bridge   {"type": "head_cmd", "pan": <rad, relative to the base facing>, "bytes": 0}
                     {"type": "sync_req", "t0": <our clock when sent>, "bytes": 0}
+                    {"type": "next_frame", "bytes": 0}   one more frame, please
+
+A client that sends next_frame gets one frame per request (FRAMES_IN_FLIGHT at a time).
+Without it the bridge pushes every frame, and on slow Wi-Fi they queue up in the socket
+buffers: frames arrived ~1-2 s late, and clock-sync replies stuck behind them threw the
+offset off by about half that. The bridge sends nothing until the first next_frame, or frames
+pushed before it would stay in flight for good. Clients that never send next_frame get pushed
+frames after a few seconds.
 
 Frame stamps are in the BRIDGE's clock, which on the robot ran about 7.5 s behind
 the laptop's (2026-11-22). Use ClockSync to turn them into the receiver's clock.
@@ -51,6 +59,7 @@ from collections import deque
 
 PORT = 8106
 OPERATOR_PORT = 8107
+FRAMES_IN_FLIGHT = 2        # requests a client keeps outstanding: ~12 fps over Wi-Fi, ~0.1 s old
 
 
 def pack(header, payload=b''):
@@ -78,6 +87,11 @@ def receive(sock):
 def sync_request(now=None):
     """A sync_req message stamped with our clock now."""
     return pack({'type': 'sync_req', 't0': time.time() if now is None else now})
+
+
+def frame_request():
+    """A next_frame message: the bridge sends one more frame."""
+    return pack({'type': 'next_frame'})
 
 
 class ClockSync:

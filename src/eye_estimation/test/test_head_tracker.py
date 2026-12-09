@@ -3,7 +3,8 @@ import math
 import numpy as np
 import pytest
 
-from eye_estimation.head_tracker import (HeadTracker, lead_point, pan_command, search_pan, wrap)
+from eye_estimation.head_tracker import (SWEEP_MAX, HeadTracker, lead_point, pan_command,
+                                         search_pan, wrap)
 
 CAMERA = (1.5, -0.6)
 FACING = math.pi / 2                # Reachy's base faces world +y
@@ -101,6 +102,28 @@ def test_sweeps_outward_after_a_second_without_a_fix_and_returns_with_the_next_o
     cmd = tracker.update(20.0, robot, 0.0, CAMERA)
     assert abs(wrap(math.atan2(0.9, -1.2) - FACING - cmd)) <= tracker.deadband   # robot in view
     assert tracker.update(20.1, robot, 0.0, CAMERA) == cmd                      # and it holds
+
+
+def test_base_facing_comes_from_the_first_camera_pose_with_the_head_yaw():
+    tracker = HeadTracker(base_facing=math.pi / 2, deadband=0.0)   # the default, far off here
+    camera_yaw = math.radians(-151.0)                       # 2026-12-07: camera's yaw in W
+    tracker.on_camera(0.0, camera_yaw, head_yaw=math.radians(-6.0))
+    assert tracker.base_facing == pytest.approx(math.radians(-145.0))
+    # robot straight along the camera's view: pan stays at the head's -6 deg, no swing away
+    camera = (0.53, 0.47)
+    robot = (camera[0] + math.cos(camera_yaw), camera[1] + math.sin(camera_yaw), 0.0)
+    assert tracker.update(0.0, robot, 0.0, camera) == pytest.approx(math.radians(-6.0))
+
+
+def test_a_long_search_stops_widening():
+    robot = (0.3, 0.3, 0.0)
+    tracker = HeadTracker(base_facing=FACING)
+    tracker.on_fix(0.0)
+    aimed = tracker.update(0.0, robot, 0.0, CAMERA)
+    # ten minutes with no fix (e.g. Reachy switched off): never more than SWEEP_MAX either side
+    cmds = [tracker.update(t, robot, 0.0, CAMERA) for t in np.arange(1.1, 600.0, 0.1)]
+    assert max(abs(c - aimed) for c in cmds) <= SWEEP_MAX + 1e-9
+    assert max(abs(c - aimed) for c in cmds[-60:]) > SWEEP_MAX - math.radians(1.0)  # still looks
 
 
 def test_searches_before_there_is_an_estimate():

@@ -1,0 +1,298 @@
+# Where we left off (handoff)
+
+Last updated 2026-12-07 (late evening), on `main`. If you are new, paste this whole file into an AI assistant along
+with your question, or read it yourself. Then read the root `README.md`, `docs/setup.md`,
+`docs/interfaces.md` and `how_to_connect_to_reachy_robot.md`.
+
+## The project in one paragraph
+
+EECS C106A final project, ROS 2 Humble. A Reachy Mini sits at the edge of the floor and is the
+TurtleBot3's external camera. Reachy sees the TurtleBot and the boxes and turns its head to follow
+the robot; the TurtleBot adds odometry (`/odom`) and LiDAR (`/scan`), plans a path around the boxes
+and drives it. The whole stack runs in simulation (`ros2 launch eye_bringup sim.launch.py`). The
+work now is the real robots.
+
+## How it compares with the class labs
+
+The project grows out of Lab 8 (drive around a cone). Every part of that lab has a counterpart here:
+
+| Lab 8 | This project | Where |
+|---|---|---|
+| YOLO finds the cone in the TurtleBot's own camera; distance from its known size (Z = f W / w) | Reachy's camera finds the tags on the boxes and on the robot; distance from the tag's known size (same idea) | `eye_perception` |
+| Robot position from odometry alone; restart bringup to reset `/odom` | EKF fuses Reachy's camera fixes with odometry, so no drift and no restarts | `eye_estimation` |
+| Straight line, push waypoints clear of the cone, Bezier corners | A* on an obstacle grid (boxes from Reachy's view + LiDAR), clearance cost, replans when blocked | `eye_planning` |
+| Point-offset controller (eq. 21) | The same controller, `FeedbackLinearization`, following the path by progress instead of time; pure pursuit is the default (`controller:=feedback_lin` to switch) | `eye_control/controllers.py` |
+| No safety layer | LiDAR slow-down/stop, stop on a stale or uncertain position, back up and replan when stuck | `eye_control` |
+
+Lab 4 (SLAM with Cartographer) isn't used: Reachy's camera gives the robot's position, and the
+planner builds its obstacle map live, so there is no map to make first. From Lab 6 only the camera
+calibration carries over: same checkerboard method, `tools/calibrate_camera.py` (issue #7).
+
+## How it fits together on the real robots
+
+```
+Reachy camera -> reachy_bridge/bridge.py (on Reachy, TCP 8106) -> reachy_bridge_node (ROS)
+                   -> /image_raw, /camera_info, /eye/head_yaw
+perception_node: floor anchor tag -> /eye/camera_pose, robot tag -> /eye/robot_fix
+ekf_node: /eye/robot_fix + /odom -> /state
+head_tracker_node: /state -> /eye/head_cmd -> reachy_bridge_node -> bridge.py -> Reachy's head
+TurtleBot driver (ROS domain 73) <-> Zenoh (port 7447) <-> base station (ROS domain 106)
+```
+
+Everything is started by `ros2 launch eye_bringup robot.launch.py`. The commands, tunnels and Docker
+settings for a Mac are in `how_to_connect_to_reachy_robot.md`, section "Mac: ROS in Docker (Colima)".
+
+## What works on the real hardware (tested 2026-12-05)
+
+| Thing | Result |
+|---|---|
+| Reachy camera into ROS | 9 to 13 images/s at 1280x720 on the Mac, no lag after Wi-Fi dropouts |
+| Head commands | Work: commanded and reported yaw agree within a few degrees. Neck to +-45 deg, the body turns for the rest, limit +-155 deg |
+| TurtleBot `/odom`, `/scan` over Zenoh | `/odom` about 20 Hz. `/cmd_vel` is NOT tried yet |
+| Floor anchor -> camera pose -> robot fix | Works with tag 10 shown on an iPad lying flat (`tags_ipad.yaml`), about 10 fixes/s |
+| McLaren's head tracker following a carried robot | Works with `reachy_pivot` set: kept about 9 fixes/s while the iPad went in and out of view |
+| Tag-follow mode (`tag_follow:=true`) | Works: keeps the robot's tag centred in the image. A stand-in needing no anchors, off by default |
+
+Measured: robot tags 8 cm, iPad tag 17 cm (black square, edge to edge). Reachy's pivot for the
+2026-12-05 setup: `reachy_pivot:=-0.316,-1.046` (redo with `tools/fit_pivot.py` if Reachy or the iPad
+moves).
+
+Run used on 2026-12-05 (head tracker, iPad anchor):
+
+```bash
+ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 head_tracker:=true \
+  reachy_pivot:=-0.316,-1.046 camera_pose_max_age:=30.0 \
+  tags_file:=<repo>/src/eye_perception/config/tags_ipad.yaml \
+  camera_file:=<repo>/src/eye_perception/config/camera.yaml
+```
+
+(`192.168.5.2` is how Colima containers reach the Mac, through the SSH tunnels. On Linux with ROS
+installed, use Reachy's address instead.)
+
+## Head tracker vs tag-follow: which is which
+
+- **`head_tracker_node` (McLaren's, workstream C)** points the head at where the robot is in the
+  room, from the EKF. Needs a floor anchor, measured tag sizes, odometry and `reachy_pivot`. This is
+  the real one: the controller needs the robot's (x, y), not just "keep it in view".
+- **`tag_follow_node` (new, 2026-12-05)** keeps the robot's tag in the middle of the image. No
+  anchor, no EKF. Built as a stand-in while no anchor was set up. Use it for demos or when the
+  anchors are missing. Launch with `tag_follow:=true` (the head tracker stays off: both send
+  `/eye/head_cmd`).
+
+## What was fixed on 2026-12-05 (so you don't hit it again)
+
+1. **Images dropped inside ROS** (0.6/s instead of 9): Docker's 64 MB `/dev/shm` is too small for
+   2.7 MB images. Run the ROS container with `--shm-size=1g`, and start image nodes with the Fast DDS
+   profile the launch file sets.
+2. **Lag that never drained after a reconnect**: the bridge pushed frames before the client's first
+   `next_frame`, and those stayed in flight for good (frames 1 to 4 s late, all dropped as too old).
+   Now the bridge waits for the first request. `reachy_bridge_node` logs dropped frames and their
+   age every 5 s.
+3. **Head tracker lost the robot whenever the anchor left the view**: it needed `reachy_pivot` and a
+   longer `camera_pose_max_age` (new launch argument) so the camera pose follows the head yaw.
+4. **Head whipped around after Reachy was off for a while**: the lost-robot sweep kept widening. Now
+   capped at 60 deg either side (`SWEEP_MAX` in `head_tracker.py`).
+
+## 2026-12-07 session: keyboard driving with McLaren's head tracker
+
+What happened, in order, so the next session doesn't repeat it:
+
+1. **`ember_bridge.sh` wasn't running** although the TurtleBot's ROS driver was (the driver starts on
+   boot; the Zenoh bridge doesn't). Check `ss -tln | grep 7447` on the robot, start it with
+   `cd ~/zenoh && bash ember_bridge.sh`.
+2. **After a wake-up Reachy looks level,** not at the floor: the floor tags were out of view. Before
+   starting the camera bridge, tilt the head down (the bridge keeps the tilt it starts with):
+   `curl -X POST localhost:8000/api/move/goto -H "Content-Type: application/json" -d
+   '{"head_pose": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0.30, "yaw": 0}, "duration": 2.0}'`
+   on Reachy (pitch 0.30 rad, about 17 deg down).
+3. **The iPad tag couldn't be read at night:** the ceiling light reflected off the screen (tag
+   blacks read mid-grey). Robot tag 0 taped flat on the floor worked instead:
+   `tags_floor_tag0.yaml` (anchor 8 cm, robot keeps tags 1-4). Pivot for that setup:
+   `reachy_pivot:=0.571,0.487`.
+4. **McLaren's tracker turned the head away from the robot at start-up** (base_facing started at
+   90 deg, really -145). Fixed in a4202e7: base_facing now comes from the head yaw at the first
+   anchor sighting.
+5. **After that the head followed the driving robot,** ~10 fixes/s, steady to 5 mm when still.
+6. **But the EKF disagrees with odometry while driving** (see Known problems 5).
+7. **Reachy's head sank and stopped obeying** after ~40 min (pitch 16 -> 34 deg, goto accepted but
+   no motion; the daemon still said "running", motors "enabled"). Likely overheated or overloaded
+   head motors. Turned off to cool.
+
+## Known problems
+
+1. **Camera not calibrated.** `camera.yaml` is a placeholder (f = 828 px, no distortion), so
+   distances are a little off. Calibrate with `tools/make_checkerboard.py` (show it full-screen on a
+   laptop if there's no printer) and `tools/calibrate_camera.py` (issue #7).
+2. **Anchors not printed.** Only the iPad (tag 10) so far; `tags.yaml`'s anchors 10 to 13 are
+   placeholders (issue #5).
+3. **Reachy's Wi-Fi drops out** now and then, and when the battery runs flat it sinks into its sleep
+   pose and goes off the network. After a power-on, wake it before starting the bridge (see the
+   connect guide). Its Wi-Fi power saving is still on.
+4. **Carried robot = EKF warnings.** When the TurtleBot is carried its wheels don't turn, so odometry
+   disagrees with the camera and the EKF logs "fixes gated out" and resets. Expected.
+5. **EKF gap while driving: found, two causes (2026-12-07 evening).** Fixes sat a median 12-16 cm
+   from the EKF estimate and it reset 17 to 46 times in 3 min. Found by recording bags and replaying
+   them through `PoseEKF` offline:
+   - **Tag cube was on backwards.** When odometry said forward, the camera said backward (slope
+     -0.93); turns agreed. So every fix heading was 180 deg off. The cube is now turned around (tag 5
+     faces the way `i` drives). In the replay that alone took the median miss from 12 cm to 1 cm and
+     the resets from 17 to 5-7.
+   - **Hand-drawn tag 5 was bigger than 8 cm.** In a turn test (robot still at each quarter turn)
+     the first drawing put the robot 22 cm off the other faces. Robot tags can now have their own
+     `size`; the redrawn tag 5 has `size: 0.086`, found from two turn tests (8 cm put it 12.6 cm
+     close, 9.1 cm 9.8 cm far). With 0.086 all four faces agree within ~5 cm, tag 5 within 1 cm
+     of the others' average. Print it at 8 cm when there's a printer and drop the `size`.
+   - Also learnt: keep the robot well inside the image. At the bottom edge (too close to Reachy)
+     only tag 2 was ever detected and fixes dropped to ~0.3/s.
+   - After both fixes a keyboard drive had a median 1.3 cm miss and 2 small resets in 60 s. The
+     pose fit claimed too little noise, so `params.yaml` now sets perception's `pixel_noise` 3 and
+     `heading_noise_deg` 4 (x4 covariance): no resets in a replay of the same drive.
+6. **Reported head yaw is ~10 deg off the commanded pan** (e.g. command -22 deg, reported -11).
+   Not explained yet; may be the head's roll (~11 deg) mixing into the yaw read from the pose.
+7. **Head motors can give out after a long session** (2026-12-07, see above). Rest Reachy between
+   long runs.
+
+## Next steps, in order
+
+1. **First self-driving run around box 20** ("First obstacle run" below). The EKF gap is fixed:
+   on 2026-12-07 a keyboard drive had a median 1.3 cm miss (90 % under 3.6 cm), and with the fix
+   noise raised (`pixel_noise` 3, `heading_noise_deg` 4 in `params.yaml`) a replay of it had no
+   resets.
+2. **Calibrate the camera** (issue #7).
+3. **Run the path controller** at low speed with someone ready to stop it (issue #30).
+4. **Print and measure the anchors** (issue #5), then switch from `tags_ipad.yaml` to `tags.yaml`.
+
+## Next session: head tracker plus keyboard driving
+
+Before: Reachy plugged in, the iPad back in the same spot, the TurtleBot on the floor near it, and
+someone standing next to the robot.
+
+1. **TurtleBot:** start `ember_bridge.sh` as before.
+2. **Reachy:** wake it (the head lifts) and start the camera bridge (connect guide, Mac section).
+3. **Base station:** the two SSH tunnels, then Zenoh with the normal config, which lets `/cmd_vel`
+   through: `bash tools/zenoh/base_station_bridge.sh 192.168.5.2 container:<ros-container>`.
+   `ros2 topic info /cmd_vel` should show 1 subscription (the TurtleBot).
+4. **Pivot:** if Reachy or the anchor moved, run `python3 tools/fit_pivot.py` (head moves +-20 deg for
+   40 s, iPad in view) and use the `reachy_pivot` it prints.
+5. **Launch** with the controller off:
+
+   ```bash
+   ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 head_tracker:=true autonomy:=false \
+     reachy_pivot:=<x,y> camera_pose_max_age:=30.0 \
+     tags_file:=<repo>/src/eye_perception/config/tags_ipad.yaml \
+     camera_file:=<repo>/src/eye_perception/config/camera.yaml
+   ```
+
+   `autonomy:=false` leaves out the planner and controller. The controller sends a stop on
+   `/cmd_vel` every 0.05 s even with no goal, which would fight the keyboard.
+6. **Drive**, slowly, within about 1.5 m of the iPad, passing near it now and then. Either the usual
+   commands on the TurtleBot, or keyboard teleop from the base station (needs
+   `ros-humble-teleop-twist-keyboard` in the ROS container):
+
+   ```bash
+   docker exec -it <ros-container> bash -c 'source /opt/ros/humble/setup.bash && \
+     ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p speed:=0.1 -p turn:=0.5'
+   ```
+
+   Its default speed (0.5 m/s) is above the Burger's top speed: start at 0.1. `k` stops.
+7. **Watch:** `ros2 topic hz /eye/robot_fix` (about 10), the EKF's "fixes gated out" warnings (should
+   mostly stop now the wheels turn), and the head following.
+
+## First obstacle run: Reachy guides the TurtleBot around a box
+
+The project's goal: the TurtleBot drives around obstacles using Reachy's camera. Aim for one clean,
+recorded run around one or two boxes before the presentation (12/10-12/11), not a full maze.
+
+**Prepare (no robots needed):**
+
+- **Box tags 20 and 21**, 10 cm black square, on top of each box, centred. `python tools/make_tags.py
+  --ids 20 21` makes print sheets. Without a printer, draw them with a thick black marker: a 7 x 7
+  grid of 1.43 cm cells, white border of at least 1.5 cm around it (`#` = black):
+
+  ```
+  tag 20            tag 21
+  # # # # # # #     # # # # # # #
+  # . # # . # #     # . # . # . #
+  # . . # . . #     # # # # # . #
+  # . # . . # #     # . . # # . #
+  # . # # . . #     # # # # . # #
+  # . # . # . #     # # # # # # #
+  # # # # # # #     # # # # # # #
+  ```
+
+  Both grids were checked with the detector (they read as 20 and 21). Paper, not a screen: screens
+  reflect the ceiling light.
+- **Measure each box** (footprint w x h, height) into `box_tags` in
+  `src/eye_perception/config/tags_course.yaml`. Tag x (its right-hand edge when read) runs along w.
+- **Check the EKF gap is gone first** (Known problems 5), or the robot follows a wrong position and
+  clips the box.
+
+**Run** (base-station steps 1-4 of "Next session" first; Reachy's head tilted down before the bridge):
+
+1. Floor tag 0 was moved nearer Reachy on the evening of 2026-12-07 (it sat in the robot's way and
+   only read 1 frame in 4). `tags_course.yaml` now puts it at (1.611, 1.037, yaw 0.032), shifted so
+   the robot reads where it did before. Check: `/eye/camera_pose` near (1.96, 1.42). If not, the
+   tag moved: put the robot somewhere fixed, note its pose, move the tag, and shift the anchor so
+   the robot reads the same again (the head tracker's `reachy_pivot` moves with it).
+2. One box between the robot and where it should go, its tag in Reachy's view.
+3. Launch with the planner and controller on:
+
+   ```bash
+   ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 planner_lidar:=false \
+     tags_file:=<repo>/src/eye_perception/config/tags_course.yaml \
+     camera_file:=<repo>/src/eye_perception/config/camera.yaml
+   ```
+
+   Head tracker off for the first run: keep the robot, box and goal all in Reachy's fixed view.
+   `planner_lidar:=false` plans around what Reachy sees only. With it on, the LiDAR map also
+   blocks the person kneeling by the robot and anything along the wall, and the planner found no
+   route at all. The controller still stops for LiDAR obstacles within 0.2 m either way.
+
+4. Check before any goal: `/eye/obstacle_grid` shows the box (RViz, or `rviz:=true`), `/state`
+   follows the robot, `ros2 topic hz /eye/robot_fix` about 10.
+5. Someone at the robot, ready to lift it or stop the base. Send a goal on the far side of the
+   box, inside the arena (x 0.2-1.8, y 0.2-1.3):
+
+   ```bash
+   ros2 topic pub --once /goal geometry_msgs/msg/PoseStamped \
+     "{header: {frame_id: world}, pose: {position: {x: 0.6, y: 0.5}, orientation: {w: 1.0}}}"
+   ```
+
+   Cruise speed is 0.08 m/s (`v_cruise`). To stop: Ctrl-C the launch (the controller sends a last
+   stop), or `bash ember_bridge.sh stop` on the TurtleBot.
+6. Record it: phone video from above, and `ros2 bag record /state /eye/robot_fix /plan /cmd_vel
+   /eye/obstacle_grid` for the report.
+
+**Layout lessons (2026-12-07 evening, first run not sent yet):**
+
+- Tag 20 (10 cm, flat on a 9 cm box) reads in every frame at about 0.75-1.1 m from Reachy. Further
+  out it is too squashed; at some angles marker ink glares: turn the box ~45 deg until it reads.
+- The robot reads best ~1 m from Reachy with a side facing the camera.
+- Lay the course along a wall, not towards it, at least 45 cm out from the wall and anything on the
+  floor (the LiDAR is ~17 cm up: it sees shoes and walls, not the 9 cm box):
+
+  ```
+  ════════ wall ══════════════════════════════════════
+         >= 45 cm
+  robot  ->  ~45 cm  ->  box  ->  ~45 cm  ->  goal
+  ```
+
+- Goal: ~0.35-0.45 m past the box on the same line. Check its cell on `/costmap` is free before
+  sending (cost < 99), and that Reachy sees the robot, box and goal spots.
+- A live view (camera with tags outlined) helped a lot with placing things; the scratch script that
+  made it is not in the repo. `rviz:=true` showing `/image_raw` does the same on a machine with a
+  display.
+
+## Safety
+
+- While `ember_bridge.sh` runs on the TurtleBot, anyone on the same Wi-Fi can send `/cmd_vel`. Stop
+  it (Ctrl-C) when nobody is watching the robot.
+- Only one base station connects at a time, and only one Reachy bridge client.
+- Commands that wake Reachy or run `fit_pivot.py` move the head: tell whoever is near it.
+
+## Rules
+
+- No IP addresses, passwords or other secrets in the repo. Robot logins are in the team chat.
+- Run the tests before pushing: `python -m pytest` (repo) and `pytest src/` inside a ROS shell.
+- Don't change a topic in `docs/interfaces.md` without telling the team.
+- Check with the team before any OS upgrade or reimage of the TurtleBot.

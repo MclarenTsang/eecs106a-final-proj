@@ -152,8 +152,64 @@ true age. Copy `pipeline.py` across with the other two files, as above. What to 
 is in [reachy_bridge/README.md](reachy_bridge/README.md#frame-rate-and-clock).
 
 WSL's default networking reaches the robot with no extra setup. The TurtleBot is different:
-ROS 2 discovery from WSL will need mirrored networking (`networkingMode=mirrored` under `[wsl2]` in
-`%UserProfile%\.wslconfig`). That isn't written up or tested yet.
+its ROS topics reach the base station through a Zenoh bridge, see
+[docs/setup.md](docs/setup.md#turtlebot-link-its-ros-driver-to-the-base-station-zenoh).
+
+## Mac: ROS in Docker (Colima)
+
+Tested on 2026-12-05 from a Mac running ROS Humble in Colima, with Reachy and the TurtleBot on the
+home Wi-Fi. Colima's virtual machine can't reach the Wi-Fi network, so a container can't open
+`<robot-ip>` directly ("connection refused"). The fix is to SSH-tunnel each robot's port to the Mac
+and point the container at the Mac, which Colima reaches as `192.168.5.2`.
+
+**1. Wake Reachy and start its bridge.** Reachy has to be awake: a bridge started while it sleeps
+fails with `Auto connection: both localhost and network attempts failed`. Wake it from the app or
+dashboard, or (this lifts the head):
+
+    ssh -4 pollen@<robot-ip> 'curl -X POST "localhost:8000/api/daemon/start?wake_up=true"'
+
+Then copy the bridge across from main and start it, as in step 4 above:
+
+    scp -4 reachy_bridge/bridge.py reachy_bridge/pipeline.py pollen@<robot-ip>:~/eye-deploy/reachy_bridge/
+    scp -4 reachy_bridge/reachy_bridge/protocol.py pollen@<robot-ip>:~/eye-deploy/reachy_bridge/reachy_bridge/
+    ssh -4 -t pollen@<robot-ip> 'cd ~/eye-deploy/reachy_bridge && /venvs/apps_venv/bin/python -u bridge.py'
+
+**2. Tunnels, on the Mac.** One per robot. `-4` because the Mac tries IPv6 first for these names
+and fails with `Undefined error: 0`. The keepalives make a tunnel notice a Wi-Fi dropout:
+
+    ssh -4 -f -N -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -L 8106:localhost:8106 pollen@<reachy-ip>
+    ssh -4 -f -N -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -L 7447:localhost:7447 ember@<turtlebot-ip>
+
+The second is only for the TurtleBot, with `ember_bridge.sh` running on it
+([docs/setup.md](docs/setup.md#turtlebot-link-its-ros-driver-to-the-base-station-zenoh)).
+Check them with `nc -z 127.0.0.1 8106` and `nc -z 127.0.0.1 7447`. Close them with
+`pkill -f "8106:localhost:8106"` (or 7447).
+
+**3. The ROS container.** Give it 1 GB of shared memory. Camera images are about 2.7 MB each, and
+with Docker's default 64 MB most of them were dropped between nodes (0.6 images/s instead of 9):
+
+    docker run -d --name <ros-container> --shm-size=1g -e ROS_DOMAIN_ID=106 -e ROS_LOCALHOST_ONLY=1 \
+      -v "$PWD:/repo" <your ROS Humble image> sleep infinity
+
+**4. The TurtleBot's Zenoh bridge**, through the tunnel (Mac address, not the robot's):
+
+    bash tools/zenoh/base_station_bridge.sh 192.168.5.2 container:<ros-container>
+
+**5. Launch**, inside the container, with Reachy reached through the tunnel:
+
+    ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 camera_file:=... tags_file:=...
+
+Start any image node outside the launch file with
+`FASTRTPS_DEFAULT_PROFILES_FILE=<install>/share/eye_bringup/config/fastdds_shm.xml`, as the launch
+does, or it gets few images too. `ros2 topic hz /image_raw` should show about 10 to 13.
+
+**When it goes wrong:**
+- `/image_raw` stops after a Wi-Fi dropout: restart the Reachy tunnel. `reachy_bridge_node` logs
+  `dropped N of N frames` with the frame ages if frames arrive too late.
+- `Address already in use` on Reachy: a bridge is already running. Only one bridge and one viewer
+  at a time: `ssh pollen@<robot-ip> pkill -f bridge.py`.
+- `no route to host`: Reachy's Wi-Fi dropped or it shut down (low battery: it sinks into its sleep
+  pose). Power it on, wait two minutes, wake it (step 1).
 
 Next steps:
 

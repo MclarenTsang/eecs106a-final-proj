@@ -44,19 +44,19 @@ def slow_encoder(seconds):
 class Bridge:
     """Runs pipeline.serve on one end of a socket pair, in a thread."""
 
-    def __init__(self, robot, encode, workers=2, clock=time.time):
+    def __init__(self, robot, encode, workers=2, clock=time.time, push_after=0.0):
         self.server, self.client = socket.socketpair()
         self.client.settimeout(5.0)
         self.error = None
         self.lines = []
-        self.thread = threading.Thread(target=self._run, args=(robot, encode, workers, clock),
-                                       daemon=True)
+        self.thread = threading.Thread(target=self._run, daemon=True,
+                                       args=(robot, encode, workers, clock, push_after))
         self.thread.start()
 
-    def _run(self, robot, encode, workers, clock):
+    def _run(self, robot, encode, workers, clock, push_after):
         try:
             pipeline.serve(robot, self.server, encode, workers=workers, stats_period=0.5,
-                           clock=clock, log=self.lines.append)
+                           clock=clock, log=self.lines.append, push_after=push_after)
         except Exception as err:            # noqa: BLE001
             self.error = err
         finally:
@@ -232,10 +232,10 @@ class ControlledBridge(Bridge):
         self.extra = dict(frames=frames, pose_at=pose_at, relay=relay)
         super().__init__(robot, slow_encoder(0.01))
 
-    def _run(self, robot, encode, workers, clock):
+    def _run(self, robot, encode, workers, clock, push_after):
         try:
             pipeline.serve(robot, self.server, encode, workers=workers, stats_period=0,
-                           clock=clock, log=self.lines.append, **self.extra)
+                           clock=clock, log=self.lines.append, push_after=push_after, **self.extra)
         except Exception as err:            # noqa: BLE001
             self.error = err
         finally:
@@ -294,5 +294,81 @@ def test_without_frames_the_header_is_exactly_what_it_was():
         for _ in range(8):
             header, _ = bridge.next('frame')
         assert set(header) == {'type', 'stamp', 'head_yaw', 'seq', 'bytes'}
+    finally:
+        bridge.close()
+
+
+def test_sender_counts_requests_once_the_client_asks():
+    a, b = socket.socketpair()
+    try:
+        sender = pipeline.Sender(a, push_after=0.0)
+        stop = threading.Event()
+        assert sender.reserve(stop) and sender.reserve(stop)    # old client: push mode
+        sender.grant()
+        assert sender.reserve(stop)                              # the one request
+        assert not sender.reserve(stop, timeout=0.05)            # nothing left
+        sender.unreserve()                                       # frame not sent, give it back
+        assert sender.reserve(stop)
+    finally:
+        a.close()
+        b.close()
+
+
+def test_after_the_first_request_sends_one_frame_per_request():
+    bridge = Bridge(FakeRobot(), slow_encoder(0.001))
+    try:
+        bridge.client.sendall(protocol.frame_request())
+        bridge.client.settimeout(0.5)
+        with pytest.raises(socket.timeout):     # frames pushed before the request, then quiet
+            while True:
+                bridge.next('frame')
+        bridge.client.settimeout(5.0)
+        for _ in range(3):
+            bridge.client.sendall(protocol.frame_request())
+        seqs = [bridge.next('frame')[0]['seq'] for _ in range(3)]
+        assert seqs == sorted(seqs)
+        bridge.client.settimeout(0.5)
+        with pytest.raises(socket.timeout):     # exactly three, no more
+            bridge.next('frame')
+    finally:
+        bridge.close()
+
+
+def test_new_client_gets_nothing_until_it_asks():
+    a, b = socket.socketpair()
+    try:
+        sender = pipeline.Sender(a, push_after=10.0)
+        stop = threading.Event()
+        assert not sender.reserve(stop, timeout=0.05)            # no request yet: wait
+        sender.grant()
+        assert sender.reserve(stop)
+        assert not sender.reserve(stop, timeout=0.05)
+    finally:
+        a.close()
+        b.close()
+
+
+def test_no_frames_pile_up_before_the_first_request():
+    bridge = Bridge(FakeRobot(), slow_encoder(0.001), push_after=10.0)
+    try:
+        bridge.client.settimeout(0.3)
+        with pytest.raises(socket.timeout):     # connected, not asked: nothing sent
+            bridge.next('frame')
+        bridge.client.settimeout(5.0)
+        for _ in range(protocol.FRAMES_IN_FLIGHT):
+            bridge.client.sendall(protocol.frame_request())
+        for _ in range(protocol.FRAMES_IN_FLIGHT):
+            bridge.next('frame')
+        bridge.client.settimeout(0.3)
+        with pytest.raises(socket.timeout):     # exactly the frames asked for
+            bridge.next('frame')
+    finally:
+        bridge.close()
+
+
+def test_old_client_that_never_asks_still_gets_frames():
+    bridge = Bridge(FakeRobot(), slow_encoder(0.001), push_after=0.2)
+    try:
+        assert len(bridge.frames(0.5)) > 2
     finally:
         bridge.close()

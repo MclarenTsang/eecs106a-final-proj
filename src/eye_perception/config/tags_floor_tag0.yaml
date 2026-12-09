@@ -1,0 +1,36 @@
+# Bench setup with one anchor: robot tag 0 taken off the TurtleBot and taped flat on the floor
+# in front of Reachy (2026-12-07). The iPad screen reflected the ceiling light at night and its
+# tag could not be read; the paper tag is matte. The room's origin is the centre of this tag.
+# The robot keeps tags 1-4; a hand-drawn tag 5 (8 cm) replaces tag 0 on its front.
+#
+#   ros2 launch eye_bringup robot.launch.py ... tags_file:=<this file>
+#
+# With the head tracker add reachy_pivot:=x,y camera_pose_max_age:=30.0 (tools/fit_pivot.py).
+# 2026-12-07 setup: reachy_pivot:=0.571,0.487, head pitch ~16 deg down. Robot fixes ~10/s, steady
+# to 5 mm with the robot still; while driving the EKF still disagrees by ~16 cm (not solved yet).
+# Lengths in metres, angles in radians.
+
+dictionary: DICT_5X5_250
+robot_tag_size: 0.08          # measured
+anchor_tag_size: 0.08         # the same printed tags
+
+robot_tag_offset: 0.05        # robot centre to each side face of the cube
+robot_tags:
+  5: {side: front, z: 0.25, size: 0.086}  # hand-drawn, redrawn; size worked out from the
+                                          # turn tests (2026-12-07: 8 cm put it 12.6 cm close, 9.1 cm 9.8 cm far)
+  1: {side: left,  z: 0.25}
+  2: {side: back,  z: 0.25}
+  3: {side: right, z: 0.25}
+  4: {side: top,   z: 0.30}
+
+anchor_tags:
+  0: {x: 0.0, y: 0.0, yaw: 0.0}
+
+# Tagged boxes (the obstacles). One tag, centred on the top face, tag x along the box's w side.
+# Same rules as above: PLACEHOLDER numbers until A4 (#5) measures the real boxes and tags.
+# w, h: footprint along the tag's x and y axes; height: top face above the floor. All metres.
+# Ids 20 and up; the robot uses 0-4 and the anchors 10-13.
+box_tag_size: 0.10
+box_tags:
+  20: {w: 0.20, h: 0.20, height: 0.20}
+  21: {w: 0.30, h: 0.15, height: 0.15}
