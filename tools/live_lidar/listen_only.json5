@@ -1,0 +1,13 @@
+// Receive-only Zenoh bridge for watching the TurtleBot. It allows no publishers, so nothing
+// on this machine can send the robot a drive command through it.
+{
+  mode: "client",
+  scouting: { multicast: { enabled: false } },
+  plugins: {
+    ros2dds: {
+      allow: {
+        subscribers: ["/scan", "/odom", "/tf", "/tf_static", "/battery_state"],
+      },
+    },
+  },
+}
