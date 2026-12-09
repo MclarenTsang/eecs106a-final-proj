@@ -96,8 +96,10 @@ and `head_yaw` and `head_pitch` are the head pose at the frame's exposure, not t
   leave the camera pose off until an anchor tag is seen again. The safe setting is fixed pitch: run
   with `--no-pitch` and leave `--scan-pitch` unset.
 - ROS can only place an object on the floor if it knows the camera pose for that frame: an anchor tag
-  in the same view, or one seen within perception's `camera_pose_max_age` (1 s by default). If the
-  mission node reports that it could not tell where the camera was looking, that is why.
+  in the same view, or one seen within `camera_pose_max_age` (a `robot.launch.py` argument, 1 s by
+  default). With a measured `reachy_pivot` a longer age is fine: the 2026-12-05 hardware run used
+  `camera_pose_max_age:=30.0` (docs/handoff.md). If the mission node reports that it could not tell
+  where the camera was looking, that is why.
 - Do not combine `--mode` with `--scale`: the operator's box is in full-resolution pixels.
 
 **The whole search, end to end** (three terminals on the laptop, one on the robot):
@@ -110,7 +112,8 @@ ssh -N -L 127.0.0.1:18107:127.0.0.1:8107 pollen@<robot-ip>
 # laptop: the search page (see docs/demo-audit.md for the model download)
 python tools/preview_reachy_vision.py --model-dir <owlv2 dir>
 # laptop, in ROS: the usual stack with head_tracker:=true (perception then expects a moving camera;
-# the tracker's own head commands are ignored by the bridge), plus the mission node
+# the tracker's own head commands are ignored by the bridge) and, as in docs/handoff.md,
+# reachy_pivot:=<x,y> camera_pose_max_age:=30.0; plus the mission node
 ros2 run eye_mission voice_rehearsal --ros-args -p target_source:=operator     -p goal_topic:=/goal -p plan_topic:=/plan
 ```
 
