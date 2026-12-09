@@ -13,6 +13,7 @@ BRINGUP = os.path.join(ROOT, 'src', 'eye_bringup')
 DISPLAYS = {
     'Obstacle grid': ('rviz_default_plugins/Map', '/eye/obstacle_grid'),
     'Costmap': ('rviz_default_plugins/Map', '/costmap'),
+    'LiDAR map': ('rviz_default_plugins/Map', '/lidar_map'),
     'Plan': ('rviz_default_plugins/Path', '/plan'),
     'State (EKF)': ('rviz_default_plugins/Odometry', '/state'),
     'Ground truth (sim)': ('rviz_default_plugins/Odometry', '/sim/ground_truth'),

@@ -40,6 +40,22 @@ Visualization Manager:
         Value: /costmap
       Use Timestamp: false
       Value: true
+    # The map the planner builds from /scan: occupancy 0-100, -1 never seen. Untick Costmap to
+    # see it on its own. Not published with planner_lidar:=false.
+    - Alpha: 0.7
+      Class: rviz_default_plugins/Map
+      Color Scheme: map
+      Draw Behind: false
+      Enabled: true
+      Name: LiDAR map
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /lidar_map
+      Use Timestamp: false
+      Value: true
     - Class: rviz_default_plugins/TF
       Enabled: true
       Frame Timeout: 15
