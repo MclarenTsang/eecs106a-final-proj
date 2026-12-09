@@ -1,0 +1,15 @@
+// Zenoh bridge on the base station. It connects out to the TurtleBot's bridge, so it
+// works from behind NAT (Docker Desktop, WSL) and over Tailscale. Pass the robot's
+// address on the command line: -e tcp/<robot-ip>:7447 (base_station_bridge.sh does this).
+{
+  mode: "client",
+  scouting: { multicast: { enabled: false } },
+  plugins: {
+    ros2dds: {
+      allow: {
+        publishers: ["/cmd_vel"],
+        subscribers: ["/scan", "/odom", "/imu", "/tf", "/tf_static", "/battery_state", "/joint_states"],
+      },
+    },
+  },
+}

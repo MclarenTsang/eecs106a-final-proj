@@ -22,8 +22,13 @@ frames, their stamps and the measured head pose at their exposure come from it i
 of the grab and yaw threads, and the header gains head_pitch.
 
 A frame that finishes encoding after a newer one has been sent is dropped, so the
-viewer never goes backwards. Every `stats_period` seconds serve() prints how long
-each stage takes, which shows where the time goes on the real robot.
+viewer never goes backwards.
+
+Once the client sends next_frame, each frame needs one request (see protocol.py). The
+encoders wait for a request before taking a frame, so what goes out is fresh and
+nothing piles up in the socket. Nothing is sent before the first request; clients that
+never ask get every frame pushed after a few seconds. Every `stats_period` seconds serve()
+prints how long each stage takes, which shows where the time goes on the real robot.
 """
 import socket
 import threading
@@ -97,12 +102,53 @@ class LatestFrame:
 
 
 class Sender:
-    """Serialises everything written to the socket, and drops frames that would go backwards."""
+    """Serialises everything written to the socket, and drops frames that would go backwards.
 
-    def __init__(self, conn):
+    Also counts the client's frame requests: `credits` is the number of frames the client still
+    wants. A new client gets nothing until its first next_frame. If none comes in `push_after` s
+    it's an old client that never asks, and `credits` goes to None (push mode: send everything).
+
+    Waiting matters: the client asks for one frame per frame it gets, so any frame pushed
+    before its first request stays in the pipe for good and adds lag that never drains.
+    """
+
+    def __init__(self, conn, push_after=3.0):
         self.conn = conn
         self._lock = threading.Lock()
         self.last_seq = 0
+        self._credit = threading.Condition()
+        self.credits = 0
+        self._asked = False
+        self._push_at = time.monotonic() + push_after
+
+    def grant(self):
+        """The client asked for one more frame."""
+        with self._credit:
+            self._asked = True
+            self.credits = (self.credits or 0) + 1
+            self._credit.notify()
+
+    def _ready(self, stop):
+        if not self._asked and self.credits == 0 and time.monotonic() >= self._push_at:
+            self.credits = None
+        return stop.is_set() or self.credits is None or self.credits > 0
+
+    def reserve(self, stop, timeout=0.2):
+        """Take one request before encoding a frame. Always True in push mode."""
+        with self._credit:
+            ok = self._credit.wait_for(lambda: self._ready(stop), timeout)
+            if stop.is_set() or not ok:
+                return False
+            if self.credits is not None:
+                self.credits -= 1
+            return True
+
+    def unreserve(self):
+        """Give a request back when its frame was not sent."""
+        with self._credit:
+            if self.credits is not None:
+                self.credits += 1
+                self._credit.notify()
 
     def frame(self, seq, header, payload):
         """Send a frame unless a newer one already went. Returns True if sent."""
@@ -141,7 +187,7 @@ class Relay:
 
 
 def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log=print,
-          frames=None, pose_at=None, relay=None):
+          push_after=3.0, frames=None, pose_at=None, relay=None):
     """Stream frames to one client until it disconnects. Raises ConnectionError when it does.
 
     frames/pose_at: see the top. pose_at(arrival) -> (yaw, pitch) or None, arrival being the
@@ -150,7 +196,7 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
     stop = threading.Event()
     errors = []
     latest = LatestFrame()
-    sender = Sender(conn)
+    sender = Sender(conn, push_after)
     if relay is not None:
         relay.sender = sender
     stats = Stats()
@@ -195,20 +241,25 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
 
     def encode_and_send():
         while not stop.is_set():
+            if not sender.reserve(stop):
+                continue
             item = latest.take(stop)
             if item is None:
+                sender.unreserve()
                 continue
             seq, image, stamp, head_yaw, extra = item
             start = time.monotonic()
             jpeg = encode(image)
             stats.time('encode', time.monotonic() - start)
             if jpeg is None:
+                sender.unreserve()
                 continue
             start = time.monotonic()
             if sender.frame(seq, {'type': 'frame', 'stamp': stamp, 'head_yaw': head_yaw, **extra}, jpeg):
                 stats.time('send', time.monotonic() - start)
                 stats.count('sent')
             else:
+                sender.unreserve()
                 stats.count('dropped')
 
     def listen():
@@ -216,6 +267,8 @@ def serve(robot, conn, encode, workers=2, stats_period=5.0, clock=time.time, log
             header, _ = protocol.receive(conn)
             if header['type'] == 'head_cmd':
                 robot.head_cmd(header['pan'])
+            elif header['type'] == 'next_frame':
+                sender.grant()
             elif header['type'] == 'sync_req':
                 sender.control({'type': 'sync_rep', 't0': header['t0'], 't1': clock()})
 

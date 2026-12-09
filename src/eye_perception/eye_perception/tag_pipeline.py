@@ -57,11 +57,15 @@ class FrameResult:
 
 
 def fit_floor_pose(initial, T_world_cam, tags, size, K, dist, pixel_noise, heading_noise):
-    """Fit planar robot pose to all observed corners and estimate its covariance."""
+    """Fit planar robot pose to all observed corners and estimate its covariance.
+
+    `size` is one tag size for all of them, or a list with one size per tag in `tags`.
+    """
     if not tags:
         return None
-    corners = object_points(size)
-    points = np.concatenate([corners @ T[:3, :3].T + T[:3, 3] for T, _ in tags])
+    sizes = [size] * len(tags) if np.isscalar(size) else list(size)
+    points = np.concatenate([object_points(s) @ T[:3, :3].T + T[:3, 3]
+                             for (T, _), s in zip(tags, sizes)])
     observed = np.concatenate([pixels for _, pixels in tags])
     T_cam_world = inv_T(T_world_cam)
     rotation, _ = cv2.Rodrigues(T_cam_world[:3, :3])
@@ -127,6 +131,9 @@ class TagPipeline:
         self.robot_tags = robot_tags
         self.anchor_tags = anchor_tags
         self.robot_size = float(cfg['robot_tag_size'])
+        # a robot tag can have its own `size` (e.g. a hand-drawn one), otherwise robot_tag_size
+        self.robot_sizes = {int(i): float(t.get('size', self.robot_size))
+                            for i, t in cfg['robot_tags'].items()}
         self.anchor_size = float(cfg['anchor_tag_size'])
         self.tag_z = {int(i): float(t['z']) for i, t in cfg['robot_tags'].items()}
         self.box_tags = box_table(cfg)
@@ -185,7 +192,7 @@ class TagPipeline:
 
         robots = []
         for i in found.keys() & self.robot_tags.keys():
-            cands = [T for T, _ in tag_poses(found[i], self.robot_size, K, dist)]
+            cands = [T for T, _ in tag_poses(found[i], self.robot_sizes[i], K, dist)]
             if cands:
                 robots.append((i, cands, self.robot_tags[i], area_px(found[i])))
         if not robots:
@@ -199,12 +206,13 @@ class TagPipeline:
         tag_id, pose = best
         fitted = fit_floor_pose(pose, cam,
                                 [(self.robot_tags[i], found[i]) for i, *_ in robots],
-                                self.robot_size, np.asarray(K, dtype=float), dist,
+                                [self.robot_sizes[i] for i, *_ in robots],
+                                np.asarray(K, dtype=float), dist,
                                 self.pixel_noise, self.heading_noise)
         if fitted is not None:
             pose, cov = fitted
         else:
-            cov = fix_covariance(cam[:3, 3], pose[:2], self.tag_z[tag_id], self.robot_size,
+            cov = fix_covariance(cam[:3, 3], pose[:2], self.tag_z[tag_id], self.robot_sizes[tag_id],
                                  float(np.asarray(K)[0, 0]), self.pixel_noise, self.heading_noise)
         if self.moving_camera and out.camera is None:
             dx, dy = pose[:2] - self.pan_pivot

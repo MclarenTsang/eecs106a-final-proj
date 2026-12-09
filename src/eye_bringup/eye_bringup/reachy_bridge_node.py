@@ -84,7 +84,13 @@ class ReachyBridgeNode(Node):
     def stream(self, conn):
         sync = protocol.ClockSync()
         next_sync = next_pan = 0.0
+        kept = dropped = 0
+        ages = []
+        next_report = time.monotonic() + 5.0
         last_pan = None
+        # Ask for frames instead of having them pushed, so none queue up on slow Wi-Fi.
+        for _ in range(protocol.FRAMES_IN_FLIGHT):
+            conn.sendall(protocol.frame_request())
         while not self.stop.is_set():
             now = time.monotonic()
             if now >= next_sync:
@@ -98,12 +104,20 @@ class ReachyBridgeNode(Node):
             header, jpeg = protocol.receive(conn)
             if header['type'] == 'sync_rep':
                 sync.add(header['t0'], header['t1'], time.time())
-            elif header['type'] == 'frame' and sync.ready:
+            elif header['type'] == 'frame':
+                conn.sendall(protocol.frame_request())
+                if not sync.ready:
+                    continue
                 stamp = sync.to_local(float(header['stamp']))
                 age = time.time() - stamp
                 if math.isfinite(stamp) and -0.1 <= age <= 1.0:
+                    kept += 1
                     with self.lock:
                         self.latest = (stamp, jpeg, header.get('head_yaw'), header.get('head_pitch'))
+                else:
+                    dropped += 1
+                if math.isfinite(age):
+                    ages.append(age)
             elif header['type'] == 'target' and sync.ready:
                 target = target_json(header, sync)
                 if target is None:
@@ -112,6 +126,17 @@ class ReachyBridgeNode(Node):
                 else:
                     with self.lock:
                         self.target = target
+            if now >= next_report:
+                if dropped and ages:
+                    ages.sort()
+                    self.get_logger().warn(
+                        f'dropped {dropped} of {kept + dropped} frames in 5 s (age outside '
+                        f'-0.1..1.0 s). age min {ages[0]:.2f} median {ages[len(ages) // 2]:.2f} '
+                        f'max {ages[-1]:.2f} s, clock offset {sync.offset:+.3f} '
+                        f'+-{sync.uncertainty:.3f} s')
+                kept = dropped = 0
+                ages = []
+                next_report = now + 5.0
 
     def publish_latest(self):
         with self.lock:

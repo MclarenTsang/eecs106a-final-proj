@@ -96,7 +96,8 @@ def test_actual_adapter_stream_survives_command_and_reconnect(bridge_module):
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
         try:
-            client.sendall(protocol.pack({'type': 'head_cmd', 'pan': pan}) + protocol.sync_request())
+            client.sendall(protocol.pack({'type': 'head_cmd', 'pan': pan}) + protocol.sync_request()
+                           + protocol.frame_request())     # no frames until the client asks
             kinds = set()
             while kinds != {'frame', 'sync_rep'}:
                 header, _ = protocol.receive(client)
@@ -158,6 +159,7 @@ def test_serve_client_never_raises_for_a_client_that_leaves(bridge_module):
                               args=(robot, server, 'test', lambda image: b'x', args), daemon=True)
     thread.start()
     client.settimeout(3)
+    client.sendall(protocol.frame_request())      # a ROS client asks; nothing is pushed first
     protocol.receive(client)
     client.close()
     thread.join(timeout=3)

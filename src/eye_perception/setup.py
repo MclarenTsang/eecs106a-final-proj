@@ -25,6 +25,7 @@ setup(
     entry_points={
         'console_scripts': [
             'perception_node = eye_perception.perception_node:main',
+            'tag_follow_node = eye_perception.tag_follow_node:main',
         ],
     },
 )
