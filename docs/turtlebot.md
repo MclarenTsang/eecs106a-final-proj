@@ -165,3 +165,5 @@ The variables `ROS_DOMAIN_ID=73` and `ROS_LOCALHOST_ONLY=1` are already set insi
 To see these topics from a base station, use the Zenoh bridge
 ([setup.md](setup.md#turtlebot-link-its-ros-driver-to-the-base-station-zenoh)): the base station
 side uses domain 106. Like the container, the robot's bridge does not come back after a power cycle.
+To only watch (so that no `/cmd_vel` can be sent), use `tools/zenoh/listen_only.json5` as the
+base-station bridge config; that worked on 2026-12-09.

@@ -61,9 +61,9 @@ def generate_launch_description():
                                           'no anchor needed; overrides head_tracker'),
         DeclareLaunchArgument('reachy_pivot', default_value='',
                               description='Measured world x,y of the Reachy pan axis'),
-        DeclareLaunchArgument('camera_pose_max_age', default_value='1.0',
-                              description='s to keep the camera pose with no anchor in view '
-                                          '(longer is fine once reachy_pivot is set)'),
+        DeclareLaunchArgument('camera_pose_max_age', default_value='0.0',
+                              description='s to keep the camera pose with no anchor in view; '
+                                          '0 keeps the last one until an anchor is seen again'),
         DeclareLaunchArgument('arena_width', default_value='2.0'),
         DeclareLaunchArgument('arena_height', default_value='1.5'),
         DeclareLaunchArgument('laser_x', default_value='0.0', description='Laser forward of axle (m)'),
@@ -79,6 +79,27 @@ def generate_launch_description():
                               description='Optional comma-separated YOLO class names/ids to keep'),
         DeclareLaunchArgument('yolo_ignore_classes', default_value='person',
                               description='Optional comma-separated YOLO classes to ignore'),
+        DeclareLaunchArgument('field_map', default_value='false',
+                              description='write the field map (LiDAR map + what Reachy sees) to '
+                                          '<field_map_dir>/map.png; open index.html there'),
+        DeclareLaunchArgument('field_map_dir', default_value='field_map',
+                              description='folder for the field map, relative to where you launch'),
+        DeclareLaunchArgument('field_map_margin', default_value='1.5',
+                              description='field map: m of room shown around the arena (Reachy may '
+                                          'stand outside it)'),
+        DeclareLaunchArgument('field_map_camera', default_value='false',
+                              description='field map: also add the camera thumbnail to map.png '
+                                          '(the web page shows the camera either way)'),
+        DeclareLaunchArgument('field_map_port', default_value='8770',
+                              description='field map: serve a web page on this port; 0 turns it off'),
+        DeclareLaunchArgument('field_map_host', default_value='127.0.0.1',
+                              description='field map: address the page listens on; use 0.0.0.0 '
+                                          'inside a Docker container and publish the port with '
+                                          '-p 127.0.0.1:8770:8770'),
+        DeclareLaunchArgument('field_map_drive', default_value='false',
+                              description='field map page: show the Drive button, which publishes '
+                                          'the chosen object on /eye/goal_object and so moves the '
+                                          'robot'),
         DeclareLaunchArgument('v_cruise', default_value='0.08'),
         DeclareLaunchArgument('require_lidar_clearance', default_value='false'),
         DeclareLaunchArgument('planner_lidar', default_value='true',
@@ -133,6 +154,25 @@ def generate_launch_description():
         Node(package='eye_perception', executable='object_goal_node', output='screen',
              parameters=[{'goal_object': ParameterValue(LaunchConfiguration('goal_object'),
                                                         value_type=str)}]),
+        Node(package='eye_bringup', executable='field_map_node', output='screen',
+             parameters=[laser, {'tags_file': LaunchConfiguration('tags_file'),
+                                 'arena_width': ParameterValue(LaunchConfiguration('arena_width'),
+                                                               value_type=float),
+                                 'arena_height': ParameterValue(LaunchConfiguration('arena_height'),
+                                                                value_type=float),
+                                 'output_dir': ParameterValue(LaunchConfiguration('field_map_dir'),
+                                                              value_type=str),
+                                 'margin': ParameterValue(LaunchConfiguration('field_map_margin'),
+                                                          value_type=float),
+                                 'show_camera': ParameterValue(
+                                     LaunchConfiguration('field_map_camera'), value_type=bool),
+                                 'port': ParameterValue(LaunchConfiguration('field_map_port'),
+                                                        value_type=int),
+                                 'host': ParameterValue(LaunchConfiguration('field_map_host'),
+                                                        value_type=str),
+                                 'drive': ParameterValue(LaunchConfiguration('field_map_drive'),
+                                                         value_type=bool)}],
+             condition=IfCondition(LaunchConfiguration('field_map'))),
         Node(package='rviz2', executable='rviz2', arguments=['-d', rviz_config], output='screen',
              condition=IfCondition(LaunchConfiguration('rviz'))),
     ])

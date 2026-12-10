@@ -29,7 +29,7 @@ import numpy as np  # noqa: E402
 from recording import Recording  # noqa: E402
 
 TOPICS = ('/odom', '/scan', '/eye/robot_fix', '/eye/obstacle_grid', '/cmd_vel', '/goal',
-          '/sim/ground_truth', '/state', '/lidar_map')
+          '/sim/ground_truth', '/state', '/lidar_map', '/eye/camera_pose')
 
 
 def yaw(q):
@@ -87,6 +87,9 @@ def convert_messages(messages, source='bag'):
         elif topic == '/sim/ground_truth':
             p = msg.pose.pose
             rec.add('truth', t, pose=(p.position.x, p.position.y, yaw(p.orientation)))
+        elif topic == '/eye/camera_pose':
+            p = msg.pose.position
+            rec.add('camera', t, pose=(p.x, p.y, yaw(msg.pose.orientation)))   # body x is the view
         elif topic == '/state':
             p = msg.pose.pose
             rec.add('state', t, stamp=capture,
@@ -141,7 +144,7 @@ def main():
     rec.save(args.out)
     print(f"{args.out}: " + ', '.join(f'{rec.count(s)} {s}' for s in
                                       ('odom', 'scan', 'fix', 'grid', 'cmd', 'goal', 'state',
-                                       'lidar_map', 'truth')))
+                                       'lidar_map', 'truth', 'camera')))
 
 
 if __name__ == '__main__':

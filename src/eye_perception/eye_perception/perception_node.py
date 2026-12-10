@@ -20,7 +20,8 @@ z up), the same as the simulator, not the OpenCV optical frame.
 
 Parameters
   tags_file            path to tags.yaml (required)
-  camera_pose_max_age  s; keep using the last camera pose this long with no anchor in view
+  camera_pose_max_age  s; keep using the last camera pose this long with no anchor in view.
+                       0 (the default): keep it until an anchor is seen again
   max_tilt_deg         reject robot solves tipped further than this (mirror-pose guard)
   max_camera_roll_deg  reject anchor solves that roll the camera further than this (same guard)
   pixel_noise          px, heading_noise_deg: noise floors for the pose fit
@@ -71,7 +72,7 @@ class PerceptionNode(Node):
         self.head_yaw = None
         self.pipeline = TagPipeline(
             cfg, robot_tags, anchor_tags,
-            camera_pose_max_age=self.declare_parameter('camera_pose_max_age', 1.0).value,
+            camera_pose_max_age=self.declare_parameter('camera_pose_max_age', 0.0).value,
             max_tilt=math.radians(self.declare_parameter('max_tilt_deg', 20.0).value),
             pixel_noise=self.declare_parameter('pixel_noise', 1.5).value,
             heading_noise=math.radians(self.declare_parameter('heading_noise_deg', 2.0).value),
@@ -153,7 +154,8 @@ class PerceptionNode(Node):
             self.publish_fix(msg.header.stamp, result.fix)
         if result.stale_camera:
             self.get_logger().warn('robot tags in view but no recent camera pose: no anchor tag '
-                                   'seen for camera_pose_max_age', throttle_duration_sec=5.0)
+                                   'seen yet, or not for camera_pose_max_age',
+                                   throttle_duration_sec=5.0)
         if result.unknown:
             self.get_logger().warn(f'tags not in tags.yaml: {sorted(result.unknown)}',
                                    throttle_duration_sec=10.0)

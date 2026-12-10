@@ -100,14 +100,15 @@ class LidarMap:
     """Log-odds occupancy from LiDAR scans, on the same cells as the eye's grid.
 
     0 is unknown. Each scan lowers the cells its beams pass through and raises the cell each
-    beam ends in, and fades everything a little (DECAY). The LiDAR resolves what the eye
+    beam ends in, and fades everything a little (`decay`, DECAY by default). The LiDAR resolves what the eye
     cannot: boxes behind other boxes (SPEC 6.8, mapping).
     """
 
-    def __init__(self, shape, resolution, origin=(0.0, 0.0)):
+    def __init__(self, shape, resolution, origin=(0.0, 0.0), decay=DECAY):
         self.shape = tuple(shape)
         self.resolution = resolution
         self.origin = tuple(origin)
+        self.decay = decay                       # 1.0: nothing is forgotten (a picture of the room)
         self.logodds = np.zeros(self.shape)
         ny, nx = self.shape
         self._x, self._y = np.meshgrid(origin[0] + (np.arange(nx) + 0.5) * resolution,
@@ -150,7 +151,7 @@ class LidarMap:
         ny, nx = self.shape
         inside = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
         delta[iy[inside], ix[inside]] = HIT          # once per scan, however many beams end here
-        self.logodds = np.clip(self.logodds * DECAY + delta, -CLAMP, CLAMP)
+        self.logodds = np.clip(self.logodds * self.decay + delta, -CLAMP, CLAMP)
 
     def occupied(self):
         return self.logodds > OCCUPIED_ABOVE

@@ -72,6 +72,132 @@ ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 head_tracker:=t
 (`192.168.5.2` is how Colima containers reach the Mac, through the SSH tunnels. On Linux with ROS
 installed, use Reachy's address instead.)
 
+## Field map (a live page of what the robots know)
+
+`field_map:=true` on `robot.launch.py` starts `field_map_node`. It draws the LiDAR map (built at the
+EKF pose, so with poses from Reachy's camera), what Reachy sees, the objects YOLO detected with their
+names and coordinates, the robot, its trails and the plan, and serves them as a web page with
+Reachy's camera picture and a search box. It works with `autonomy:=false` too.
+
+```bash
+ros2 launch eye_bringup robot.launch.py ... field_map:=true field_map_host:=0.0.0.0
+```
+
+(plus your usual arguments). Then open `http://127.0.0.1:8770/` in a browser on the laptop.
+
+- **In Docker** the page is only reachable from the host if the container was started with the port
+  published: add `-p 127.0.0.1:8770:8770` to the `docker run` line in [setup.md](setup.md), and launch
+  with `field_map_host:=0.0.0.0` as above (inside a container `127.0.0.1` is the container itself).
+  Outside Docker leave `field_map_host` at its default `127.0.0.1`, so only this computer can open the
+  page. The page has no password: with `0.0.0.0` on a machine that is not behind Docker's port
+  publishing, anyone on the network can see the camera picture, and with `field_map_drive:=true`
+  they can also drive the robot. Open the page by IP address or `localhost`: the server refuses
+  other host names (this blocks DNS rebinding).
+- **Search**: type a name (`bottle`) and press Locate. Every detected object whose name contains the
+  text is ringed on the map and listed with its `world` coordinates. Locate never moves the robot.
+- **Detected objects** come from `/eye/objects` (labelled; needs `yolo_model:=<weights file>` on the
+  launch, `ros2 launch eye_bringup robot.launch.py --show-args` lists the other `yolo_*` arguments).
+  They disappear from the map 3 s after the last message.
+- **Drive to it** is hidden unless you add `field_map_drive:=true`. It publishes the typed name on
+  `/eye/goal_object`, which `object_goal_node` turns into a `/goal`: **the robot drives** if the
+  controller is running. Stop publishes an empty name, which cancels that goal. The line under the
+  search box is `/eye/goal_status`.
+- `field_map_port` (default `8770`) changes the port; `0` turns the page off. If the port is taken the
+  node says so and carries on without the page.
+
+The same picture is still written to `<field_map_dir>/map.png` twice a second, with a bare viewer
+`index.html` next to it, for when publishing a port is not possible: give a folder inside the repo
+mount (`field_map_dir:=/ws/field_map` in the Windows recipe, `/repo/field_map` in the Mac/Colima
+recipe in [how_to_connect_to_reachy_robot.md](../how_to_connect_to_reachy_robot.md)) and open
+`field_map/index.html` on the host. The folder is git-ignored.
+
+Two more arguments. `field_map_margin` (default `1.5`) is the room shown round the arena, in m:
+the camera can stand up to 1.4 m outside the arena edge, and it is drawn at the picture's edge,
+labelled "Reachy (off map)", if it is further out than the margin. `field_map_camera:=true` also
+puts a thumbnail of `/image_raw` into `map.png` (the web page shows the camera either way). Layers
+and colours are in [simulator.md](simulator.md#field-map); `tools/draw_field_map.py` draws the same
+picture from a recording, and `tools/field_map_demo.py` serves the page from the simulator with no
+ROS at all.
+
+**Not tested on the real robots yet.** Tested on 2026-12-09 in a ROS Humble container with
+`sim.launch.py scenario:=search auto_goal:=false field_map_drive:=true` and the port published: the
+page, map, object list, Locate, Drive to it (the simulated robot drove to the bottle), the goal
+status line, and the camera picture from a stand-in `/image_raw` publisher. Never tried: real YOLO
+detections, Reachy's real camera stream, and Drive to it with the real TurtleBot.
+Things to check on the first run with the robots: that the page opens through the published port
+and the camera picture is live, that detected objects sit where the real objects are, that the LiDAR walls line up with the taped arena (a wrong `laser_x`,
+`laser_y` or `laser_yaw` shows as doubled or smeared walls), and that the view wedge points where
+the camera really looks.
+
+## Field map beside a stack that is already running
+
+Reachy's camera bridge (`reachy_bridge/bridge.py`, port 8106) serves one client at a time. A second
+`robot.launch.py` with `reachy_host:=...` would take the camera away from the stack that is driving.
+So when a stack is already running in a container (for example a self-driving test started from
+`main`, without the field map), don't launch a second one: attach the page to it.
+
+```bash
+bash tools/field_map/attach.sh <ros-container>      # then open http://127.0.0.1:8770/
+bash tools/field_map/attach.sh stop                 # when done
+```
+
+Run it from a checkout that has the field map. It mounts that checkout read-only and builds it
+inside the new container, which takes about a minute.
+
+It starts two containers. `eye-fieldmap-dash` joins `<ros-container>`'s network and ROS domain and
+runs only `field_map_node`, so it reads the topics that stack already publishes (`/image_raw`,
+`/state`, `/odom`, `/scan`, `/eye/...`, `/plan`, `/goal`). It opens no second connection to Reachy or
+the TurtleBot. Drive is off, so the node creates no publisher: it cannot send a goal or a velocity.
+It talks DDS over loopback UDP only (`tools/field_map/udp_only.xml`): the two containers share a
+network but not `/dev/shm`, and with `ROS_LOCALHOST_ONLY=1` Fast DDS would add shared memory, so the
+script does not set it. A container that shares another's network can't publish ports, hence the
+second container, `eye-fieldmap-fwd`, which forwards `127.0.0.1:8770` to the page.
+
+- **The page stops** when `<ros-container>` is removed or recreated. Run `stop`, then attach again.
+- **Needs Fast DDS** (the Humble default) in the running stack, and the target container needs its
+  own IP address (not host networking).
+- **CPU** for the page is capped at 1.5 cores. In the run below the camera picture refreshed about
+  once a second, while pose and objects stayed under 0.3 s old.
+- **Objects** appear only if the running stack has the object detector (YOLO) installed.
+
+Tested on 2026-12-09 on Windows with Docker Desktop, attached to a stack driving the real TurtleBot
+with Reachy's camera: the camera picture, robot pose, camera pose, LiDAR map, goal, plan and two
+detected bottles all showed, and the Drive route answered 404. **Not tested** on macOS/Colima, or on
+Linux with a host-network container.
+
+## What the 2026-12-09 live run taught us
+
+- **Watching without driving.** To see the TurtleBot's LiDAR and odometry on the page with no way to
+  move it, run the base-station Zenoh bridge with `tools/zenoh/listen_only.json5` instead of the
+  normal config, and launch with `autonomy:=false field_map:=true` and no `reachy_host`. Worked
+  2026-12-09: `/scan` about 10 Hz, `/odom` about 20 Hz, and no `/cmd_vel` topic existed in the
+  container.
+- **No camera fix, no LiDAR layer.** `ekf_node` publishes `/state` only after the first camera fix of
+  the TurtleBot's tag. Without Reachy (or before the tag is seen) the page shows no robot and no LiDAR
+  map, even though `/scan` and `/odom` arrive. That is expected, not a broken link.
+- **No floor tag in view meant no objects.** `perception_node` runs the object detector only while
+  it has a camera pose, and it used to drop the pose 1 s after the last anchor
+  (`camera_pose_max_age`). When the TurtleBot parked on the floor tag and a person stood in front of
+  it, the page went to "No objects detected" and "Reachy sees from ... 185 s ago", although the
+  detector had found two bottles a minute earlier. The default is now `camera_pose_max_age:=0.0`:
+  keep the last pose until an anchor is seen again (a positive value is still a limit in seconds).
+  With the head tracker the kept pose follows the head yaw only if `reachy_pivot` is set. If Reachy
+  itself is moved, show it an anchor again. Tested in the unit tests only, not yet on the robots;
+  a stack started from an older checkout needs `camera_pose_max_age:=100000` for the same effect.
+- **One viewer on Reachy's camera.** The bridge serves one client, so don't start a second stack to
+  get a page: see [the section above](#field-map-beside-a-stack-that-is-already-running).
+- **The Docker Desktop clock on Windows can drift.** On this laptop (Docker Desktop on WSL 2, VM clock
+  source `tsc`) the container clock ran about 2.5 % slow and was stepped forward 0.6-1.3 s every
+  15-30 s. Effects seen: `reachy_bridge_node` dropped about 57 % of camera frames (it drops frames
+  whose age is outside -0.1..1.0 s), and `ekf_node` published no `/state` because odometry looked
+  stamped in the future (`future_stamp_tolerance` is 0.05 s). Restarting Docker Desktop did not fix
+  it. The driving run that day went ahead with `future_stamp_tolerance` raised to 2 s on the EKF and
+  the controller. Check for it with `cat /sys/devices/system/clocksource/clocksource0/current_clocksource`
+  inside any container. A proper fix (another clock source) has not been tried.
+- **The TurtleBot's Zenoh bridge does not come back after a power cycle.** Start it again as in
+  [What was fixed on 2026-12-05](#what-was-fixed-on-2026-12-05-so-you-dont-hit-it-again), step 1
+  (`ember_bridge.sh`; also [setup.md](setup.md#turtlebot-link-its-ros-driver-to-the-base-station-zenoh)).
+
 ## Head tracker vs tag-follow: which is which
 
 - **`head_tracker_node` (McLaren's, workstream C)** points the head at where the robot is in the
