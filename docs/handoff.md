@@ -127,6 +127,75 @@ and the camera picture is live, that detected objects sit where the real objects
 `laser_y` or `laser_yaw` shows as doubled or smeared walls), and that the view wedge points where
 the camera really looks.
 
+## Field map beside a stack that is already running
+
+Reachy's camera bridge (`reachy_bridge/bridge.py`, port 8106) serves one client at a time. A second
+`robot.launch.py` with `reachy_host:=...` would take the camera away from the stack that is driving.
+So when a stack is already running in a container (for example a self-driving test started from
+`main`, without the field map), don't launch a second one: attach the page to it.
+
+```bash
+bash tools/field_map/attach.sh <ros-container>      # then open http://127.0.0.1:8770/
+bash tools/field_map/attach.sh stop                 # when done
+```
+
+Run it from a checkout that has the field map. It mounts that checkout read-only and builds it
+inside the new container, which takes about a minute.
+
+It starts two containers. `eye-fieldmap-dash` joins `<ros-container>`'s network and ROS domain and
+runs only `field_map_node`, so it reads the topics that stack already publishes (`/image_raw`,
+`/state`, `/odom`, `/scan`, `/eye/...`, `/plan`, `/goal`). It opens no second connection to Reachy or
+the TurtleBot. Drive is off, so the node creates no publisher: it cannot send a goal or a velocity.
+It talks DDS over loopback UDP only (`tools/field_map/udp_only.xml`): the two containers share a
+network but not `/dev/shm`, and with `ROS_LOCALHOST_ONLY=1` Fast DDS would add shared memory, so the
+script does not set it. A container that shares another's network can't publish ports, hence the
+second container, `eye-fieldmap-fwd`, which forwards `127.0.0.1:8770` to the page.
+
+- **The page stops** when `<ros-container>` is removed or recreated. Run `stop`, then attach again.
+- **Needs Fast DDS** (the Humble default) in the running stack, and the target container needs its
+  own IP address (not host networking).
+- **CPU** for the page is capped at 1.5 cores. In the run below the camera picture refreshed about
+  once a second, while pose and objects stayed under 0.3 s old.
+- **Objects** appear only if the running stack has the object detector (YOLO) installed.
+
+Tested on 2026-12-09 on Windows with Docker Desktop, attached to a stack driving the real TurtleBot
+with Reachy's camera: the camera picture, robot pose, camera pose, LiDAR map, goal, plan and two
+detected bottles all showed, and the Drive route answered 404. **Not tested** on macOS/Colima, or on
+Linux with a host-network container.
+
+## What the 2026-12-09 live run taught us
+
+- **Watching without driving.** To see the TurtleBot's LiDAR and odometry on the page with no way to
+  move it, run the base-station Zenoh bridge with `tools/zenoh/listen_only.json5` instead of the
+  normal config, and launch with `autonomy:=false field_map:=true` and no `reachy_host`. Worked
+  2026-12-09: `/scan` about 10 Hz, `/odom` about 20 Hz, and no `/cmd_vel` topic existed in the
+  container.
+- **No camera fix, no LiDAR layer.** `ekf_node` publishes `/state` only after the first camera fix of
+  the TurtleBot's tag. Without Reachy (or before the tag is seen) the page shows no robot and no LiDAR
+  map, even though `/scan` and `/odom` arrive. That is expected, not a broken link.
+- **No floor tag in view meant no objects.** `perception_node` runs the object detector only while
+  it has a camera pose, and it used to drop the pose 1 s after the last anchor
+  (`camera_pose_max_age`). When the TurtleBot parked on the floor tag and a person stood in front of
+  it, the page went to "No objects detected" and "Reachy sees from ... 185 s ago", although the
+  detector had found two bottles a minute earlier. The default is now `camera_pose_max_age:=0.0`:
+  keep the last pose until an anchor is seen again (a positive value is still a limit in seconds).
+  With the head tracker the kept pose follows the head yaw only if `reachy_pivot` is set. If Reachy
+  itself is moved, show it an anchor again. Tested in the unit tests only, not yet on the robots;
+  a stack started from an older checkout needs `camera_pose_max_age:=100000` for the same effect.
+- **One viewer on Reachy's camera.** The bridge serves one client, so don't start a second stack to
+  get a page: see [the section above](#field-map-beside-a-stack-that-is-already-running).
+- **The Docker Desktop clock on Windows can drift.** On this laptop (Docker Desktop on WSL 2, VM clock
+  source `tsc`) the container clock ran about 2.5 % slow and was stepped forward 0.6-1.3 s every
+  15-30 s. Effects seen: `reachy_bridge_node` dropped about 57 % of camera frames (it drops frames
+  whose age is outside -0.1..1.0 s), and `ekf_node` published no `/state` because odometry looked
+  stamped in the future (`future_stamp_tolerance` is 0.05 s). Restarting Docker Desktop did not fix
+  it. The driving run that day went ahead with `future_stamp_tolerance` raised to 2 s on the EKF and
+  the controller. Check for it with `cat /sys/devices/system/clocksource/clocksource0/current_clocksource`
+  inside any container. A proper fix (another clock source) has not been tried.
+- **The TurtleBot's Zenoh bridge does not come back after a power cycle.** Start it again as in
+  [What was fixed on 2026-12-05](#what-was-fixed-on-2026-12-05-so-you-dont-hit-it-again), step 1
+  (`ember_bridge.sh`; also [setup.md](setup.md#turtlebot-link-its-ros-driver-to-the-base-station-zenoh)).
+
 ## Head tracker vs tag-follow: which is which
 
 - **`head_tracker_node` (McLaren's, workstream C)** points the head at where the robot is in the

@@ -1,0 +1,17 @@
+// Receive-only Zenoh bridge for a base station that must never drive the robot. It only
+// RECEIVES /scan, /odom, /tf, /tf_static and /battery_state from the TurtleBot's bridge. No
+// publishers are allowed, so /cmd_vel can never leave this computer.
+// Use it like base_station.json5, with this file in its place:
+//   docker run ... -v "$PWD/tools/zenoh/listen_only.json5:/listen_only.json5:ro" \
+//     eclipse/zenoh-bridge-ros2dds:1.10.2 -c /listen_only.json5 -e tcp/<robot-ip>:7447
+{
+  mode: "client",
+  scouting: { multicast: { enabled: false } },
+  plugins: {
+    ros2dds: {
+      allow: {
+        subscribers: ["/scan", "/odom", "/tf", "/tf_static", "/battery_state"],
+      },
+    },
+  },
+}

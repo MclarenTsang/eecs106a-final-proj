@@ -17,6 +17,7 @@ venv/
 rosbag2_*/
 runs/
 field_map/
+!tools/field_map/
 *.png
 !docs/img/*.png
 
