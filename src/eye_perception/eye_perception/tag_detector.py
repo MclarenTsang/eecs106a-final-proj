@@ -15,6 +15,8 @@ centre of the black square.
 import cv2
 import numpy as np
 
+from eye_perception import planar_pnp
+
 # Subpixel corner refinement: worth ~2x in pose accuracy on small tags.
 _REFINE = getattr(cv2.aruco, 'CORNER_REFINE_SUBPIX', 1)
 
@@ -87,8 +89,11 @@ def object_points(size):
     return np.array([[-h, h, 0.0], [h, h, 0.0], [h, -h, 0.0], [-h, -h, 0.0]])
 
 
-def tag_poses(corners, size, K, dist=None):
+def tag_poses(corners, size, K, dist=None, solver='opencv'):
     """Every plausible T_cam_tag for one tag, best first, as a list of (T, reprojection_error_px).
+
+    solver='numpy' uses planar_pnp instead: the same contract, built from the homography and
+    Gauss-Newton with no OpenCV, and the same answers on every OpenCV version.
 
     A square tag has two poses that project to almost the same corners (the planar PnP
     ambiguity). Both IPPE solutions come back, plus SOLVEPNP_ITERATIVE as a backstop,
@@ -102,6 +107,10 @@ def tag_poses(corners, size, K, dist=None):
     size     edge length of the black square in metres
     K        3x3 camera matrix; dist the distortion from /camera_info (None or empty = none)
     """
+    if solver == 'numpy':
+        return planar_pnp.tag_poses(corners, size, K, dist)
+    if solver != 'opencv':
+        raise ValueError(f"solver must be 'opencv' or 'numpy', not {solver!r}")
     obj = object_points(size)
     img = np.asarray(corners, dtype=float).reshape(4, 1, 2)
     K = np.asarray(K, dtype=float)
@@ -136,7 +145,7 @@ def tag_poses(corners, size, K, dist=None):
     return out
 
 
-def tag_pose(corners, size, K, dist=None):
+def tag_pose(corners, size, K, dist=None, solver='opencv'):
     """The best T_cam_tag (4x4) for one tag, or None if every solve failed."""
-    poses = tag_poses(corners, size, K, dist)
+    poses = tag_poses(corners, size, K, dist, solver)
     return poses[0][0] if poses else None
