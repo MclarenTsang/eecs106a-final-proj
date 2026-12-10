@@ -201,6 +201,32 @@ def mark(marks, grid, points):
     return marks
 
 
+def fill_polygon(grid, polygon):
+    """Boolean mask of the cells a floor polygon covers: centre inside it, or holding a corner.
+
+    `polygon` is a sequence of (x, y) vertices in W, in order, either winding. The corner cells
+    make sure an object smaller than one cell still blocks something. An empty or degenerate
+    polygon gives an empty mask.
+    """
+    mask = np.zeros(grid.data.shape, dtype=bool)
+    pts = np.asarray(polygon, dtype=float).reshape(-1, 2)
+    if len(pts) < 3 or not np.isfinite(pts).all():
+        return mask
+    ny, nx = mask.shape
+    xs = grid.origin[0] + (np.arange(nx) + 0.5) * grid.resolution
+    ys = grid.origin[1] + (np.arange(ny) + 0.5) * grid.resolution
+    X, Y = np.meshgrid(xs, ys)
+    inside = np.zeros_like(mask)
+    for (x1, y1), (x2, y2) in zip(pts, np.roll(pts, -1, axis=0)):
+        if y1 == y2:
+            continue
+        crosses = (y1 > Y) != (y2 > Y)                 # even-odd rule, ray towards +x
+        x_at = x1 + (Y - y1) * (x2 - x1) / (y2 - y1)
+        inside ^= crosses & (X < x_at)
+    mask |= inside
+    return mark(mask, grid, pts)
+
+
 def unknown_cells(grid, lidar=None):
     unknown = grid.data == UNKNOWN
     return unknown if lidar is None else unknown & ~lidar.free()

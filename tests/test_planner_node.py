@@ -279,3 +279,51 @@ def test_plan_goal_matches_path_stamp_and_invalid_click_revokes_it(node):
     assert node.goal is None and not node.pubs['/plan'].last.poses
     node.on_goal(fake_ros.goal(*GOAL))
     assert node.goal == GOAL and node.pubs['/plan'].last.poses
+
+
+# The mission's object: /eye/target_footprint -------------------------------------------------
+
+OBJECT = [(1.45, 0.95), (1.55, 0.95), (1.55, 1.05), (1.45, 1.05)]     # a 10 cm shoe on the route
+
+
+def costmap_array(node):
+    return np.array(node.pubs['/costmap'].last.data).reshape(free_floor().shape)
+
+
+def test_target_footprint_is_blocked_and_the_route_goes_around_it(node):
+    start(node)
+    node.subs['/eye/target_footprint'](fake_ros.stamped(fake_ros.polygon(OBJECT), 5.0))
+    ix, iy = int(1.5 / RES), int(1.0 / RES)
+    assert costmap_array(node)[iy, ix] == 100
+    stamp = node.pubs['/costmap'].last.header.stamp
+    assert (stamp.sec, stamp.nanosec) == (5, 0)            # the mission can tell it is in
+    pts = plan_points(node.pubs['/plan'].last)
+    assert np.allclose(pts[-1], GOAL)
+    clearance = np.min(np.hypot(pts[:, 0] - 1.5, pts[:, 1] - 1.0))
+    assert clearance >= 0.05 + node.robot_radius + node.margin - RES
+    # The eye's next grid still calls the shoe free floor: it stays blocked.
+    node.subs['/eye/obstacle_grid'](fake_ros.grid(free_floor(), RES))
+    assert costmap_array(node)[iy, ix] == 100
+
+
+def test_empty_footprint_clears_the_object(node):
+    start(node)
+    node.subs['/eye/target_footprint'](fake_ros.polygon(OBJECT))
+    node.subs['/eye/target_footprint'](fake_ros.polygon([]))
+    assert costmap_array(node)[int(1.0 / RES), int(1.5 / RES)] == 0
+
+
+def test_footprint_in_another_frame_is_ignored(node):
+    start(node)
+    node.subs['/eye/target_footprint'](fake_ros.polygon(OBJECT, frame='odom'))
+    assert node.target is None
+    assert costmap_array(node)[int(1.0 / RES), int(1.5 / RES)] == 0
+
+
+def test_footprint_before_the_first_grid_is_kept(node):
+    node.subs['/state'](fake_ros.odometry(*START, 0.0))
+    node.subs['/eye/target_footprint'](fake_ros.polygon(OBJECT))
+    assert '/costmap' not in node.pubs or node.pubs['/costmap'].last is None
+    node.subs['/goal'](fake_ros.goal(*GOAL))
+    node.subs['/eye/obstacle_grid'](fake_ros.grid(free_floor(), RES))
+    assert costmap_array(node)[int(1.0 / RES), int(1.5 / RES)] == 100

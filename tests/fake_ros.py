@@ -56,6 +56,16 @@ class PoseStamped(Msg):
         super().__init__(header=_header(), pose=Pose())
 
 
+class Point32(Msg):
+    def __init__(self, x=0.0, y=0.0, z=0.0):
+        super().__init__(x=x, y=y, z=z)
+
+
+class PolygonStamped(Msg):
+    def __init__(self):
+        super().__init__(header=_header(), polygon=Msg(points=[]))
+
+
 class PoseArray(Msg):
     def __init__(self):
         super().__init__(header=_header(), poses=[])
@@ -224,7 +234,8 @@ def _modules(params):
         'rclpy.signals': Msg(SignalHandlerOptions=Msg(NO='no')),
         'rclpy.executors': Msg(ExternalShutdownException=type('ExternalShutdown', (Exception,), {})),
         'geometry_msgs': types.ModuleType('geometry_msgs'),
-        'geometry_msgs.msg': Msg(Pose=Pose, PoseArray=PoseArray, PoseStamped=PoseStamped,
+        'geometry_msgs.msg': Msg(Point32=Point32, PolygonStamped=PolygonStamped,
+                                 Pose=Pose, PoseArray=PoseArray, PoseStamped=PoseStamped,
                                  PoseWithCovarianceStamped=PoseWithCovarianceStamped, Twist=Twist,
                                  TransformStamped=TransformStamped, Vector3Stamped=Vector3Stamped),
         'nav_msgs': types.ModuleType('nav_msgs'),
@@ -316,6 +327,13 @@ def stamped(msg, seconds):
     """Set a message's header stamp, in seconds. Returns the message."""
     msg.header.stamp.sec = int(seconds)
     msg.header.stamp.nanosec = int(round((seconds - int(seconds)) * 1e9))
+    return msg
+
+
+def polygon(points, frame='world'):
+    msg = PolygonStamped()
+    msg.header.frame_id = frame
+    msg.polygon.points = [Point32(x, y) for x, y in points]
     return msg
 
 

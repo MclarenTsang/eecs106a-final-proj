@@ -8,11 +8,18 @@ Subscribes   /eye/obstacle_grid (OccupancyGrid in `world`)   what the eye sees
                                                              for the rest of the run, replan
              /scan (LaserScan)                               LiDAR rays, traced at the scan's
                                                              timestamp into a LidarMap
+             /eye/target_footprint (PolygonStamped in `world`)  the floor outline of the object
+                                                             the mission is driving to. Blocked
+                                                             like an obstacle (the LiDAR cannot
+                                                             see a low one) until the next
+                                                             footprint; an empty one clears it.
 Publishes    /plan (Path)        a new path whenever the goal changes or the old path is blocked
                                  within 1 m ahead of the robot, or on two cost updates in a row
                                  (astar.replan_due).
                                  An empty path means "no route": the controller stops.
-             /costmap            what the planner is planning on, for RViz
+             /costmap            what the planner is planning on, for RViz. Right after a
+                                 footprint it is stamped with the footprint's stamp, so the
+                                 mission knows the object is in it before choosing its goal.
              /lidar_map          the LiDAR layer as occupancy probability, after each scan is added
                                  (ekf_node matches the next scan against it)
 """
@@ -22,7 +29,7 @@ from collections import deque
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import PoseArray, PoseStamped
+from geometry_msgs.msg import PolygonStamped, PoseArray, PoseStamped
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -35,6 +42,7 @@ from eye_planning.costmap import (
     LidarMap,
     PoseHistory,
     build_cost,
+    fill_polygon,
     laser_pose,
     mark,
     remember,
@@ -64,6 +72,7 @@ class PlannerNode(Node):
         self.unknown = None
         self.frontier_changed = False
         self.memory = self.grid = self.blocked = self.cost = self.marks = None
+        self.target = None                   # the mission's object outline, [(x, y)] in W
         self.lidar = self.last_grid = None
         self.xy = self.goal = self.cells = self.points = None
         self.strikes = 0
@@ -81,6 +90,7 @@ class PlannerNode(Node):
         self.create_subscription(PoseStamped, '/goal', self.on_goal, 10)
         self.create_subscription(PoseArray, '/replan_request', self.on_replan_request, 10)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+        self.create_subscription(PolygonStamped, '/eye/target_footprint', self.on_target, 10)
 
     def on_state(self, msg):
         first = self.xy is None
@@ -156,15 +166,33 @@ class PlannerNode(Node):
             self.publish_lidar_map(msg.header.stamp)
             self.update_costmap()
 
-    def update_costmap(self):
+    def on_target(self, msg):
+        """The mission's object: block its outline, then republish the costmap with its stamp."""
+        if msg.header.frame_id not in ('', self.frame):
+            self.get_logger().warn(f'ignored a target footprint in {msg.header.frame_id!r}',
+                                   throttle_duration_sec=2.0)
+            return
+        points = [(p.x, p.y) for p in msg.polygon.points]
+        self.target = points if len(points) >= 3 else None
+        if self.grid is not None:
+            self.update_costmap(stamp=msg.header.stamp)
+
+    def extra(self):
+        """Cells blocked on top of the eye's grid: stuck marks and the mission's object."""
+        if self.target is None:
+            return self.marks
+        target = fill_polygon(self.grid, self.target)
+        return target if self.marks is None else self.marks | target
+
+    def update_costmap(self, stamp=None):
         previous_blocked = self.blocked
         self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
-                                             self.k, self.lam, extra=self.marks, lidar=self.lidar)
+                                             self.k, self.lam, extra=self.extra(), lidar=self.lidar)
         unknown = unknown_cells(self.grid, self.lidar) if self.require_clearance else None
         observed_changed = self.require_clearance and not np.array_equal(self.unknown, unknown)
         self.frontier_changed |= observed_changed
         self.unknown = unknown
-        self.publish_costmap(self.last_grid)
+        self.publish_costmap(self.last_grid, stamp)
         if self.cells is None:
             if (monotonic() >= self.retry_no_path_at or observed_changed or
                     not np.array_equal(previous_blocked, self.blocked)):
@@ -189,7 +217,7 @@ class PlannerNode(Node):
         if points:
             self.marks = mark(self.marks, self.grid, points)
             self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
-                                                 self.k, self.lam, extra=self.marks,
+                                                 self.k, self.lam, extra=self.extra(),
                                                  lidar=self.lidar)
         self.replan(f'controller stuck, {len(points)} LiDAR points marked')
 
@@ -236,12 +264,15 @@ class PlannerNode(Node):
         msg.data = self.lidar.percent().ravel().tolist()
         self.lidar_map_pub.publish(msg)
 
-    def publish_costmap(self, source):
+    def publish_costmap(self, source, stamp=None):
         out = np.clip((self.cost - 1.0) * 20.0, 0, 99).astype(np.int8)
         out[unknown_cells(self.grid, self.lidar)] = -1
         out[self.blocked] = 100
         msg = OccupancyGrid()
         msg.header = source.header
+        if stamp is not None:
+            msg.header = type(source.header)()
+            msg.header.frame_id, msg.header.stamp = source.header.frame_id, stamp
         msg.info = source.info
         msg.data = out.ravel().tolist()
         self.costmap_pub.publish(msg)
