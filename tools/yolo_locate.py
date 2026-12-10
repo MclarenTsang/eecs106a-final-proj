@@ -91,6 +91,7 @@ class FrameLocalizer:
         use_arena_bounds: bool = False,
         arena: Tuple[float, float] = (3.0, 2.0),
         origin_tag: Optional[int] = 0,
+        pnp: str = 'opencv',
     ):
         cam = load_camera_yaml(camera_yaml)
         self.K = cam['K']
@@ -100,7 +101,8 @@ class FrameLocalizer:
         self.pipeline = None
         if tags_yaml and os.path.isfile(tags_yaml):
             cfg, robot_tags, anchor_tags, _ = load_tags(tags_yaml)
-            self.pipeline = TagPipeline(cfg, robot_tags, anchor_tags)
+            self.pipeline = TagPipeline(cfg, robot_tags, anchor_tags, solver=pnp)
+        self.pnp = pnp
         self.camera_height = float(camera_height)
         self.camera_pitch_deg = float(camera_pitch_deg)
         self.mount_cam = (camera_from_mount(self.camera_height, self.camera_pitch_deg)
@@ -177,7 +179,7 @@ class FrameLocalizer:
                           f'pitch={self.camera_pitch_deg:.1f}deg | [ / ] to tune)')
         elif pose_source == 'anchor_tags' and T_world_cam is not None:
             cx, cy, cz = (float(v) for v in T_world_cam[:3, 3])
-            pose_label = f'anchor_tags | Reachy=({cx:.2f}, {cy:.2f}, h={cz:.2f}m)'
+            pose_label = f'anchor_tags ({self.pnp} PnP) | Reachy=({cx:.2f}, {cy:.2f}, h={cz:.2f}m)'
         else:
             pose_label = pose_source
         header = [f'pose: {pose_label} | obstacles: {len(obstacles)}']
@@ -472,6 +474,8 @@ def main(argv: Optional[Sequence[str]] = None):
     ap.add_argument('--arena', type=float, nargs=2, default=(3.0, 2.0), metavar=('W', 'H'))
     ap.add_argument('--origin-tag', type=int, default=0,
                     help='anchor tag whose centre is printed as (0, 0) (default: 0; -1 = raw world frame)')
+    ap.add_argument('--pnp', choices=('opencv', 'numpy'), default='opencv',
+                    help='tag pose solver: OpenCV solvePnP or the numpy planar_pnp (default: opencv)')
     ap.add_argument('--annotate', help='folder to write annotated output images')
     ap.add_argument('--csv', help='write per-obstacle coordinates & distances to CSV')
     args = ap.parse_args(argv)
@@ -496,7 +500,9 @@ def main(argv: Optional[Sequence[str]] = None):
         use_arena_bounds=args.clip_arena,
         arena=tuple(args.arena),
         origin_tag=None if args.origin_tag < 0 else args.origin_tag,
+        pnp=args.pnp,
     )
+    print(f'tag pose solver: {args.pnp}')
     if args.origin_tag >= 0 and localizer.origin_tag is None:
         print(f'warning: tag {args.origin_tag} is not an anchor in {args.tags}; '
               'printing raw world coordinates')

@@ -126,8 +126,10 @@ class TagPipeline:
 
     def __init__(self, cfg, robot_tags, anchor_tags, camera_pose_max_age=1.0,
                  max_tilt=math.radians(20.0), pixel_noise=1.5, heading_noise=math.radians(2.0),
-                 max_camera_roll=math.radians(45.0), moving_camera=False, pan_pivot=None):
+                 max_camera_roll=math.radians(45.0), moving_camera=False, pan_pivot=None,
+                 solver='opencv'):
         self.cfg = cfg
+        self.solver = solver            # tag pose solver: 'opencv' or 'numpy' (planar_pnp)
         self.robot_tags = robot_tags
         self.anchor_tags = anchor_tags
         self.robot_size = float(cfg['robot_tag_size'])
@@ -173,7 +175,7 @@ class TagPipeline:
 
         anchors = []
         for i in found.keys() & self.anchor_tags.keys():
-            cands = [T for T, _ in tag_poses(found[i], self.anchor_size, K, dist)]
+            cands = [T for T, _ in tag_poses(found[i], self.anchor_size, K, dist, self.solver)]
             if cands:
                 anchors.append((cands, self.anchor_tags[i], area_px(found[i])))
         T_world_cam = camera_from_anchors(anchors, self.max_camera_roll)
@@ -184,7 +186,7 @@ class TagPipeline:
 
         cam = self.camera_pose(stamp, head_yaw)
         for i in found.keys() & self.box_tags.keys():
-            T = tag_pose(found[i], self.box_size, K, dist)
+            T = tag_pose(found[i], self.box_size, K, dist, self.solver)
             if T is not None and cam is not None:
                 T_world_box = cam @ T
                 T_world_box[2, 3] -= self.box_tags[i]['height']   # the tag is on the top face
@@ -192,7 +194,7 @@ class TagPipeline:
 
         robots = []
         for i in found.keys() & self.robot_tags.keys():
-            cands = [T for T, _ in tag_poses(found[i], self.robot_sizes[i], K, dist)]
+            cands = [T for T, _ in tag_poses(found[i], self.robot_sizes[i], K, dist, self.solver)]
             if cands:
                 robots.append((i, cands, self.robot_tags[i], area_px(found[i])))
         if not robots:
