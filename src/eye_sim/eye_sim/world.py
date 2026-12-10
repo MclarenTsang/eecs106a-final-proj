@@ -16,6 +16,9 @@ class Box:
     `visible=False` is an obstacle perception misses (no tag in the Floor tier,
     a failed segmentation): the eye neither sees it nor is blocked by it, but
     the robot and the LiDAR still hit it.
+
+    `label` is what the object is called on /eye/objects (for example 'bottle').
+    Empty means an unlabelled obstacle, reported as 'box'.
     """
 
     name: str
@@ -25,6 +28,7 @@ class Box:
     h: float
     height: float = 0.30
     visible: bool = True
+    label: str = ''
 
     @property
     def bounds(self):

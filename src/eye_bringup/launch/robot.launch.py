@@ -42,6 +42,9 @@ def generate_launch_description():
         DeclareLaunchArgument('controller', default_value='pure_pursuit',
                               description='pure_pursuit | feedback_lin'),
         DeclareLaunchArgument('rviz', default_value='false', description='open RViz'),
+        DeclareLaunchArgument('goal_object', default_value='',
+                              description='YOLO class to drive to (for example bottle); empty '
+                                          'waits for one on /eye/goal_object'),
         DeclareLaunchArgument('autonomy', default_value='true',
                               description='start the planner and controller. false for keyboard '
                                           'driving: the controller sends a stop on /cmd_vel every '
@@ -127,6 +130,9 @@ def generate_launch_description():
                                   'v_cruise': ParameterValue(LaunchConfiguration('v_cruise'),
                                                              value_type=float)}],
              condition=IfCondition(LaunchConfiguration('autonomy'))),
+        Node(package='eye_perception', executable='object_goal_node', output='screen',
+             parameters=[{'goal_object': ParameterValue(LaunchConfiguration('goal_object'),
+                                                        value_type=str)}]),
         Node(package='rviz2', executable='rviz2', arguments=['-d', rviz_config], output='screen',
              condition=IfCondition(LaunchConfiguration('rviz'))),
     ])

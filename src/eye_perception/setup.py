@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'perception_node = eye_perception.perception_node:main',
             'tag_follow_node = eye_perception.tag_follow_node:main',
+            'object_goal_node = eye_perception.object_goal_node:main',
         ],
     },
 )
