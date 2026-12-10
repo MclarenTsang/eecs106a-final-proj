@@ -32,10 +32,24 @@ def load_tags(path):
     return cfg, robot, anchors, box_table(cfg)
 
 
+BOX_LABELS = ('name', 'aliases')     # box_tags entries that are words, not lengths
+
+
 def box_table(cfg):
     """The box tags of tags.yaml: {id: {'w', 'h', 'height'}} in metres. Empty if it has none."""
-    return {int(i): {k: float(v) for k, v in b.items()}
+    return {int(i): {k: float(v) for k, v in b.items() if k not in BOX_LABELS}
             for i, b in (cfg.get('box_tags') or {}).items()}
+
+
+def box_names(cfg):
+    """{id: (name, aliases)} for the box tags. A box with no `name` is called "box <id>"."""
+    names = {}
+    for i, b in (cfg.get('box_tags') or {}).items():
+        aliases = b.get('aliases') or ()
+        if isinstance(aliases, str):
+            aliases = (aliases,)
+        names[int(i)] = (str(b.get('name') or f'box {int(i)}'), tuple(str(a) for a in aliases))
+    return names
 
 
 @dataclass

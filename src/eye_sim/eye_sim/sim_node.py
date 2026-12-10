@@ -6,10 +6,13 @@ Subscribes   /cmd_vel (Twist)           drive command
              /eye/head_cmd (Float64)    head pan, used when eye_mode is 'commanded'
              /clicked_point             RViz "Publish Point": moves the nearest box there
 Publishes    /odom, /scan, /eye/robot_fix, /eye/camera_pose, /eye/obstacle_grid
+             /eye/seen_objects          the boxes the eye currently maps, by their scenario
+                                        names (b1, b2, ...), as perception_node does for tags
              /sim/ground_truth          true pose, for plots and scoring only
              /goal                      the scenario's goal, once, when a planner is listening
              TF odom -> base_footprint -> base_scan
 """
+import json
 import math
 
 import rclpy
@@ -21,13 +24,36 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 from eye_sim.scenarios import SCENARIOS
 from eye_sim.simulator import SimConfig, Simulator
 
 WORLD, ODOM, BASE, LASER = 'world', 'odom', 'base_footprint', 'base_scan'
+
+
+def seen_boxes(boxes, grid, stamp):
+    """The boxes the eye's grid marks occupied anywhere under them, as /eye/seen_objects entries."""
+    objects = []
+    ny, nx = grid.data.shape
+
+    def cell(v, origin):
+        return int(math.floor((v - origin) / grid.resolution))
+
+    for i, b in enumerate(boxes):
+        x0, x1 = (max(0, min(nx, cell(b.cx + s * b.w / 2, grid.origin[0]) + (s > 0)))
+                  for s in (-1, 1))
+        y0, y1 = (max(0, min(ny, cell(b.cy + s * b.h / 2, grid.origin[1]) + (s > 0)))
+                  for s in (-1, 1))
+        if not (b.visible and x1 > x0 and y1 > y0 and (grid.data[y0:y1, x0:x1] == 100).any()):
+            continue
+        footprint = [[b.cx - b.w / 2, b.cy - b.h / 2], [b.cx + b.w / 2, b.cy - b.h / 2],
+                     [b.cx + b.w / 2, b.cy + b.h / 2], [b.cx - b.w / 2, b.cy + b.h / 2]]
+        objects.append({'id': 100 + i, 'name': b.name, 'aliases': [f'box {b.name}'],
+                        'x': b.cx, 'y': b.cy, 'yaw': 0.0, 'w': b.w, 'h': b.h,
+                        'stamp': stamp, 'footprint': footprint})
+    return objects
 MAX_CATCH_UP = 10              # sim steps per timer tick, if the timer fires late
 
 
@@ -62,6 +88,7 @@ class SimNode(Node):
         self.fix_pub = self.create_publisher(PoseWithCovarianceStamped, '/eye/robot_fix', 10)
         self.cam_pub = self.create_publisher(PoseStamped, '/eye/camera_pose', 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, '/eye/obstacle_grid', 10)
+        self.objects_pub = self.create_publisher(String, '/eye/seen_objects', 10)
         self.truth_pub = self.create_publisher(Odometry, '/sim/ground_truth', 10)
         # A rosbag recorder starting after this one-shot publication can still
         # recover the original goal. RViz can continue publishing volatile goals.
@@ -233,6 +260,9 @@ class SimNode(Node):
         msg.info.origin.orientation.w = 1.0
         msg.data = grid.data.astype('int8').ravel().tolist()    # row-major, row 0 at the origin
         self.grid_pub.publish(msg)
+        stamp = msg.header.stamp.sec + 1e-9 * msg.header.stamp.nanosec
+        self.objects_pub.publish(String(data=json.dumps(seen_boxes(self.sim.world.boxes.values(),
+                                                                   grid, stamp))))
 
 
 def main(args=None):

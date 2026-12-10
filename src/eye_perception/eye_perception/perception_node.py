@@ -8,6 +8,10 @@ Subscribes   /image_raw (Image), /camera_info (CameraInfo)    from the Reachy br
 Publishes    /eye/camera_pose (PoseStamped in `world`)        from the floor anchor tags
              /eye/robot_fix (PoseWithCovarianceStamped)       from the tags on the robot
              /eye/obstacle_grid (OccupancyGrid in `world`)    visible floor, obstacles and unknowns
+             /eye/seen_objects (String, JSON list)          the tagged boxes held in view, with
+                                                             their names, with each grid: {id,
+                                                             name, aliases, x, y, yaw, w, h,
+                                                             stamp, footprint [[x, y] x 4]}
 
 Every output is stamped with the IMAGE's header stamp (capture time), not now():
 the EKF needs to know how old the fix is.
@@ -29,7 +33,10 @@ Parameters
   grid_period          s; publish the grid at most this often, by image capture time (0.5)
   box_hold             s; keep a box's last pose this long after its tag was last seen, so one
                        missed detection does not erase it (2.0). A box not seen for longer is gone.
+                       Boxes may have a `name` (and `aliases`) in tags.yaml, so a mission can be
+                       told "go to the red box"; without one a box is called "box <id>".
 """
+import json
 import math
 
 import cv2
@@ -42,10 +49,11 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
 
 from eye_perception.obstacle_detector import detect_obstacles, floor_model, tagged_box_grid
-from eye_perception.tag_localizer import camera_body
-from eye_perception.tag_pipeline import TagPipeline, load_tags, quaternion
+from eye_perception.tag_localizer import camera_body, planar_pose
+from eye_perception.tag_pipeline import TagPipeline, box_names, load_tags, quaternion
 
 WORLD = 'world'
 
@@ -58,6 +66,7 @@ class PerceptionNode(Node):
         if not path:
             raise RuntimeError('set the tags_file parameter to the path of tags.yaml')
         cfg, robot_tags, anchor_tags, self.box_tags = load_tags(path)
+        self.box_names = box_names(cfg)
         pivot_text = self.declare_parameter('reachy_pivot', '').value
         pivot = [float(coord) for coord in pivot_text.split(',')] if pivot_text else None
         if pivot is not None and (len(pivot) != 2 or not np.all(np.isfinite(pivot))):
@@ -92,6 +101,7 @@ class PerceptionNode(Node):
         self.cam_pub = self.create_publisher(PoseStamped, '/eye/camera_pose', 10)
         self.fix_pub = self.create_publisher(PoseWithCovarianceStamped, '/eye/robot_fix', 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, '/eye/obstacle_grid', 10)
+        self.objects_pub = self.create_publisher(String, '/eye/seen_objects', 10)
         self.create_subscription(CameraInfo, '/camera_info', self.on_info, 10)
         self.create_subscription(Vector3Stamped, '/eye/head_yaw', self.on_yaw, 10)
         self.create_subscription(Image, '/image_raw', self.on_image, qos_profile_sensor_data)
@@ -153,6 +163,23 @@ class PerceptionNode(Node):
         msg.info.origin.orientation.w = 1.0           # origin position stays (0, 0)
         msg.data = data.ravel().tolist()              # row-major, row 0 at the origin
         self.grid_pub.publish(msg)
+        self.objects_pub.publish(String(data=json.dumps(self.seen_objects())))
+
+    def seen_objects(self):
+        """The held boxes as plain dicts, for missions that go to a named object."""
+        objects = []
+        for i, (seen, T) in sorted(self.box_last.items()):
+            x, y, yaw = (float(v) for v in planar_pose(T))
+            w, h = self.box_tags[i]['w'], self.box_tags[i]['h']
+            c, s = math.cos(yaw), math.sin(yaw)
+            footprint = [[round(x + c * u - s * v, 4), round(y + s * u + c * v, 4)]
+                         for u, v in ((-w / 2, -h / 2), (w / 2, -h / 2),
+                                      (w / 2, h / 2), (-w / 2, h / 2))]
+            name, aliases = self.box_names.get(i, (f'box {i}', ()))
+            objects.append({'id': i, 'name': name, 'aliases': list(aliases),
+                            'x': round(x, 4), 'y': round(y, 4), 'yaw': round(yaw, 4),
+                            'w': w, 'h': h, 'stamp': seen, 'footprint': footprint})
+        return objects
 
     def publish_camera(self, stamp, T_world_cam):
         body = camera_body(T_world_cam)

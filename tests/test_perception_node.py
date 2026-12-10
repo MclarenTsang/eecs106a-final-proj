@@ -178,3 +178,44 @@ def test_no_grid_without_a_camera_pose(node):
     assert len(node.pubs['/eye/obstacle_grid'].sent) == 1
     feed(node, 4.0, anchor=False)                                  # the pose is 2 s old: stale again
     assert len(node.pubs['/eye/obstacle_grid'].sent) == 1
+
+
+# --- named objects for missions: /eye/seen_objects ---------------------------------------------
+
+def named_node(monkeypatch, tmp_path):
+    import yaml
+    with open(TAGS) as f:
+        cfg = yaml.safe_load(f)
+    cfg['box_tags'][20].update(name='red box', aliases=['crate'])
+    path = tmp_path / 'tags.yaml'
+    path.write_text(yaml.safe_dump(cfg))
+    mod = fake_ros.load('eye_perception.perception_node', monkeypatch, {'tags_file': str(path)})
+    return mod.PerceptionNode()
+
+
+def test_seen_objects_carry_the_box_name_pose_and_footprint(monkeypatch, tmp_path):
+    import json
+    node = named_node(monkeypatch, tmp_path)
+    node.subs['/camera_info'](fake_ros.camera_info(K))
+    feed(node, 10.25)
+    objects = json.loads(node.pubs['/eye/seen_objects'].last.data)
+    assert len(objects) == 1
+    box = objects[0]
+    assert (box['id'], box['name'], box['aliases']) == (20, 'red box', ['crate'])
+    assert box['stamp'] == pytest.approx(10.25)
+    assert math.dist((box['x'], box['y']), BOX_XY) < 0.02
+    assert box['yaw'] == pytest.approx(math.radians(30), abs=math.radians(3))
+    corners = np.array(box['footprint'])
+    assert corners.shape == (4, 2)
+    assert np.allclose(corners.mean(axis=0), (box['x'], box['y']), atol=1e-3)
+    assert math.dist(corners[0], corners[1]) == pytest.approx(box['w'], abs=1e-3)
+
+    feed(node, 13.0, box=False)                                    # forgotten with the grid
+    assert json.loads(node.pubs['/eye/seen_objects'].last.data) == []
+
+
+def test_unnamed_boxes_are_called_by_their_id(node):
+    import json
+    node.subs['/camera_info'](fake_ros.camera_info(K))
+    feed(node, 10.25)
+    assert json.loads(node.pubs['/eye/seen_objects'].last.data)[0]['name'] == 'box 20'

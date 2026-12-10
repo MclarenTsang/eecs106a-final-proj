@@ -30,6 +30,9 @@ anchor_tags:
 # Same rules as above: PLACEHOLDER numbers until A4 (#5) measures the real boxes and tags.
 # w, h: footprint along the tag's x and y axes; height: top face above the floor. All metres.
 # Ids 20 and up; the robot uses 0-4 and the anchors 10-13.
+# Optional `name` (and `aliases`) let the mission be told "go to the red box":
+#   20: {w: 0.20, h: 0.20, height: 0.20, name: red box, aliases: [crate]}
+# Without a name a box answers to "box 20".
 box_tag_size: 0.10
 box_tags:
   20: {w: 0.20, h: 0.20, height: 0.20}
