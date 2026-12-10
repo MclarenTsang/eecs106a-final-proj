@@ -262,8 +262,14 @@ class FieldMap:
         self.x1, self.y1 = self.x0 + shape[1] * self.res, self.y0 + shape[0] * self.res
         self.width = int(round((self.x1 - self.x0) * scale))
         self.height = int(round((self.y1 - self.y0) * scale))
-        self.lidar = LidarMap(shape, self.res, origin=(self.x0, self.y0), decay=1.0)
+        self._shape = shape
+        self.query = ''                                    # the object being looked for
+        self.reset()
 
+    def reset(self):
+        """Forget everything seen so far (LiDAR picture, trails, fixes, plan, objects, camera) for a
+        clean run. The geometry and the search text stay."""
+        self.lidar = LidarMap(self._shape, self.res, origin=(self.x0, self.y0), decay=1.0)
         self.history = PoseHistory(HISTORY)
         self.pending = deque(maxlen=PENDING_MAX)
         self.last_mapped = -math.inf
@@ -285,7 +291,6 @@ class FieldMap:
         self.image = None                                  # (now, bgr)
         self.objects = []                                  # detections, as parse_objects returns
         self.objects_at = None                             # when they arrived
-        self.query = ''                                    # the object being looked for
 
     # geometry --------------------------------------------------------------------------------
 

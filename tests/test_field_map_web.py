@@ -16,7 +16,8 @@ JPEG = b'\xff\xd8\xff\xe0fake'
 def served():
     """A running server plus the labels it was asked to select and drive to."""
     picked, driven = [], []
-    server = MapServer(port=0, on_select=picked.append, on_drive=driven.append)
+    server = MapServer(port=0, on_select=picked.append, on_drive=driven.append,
+                       on_reset=lambda: picked.append('<reset>'))
     server.start()
     yield server, picked, driven
     server.stop()
@@ -209,3 +210,23 @@ def test_starting_on_a_taken_port_raises():
             MapServer(port=first.port).start()
     finally:
         first.stop()
+
+
+def test_reset_calls_back_once_per_post_and_needs_no_body(served):
+    server, picked, _ = served
+    assert call(server, '/reset', raw=b'')[0] == 200
+    assert call(server, '/reset', raw=b'{"anything": 1}')[0] == 200
+    assert picked == ['<reset>', '<reset>']
+    assert call(server, '/reset')[0] == 404                # GET is not a reset
+
+
+def test_reset_refuses_another_site_and_is_absent_without_a_callback(served):
+    server, picked, _ = served
+    assert call(server, '/reset', raw=b'', headers={'Origin': 'http://evil.example'})[0] == 403
+    assert picked == []
+    bare = MapServer(port=0)
+    bare.start()
+    try:
+        assert call(bare, '/reset', raw=b'')[0] == 404
+    finally:
+        bare.stop()

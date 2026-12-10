@@ -14,8 +14,12 @@ Subscribes   /state (Odometry)                         EKF pose: odometry correc
              /image_raw (Image)                        the camera picture, bgr8 or rgb8; only with
                                                        show_camera:=true or port > 0 (frames are
                                                        decoded at most every 0.15 s)
-Publishes    one thing, and only with drive:=true: /eye/goal_object (String), the object the page's
-             Drive button was pressed for ('' for Stop), once per press. That moves the robot.
+             /eye/reset (Empty)                        start a clean run: forget the map, the
+                                                       trails, the fixes, the objects, and restart
+                                                       the clock. ekf_node forgets its pose too
+Publishes    /eye/reset (Empty), once per press of the page's Reset button (only with port > 0).
+             With drive:=true also /eye/goal_object (String), the object the page's Drive button
+             was pressed for ('' for Stop), once per press. That moves the robot.
              Searching (the page's Locate button) only highlights an object and publishes nothing.
              It writes `output_dir`/map.png and an index.html that reloads it.
 
@@ -53,7 +57,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
-from std_msgs.msg import String
+from std_msgs.msg import Empty, String
 
 from eye_bringup.field_map import VIEWER_HTML, FieldMap, encode_png, parse_objects, write
 from eye_bringup.field_map_web import MapServer
@@ -115,6 +119,7 @@ class FieldMapNode(Node):
         self.pending = None                # a search text from the web page, until tick takes it
         self.drive_pending = False         # likewise for Drive: '' is a value (stop), so a flag
         self.drive_label = ''
+        self.reset_pending = False         # likewise for Reset
         self.goal_status = None            # (time, dict) of the last /eye/goal_status
         self.lock = threading.Lock()       # on_select runs on the HTTP thread
         self.server = None
@@ -140,6 +145,8 @@ class FieldMapNode(Node):
         self.create_subscription(Odometry, '/sim/ground_truth', self.on_truth, 10)
         self.create_subscription(String, '/eye/objects', self.on_objects, 10)
         self.create_subscription(String, '/eye/goal_status', self.on_goal_status, 10)
+        self.create_subscription(Empty, '/eye/reset', self.on_reset_msg, 10)
+        self.reset_pub = None              # made with the web page, the only thing that resets
         self.drive = param('drive', False)
         self.drive_pub = self.create_publisher(String, '/eye/goal_object', 10) if self.drive else None
         self.start_server(param('host', '127.0.0.1'), param('port', 0))
@@ -154,13 +161,14 @@ class FieldMapNode(Node):
         if port <= 0:
             return
         server = MapServer(host, port, on_select=self.on_select,
-                           on_drive=self.on_drive if self.drive else None)
+                           on_drive=self.on_drive if self.drive else None, on_reset=self.on_reset)
         try:
             server.start()
         except OSError as exc:          # the picture file still works without the page
             self.get_logger().error(f'field map: cannot serve the web page on port {port}: {exc}')
             return
         self.server = server
+        self.reset_pub = self.create_publisher(Empty, '/eye/reset', 10)
         if self.drive and host not in LOOPBACK_HOSTS:
             self.get_logger().warning(
                 f'field map: the page on {host}:{port} can drive the robot (drive:=true) and anyone '
@@ -243,6 +251,22 @@ class FieldMapNode(Node):
         with self.lock:
             self.drive_label, self.drive_pending = label, True
 
+    def on_reset(self):
+        """Reset was pressed (HTTP thread): tick publishes /eye/reset, and on_reset_msg clears."""
+        with self.lock:
+            self.reset_pending = True
+
+    def on_reset_msg(self, msg):
+        """/eye/reset, from the page or anyone else: a clean run, clock back to zero."""
+        self.map.reset()
+        self.t0 = time.monotonic()
+        self.last_image = -math.inf
+        self.goal_status = None
+        if self.server is not None and self.camera_shown:
+            self.server.set_camera(None)
+        self.camera_shown = False
+        self.get_logger().info('field map: reset for a clean run')
+
     def on_goal_status(self, msg):
         try:
             status = json.loads(msg.data)
@@ -269,10 +293,13 @@ class FieldMapNode(Node):
             label, self.pending = self.pending, None
             drive = self.drive_label if self.drive_pending else None
             self.drive_pending = False
+            reset, self.reset_pending = self.reset_pending, False
         if label is not None:
             self.map.select(label)
         if drive is not None and self.drive_pub is not None:
             self.drive_pub.publish(String(data=drive))
+        if reset and self.reset_pub is not None:
+            self.reset_pub.publish(Empty())
 
     def state(self, now):
         state = self.map.state(now)

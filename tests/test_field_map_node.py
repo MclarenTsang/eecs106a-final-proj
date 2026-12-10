@@ -30,7 +30,8 @@ def make_node(monkeypatch, tmp_path, server=None, **params):
 
     def modules(given):
         mods = real_modules(given)
-        mods['std_msgs.msg'] = fake_ros.Msg(Float64=fake_ros.Float64, String=String)
+        mods['std_msgs.msg'] = fake_ros.Msg(Empty=fake_ros.Empty, Float64=fake_ros.Float64,
+                                             String=String)
         return mods
 
     monkeypatch.setattr(fake_ros, '_modules', modules)
@@ -45,8 +46,9 @@ class FakeServer:
     made = []
     fail = False
 
-    def __init__(self, host='127.0.0.1', port=8770, on_select=None, on_drive=None):
+    def __init__(self, host='127.0.0.1', port=8770, on_select=None, on_drive=None, on_reset=None):
         self.host, self.port, self.on_select, self.on_drive = host, port, on_select, on_drive
+        self.on_reset = on_reset
         self.maps, self.cameras = [], []
         self.started = self.stopped = False
         FakeServer.made.append(self)
@@ -126,7 +128,7 @@ def test_every_input_reaches_the_map(monkeypatch, tmp_path):
     _, node = make_node(monkeypatch, tmp_path, show_camera=True)
     assert set(node.subs) == {'/state', '/odom', '/scan', '/eye/obstacle_grid', '/eye/robot_fix',
                               '/eye/camera_pose', '/plan', '/goal', '/sim/ground_truth',
-                              '/eye/objects', '/eye/goal_status',
+                              '/eye/objects', '/eye/goal_status', '/eye/reset',
                               '/image_raw'}
     node.subs['/odom'](fake_ros.stamped(fake_ros.odometry(0.0, 0.0, 0.0), 1.0))
     node.subs['/state'](fake_ros.stamped(fake_ros.odometry(1.0, 0.75, 0.0), 1.0))
@@ -160,7 +162,7 @@ def test_every_input_reaches_the_map(monkeypatch, tmp_path):
 def test_the_camera_picture_is_only_subscribed_to_when_asked_for(monkeypatch, tmp_path):
     _, node = make_node(monkeypatch, tmp_path)
     assert '/image_raw' not in node.subs                       # no 720p frame is ever decoded
-    assert len(node.subs) == 11
+    assert len(node.subs) == 12
     _, node = make_node(monkeypatch, tmp_path, show_camera=True)
     assert '/image_raw' in node.subs
 
@@ -406,12 +408,14 @@ def test_a_search_is_stored_by_the_http_thread_and_applied_by_the_next_tick(
     srv.on_select('')
     node.timers[0]()
     assert node.map.state(0.0)['selected'] == ''
-    assert not node.pubs                                                # searching never moves it
+    assert set(node.pubs) == {'/eye/reset'}                             # searching never moves it
+    assert not node.pubs['/eye/reset'].sent
 
 
 def test_drive_is_off_by_default_no_callback_and_nothing_published(monkeypatch, tmp_path, server):
     _, node = make_node(monkeypatch, tmp_path, server=server, port=8770)
-    assert server.made[0].on_drive is None and not node.pubs
+    assert server.made[0].on_drive is None and set(node.pubs) == {'/eye/reset'}
+    assert not node.pubs['/eye/reset'].sent
     clock(node)
     node.timers[0]()
     assert server.made[0].maps[-1][1]['drive'] is False
@@ -507,3 +511,31 @@ def test_the_real_server_serves_the_state_and_takes_a_search(monkeypatch, tmp_pa
         assert [m.data for m in node.pubs['/eye/goal_object'].sent] == ['bottle']
     finally:
         node.close()
+
+
+def test_reset_button_publishes_reset_and_the_reset_clears_the_map_and_the_clock(monkeypatch, tmp_path,
+                                                                                 server):
+    _, node = make_node(monkeypatch, tmp_path, server=server, port=8770)
+    node.subs['/odom'](fake_ros.stamped(fake_ros.odometry(0.0, 0.0, 0.0), 1.0))
+    node.subs['/state'](fake_ros.stamped(fake_ros.odometry(1.0, 0.75, 0.0), 1.0))
+    node.subs['/plan'](fake_ros.path([(1.1, 0.75), (1.8, 1.2)]))
+    node.subs['/eye/robot_fix'](fix(1.0, 0.75, 0.0))
+    node.subs['/eye/objects'](objects_msg({'label': 'bottle', 'x': 1.5, 'y': 1.0}))
+    node.map.select('bottle')
+    assert node.map.pose is not None and node.map.ekf_trail and node.map.objects
+    node.t0 -= 100.0                                       # the run has gone on for a while
+
+    server.made[0].on_reset()                              # the button, on the HTTP thread
+    assert '/eye/reset' not in node.pubs or not node.pubs['/eye/reset'].sent
+    node.timers[0]()                                       # tick publishes it ...
+    assert len(node.pubs['/eye/reset'].sent) == 1
+    node.timers[0]()
+    assert len(node.pubs['/eye/reset'].sent) == 1          # ... once per press
+
+    node.subs['/eye/reset'](node.pubs['/eye/reset'].last)  # ROS hands it back to the node
+    fm = node.map
+    assert fm.pose is None and not fm.ekf_trail and not fm.odom_trail and not fm.fixes
+    assert fm.plan is None and not fm.objects and fm.memory is None
+    assert not fm.lidar.logodds.any()
+    assert fm.query == 'bottle'                            # the search stays
+    assert node.now() < 1.0                                # the clock starts again

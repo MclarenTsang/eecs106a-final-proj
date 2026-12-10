@@ -28,6 +28,7 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 | `/eye/objects` | `std_msgs/String` (JSON) | perception, simulator | `object_goal_node`, field_map_node (map layer and the page's search) |
 | `/eye/goal_object` | `std_msgs/String` | operator, field_map_node (the page's Drive and Stop buttons, only with `field_map_drive:=true`) | `object_goal_node` |
 | `/eye/goal_status` | `std_msgs/String` (JSON) | `object_goal_node` | field_map_node (status line on the page), operator |
+| `/eye/reset` | `std_msgs/Empty` | field_map_node (the page's Reset run button), operator | EKF (forgets its pose until the next camera fix), field_map_node (clears the map, trails, fixes, objects and clock) |
 | `/eye/head_cmd` | `std_msgs/Float64` | head tracker | Reachy bridge or simulator |
 | `/odom` | `Odometry` | TurtleBot or simulator | EKF, field_map_node |
 | `/scan` | `LaserScan` | TurtleBot or simulator | controller, planner (LiDAR layer of the costmap), EKF (scan matching), field_map_node |

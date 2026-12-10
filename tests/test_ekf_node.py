@@ -134,3 +134,23 @@ def test_only_fresh_accepted_camera_fixes_renew_absolute_stamp(make_node):
     accepted = node.pubs['/eye/last_absolute_fix'].last
     assert accepted.time_ref != original.time_ref
     assert accepted.header.stamp == fresh_odom.header.stamp
+
+
+def test_reset_forgets_the_pose_until_the_next_fix(make_node):
+    node = make_node(scan_matching=False)
+    start(node, TRUTH)
+    node.subs['/odom'](fake_ros.stamped(fake_ros.odometry(0., 0., 0.), 1.0))
+    assert node.ekf.ready and len(node.pubs['/state'].sent) == 1
+
+    node.subs['/eye/reset'](fake_ros.Empty())
+    assert not node.ekf.ready
+    node.test_now = 1.3
+    node.subs['/odom'](fake_ros.stamped(fake_ros.odometry(0.1, 0., 0.), 1.2))
+    assert len(node.pubs['/state'].sent) == 1              # nothing until a fix
+
+    elsewhere = np.array([2.0, 1.2, -0.5])                 # the robot was carried
+    start(node, elsewhere, stamp=1.25)
+    node.subs['/odom'](fake_ros.stamped(fake_ros.odometry(0.1, 0., 0.), 1.28))
+    assert len(node.pubs['/state'].sent) == 2
+    assert np.allclose(node.ekf.x, elsewhere)
+    assert node.ekf.k_d == 0.03 and node.ekf.reset_after == 1.0    # same settings as at launch

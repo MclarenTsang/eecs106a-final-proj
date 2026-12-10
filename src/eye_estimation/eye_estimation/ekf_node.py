@@ -5,12 +5,14 @@ Subscribes   /odom (Odometry)                               wheel odometry, 30 H
              /scan (LaserScan)                              matched to /lidar_map: a second fix
              /lidar_map (OccupancyGrid in `world`)          the planner's LiDAR layer, stamped with
                                                             the last scan added to it
+             /eye/reset (Empty)                             start a clean run: forget the pose and
+                                                            wait for the next fix, as at launch
 Publishes    /state (Odometry in `world`)                   one message per fresh /odom message
              /eye/last_absolute_fix (TimeReference)         accepted camera capture time for /state
              TF world -> odom                               so RViz and tf lookups line up
 
 Nothing is published until the first fix arrives: before that the robot does
-not know where it is in the world.
+not know where it is in the world. The same holds after /eye/reset.
 """
 import math
 
@@ -22,6 +24,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan, TimeReference
+from std_msgs.msg import Empty
 from tf2_ros import TransformBroadcaster
 
 from eye_estimation.ekf import PoseEKF, odom_delta
@@ -47,9 +50,9 @@ class EkfNode(Node):
 
     def __init__(self):
         super().__init__('ekf_node')
-        self.ekf = PoseEKF(k_d=self.declare_parameter('k_d', 0.03).value,
-                           k_th=self.declare_parameter('k_th', 0.05).value,
-                           reset_after=self.declare_parameter('reset_after', 1.0).value)
+        self.ekf_params = dict(k_d=self.declare_parameter('k_d', 0.03).value,
+                               k_th=self.declare_parameter('k_th', 0.05).value,
+                               reset_after=self.declare_parameter('reset_after', 1.0).value)
         self.scan_matching = self.declare_parameter('scan_matching', True).value
         self.laser = tuple(self.declare_parameter(key, 0.0).value
                            for key in ('laser_x', 'laser_y', 'laser_yaw'))
@@ -57,14 +60,8 @@ class EkfNode(Node):
         self.scan_timeout = self.declare_parameter('scan_timeout', 0.5).value
         self.fix_input_timeout = self.declare_parameter('fix_input_timeout', 1.0).value
         self.future_tolerance = self.declare_parameter('future_stamp_tolerance', 0.05).value
-        self.prev_odom = None
-        self.odom_stamp = 0.0
-        self.scan_stamp = 0.0
-        self.camera_stamps = set()
-        self.absolute_stamp = None
-        self.absolute_state_stamp = None
-        self.gated = 0
         self.maps = []             # the last two /lidar_map messages: (stamp, points, resolution)
+        self.clear()
 
         self.state_pub = self.create_publisher(Odometry, '/state', 10)
         self.absolute_pub = self.create_publisher(TimeReference, '/eye/last_absolute_fix', 10)
@@ -73,6 +70,22 @@ class EkfNode(Node):
         self.create_subscription(PoseWithCovarianceStamped, '/eye/robot_fix', self.on_fix, 10)
         self.create_subscription(OccupancyGrid, '/lidar_map', self.on_map, 10)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+        self.create_subscription(Empty, '/eye/reset', self.on_reset, 10)
+
+    def clear(self):
+        """The state at launch: no pose until the next camera fix."""
+        self.ekf = PoseEKF(**self.ekf_params)
+        self.prev_odom = None
+        self.odom_stamp = 0.0
+        self.scan_stamp = 0.0
+        self.camera_stamps = set()
+        self.absolute_stamp = None
+        self.absolute_state_stamp = None
+        self.gated = 0
+
+    def on_reset(self, msg):
+        self.clear()
+        self.get_logger().info('reset: waiting for the next camera fix')
 
     def source_fresh(self, stamp, now, timeout):
         return stamp > 0.0 and -self.future_tolerance <= now - stamp < timeout

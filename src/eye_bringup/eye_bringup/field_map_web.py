@@ -1,6 +1,7 @@
 """A tiny web server for the field map: the page, the latest map picture, Reachy's camera image, the
-state behind them, and two write routes: /select (highlight an object by name) and /drive (hand the
-name to whoever drives the robot; only there when the owner asks for it). Stdlib only, so the same
+state behind them, and three write routes: /select (highlight an object by name), /drive (hand the
+name to whoever drives the robot; only there when the owner asks for it) and /reset (start a clean
+run; only there when the owner asks for it). Stdlib only, so the same
 code runs in the ROS node and in the no-ROS demo. Every request must name localhost or an IP address
 in its Host header, which keeps a page that rebinds its own DNS name to this machine from reading or
 driving it."""
@@ -117,12 +118,20 @@ class _Handler(BaseHTTPRequestHandler):
             return self._refuse(403, 'unexpected Host header')
         owner = self.server.owner
         path = urlsplit(self.path).path
-        callback = {'/select': owner.on_select, '/drive': owner.on_drive}.get(path)
-        if path not in ('/select', '/drive') or (path == '/drive' and callback is None):
+        callback = {'/select': owner.on_select, '/drive': owner.on_drive,
+                    '/reset': owner.on_reset}.get(path)
+        if path not in ('/select', '/drive', '/reset') or (path != '/select' and callback is None):
             return self._refuse(404, 'not found')
         origin = self.headers.get('Origin')
         if origin is not None and urlsplit(origin).netloc != self.headers.get('Host'):
             return self._refuse(403, 'cross-origin request refused')
+        if path == '/reset':              # no body: the request itself is the message
+            try:
+                self.rfile.read(min(int(self.headers.get('Content-Length') or 0), BODY_MAX))
+            except (ValueError, OSError):
+                pass
+            callback()
+            return self._send(200, b'{"ok": true}', 'application/json')
         try:
             length = int(self.headers.get('Content-Length', ''))
             if not 0 <= length <= BODY_MAX:
@@ -141,11 +150,12 @@ class _Handler(BaseHTTPRequestHandler):
 
 class MapServer:
 
-    def __init__(self, host='127.0.0.1', port=8770, on_select=None, on_drive=None):
+    def __init__(self, host='127.0.0.1', port=8770, on_select=None, on_drive=None, on_reset=None):
         self.host = host
         self.port = port
         self.on_select = on_select
         self.on_drive = on_drive
+        self.on_reset = on_reset
         self.lock = threading.Lock()
         self.png = self.state = self.jpeg = None
         self._httpd = None

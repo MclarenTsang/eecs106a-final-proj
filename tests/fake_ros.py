@@ -137,6 +137,10 @@ class String(Msg):
         super().__init__(data=data)
 
 
+class Empty(Msg):
+    pass
+
+
 class CvBridge:
     def imgmsg_to_cv2(self, msg, desired_encoding='passthrough'):
         return msg.data
@@ -230,7 +234,7 @@ def _modules(params):
         'nav_msgs': types.ModuleType('nav_msgs'),
         'nav_msgs.msg': Msg(Odometry=Odometry, Path=Path, OccupancyGrid=OccupancyGrid),
         'std_msgs': types.ModuleType('std_msgs'),
-        'std_msgs.msg': Msg(Float64=Float64, String=String),
+        'std_msgs.msg': Msg(Empty=Empty, Float64=Float64, String=String),
         'sensor_msgs': types.ModuleType('sensor_msgs'),
         'sensor_msgs.msg': Msg(LaserScan=LaserScan, Image=Image, CameraInfo=CameraInfo,
                                TimeReference=TimeReference),
