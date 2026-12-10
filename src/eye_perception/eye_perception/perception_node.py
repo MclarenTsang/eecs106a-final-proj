@@ -10,6 +10,7 @@ Publishes    /eye/camera_pose (PoseStamped in `world`)        from the floor anc
              /eye/robot_fix (PoseWithCovarianceStamped)       from the tags on the robot
              /eye/obstacle_grid (OccupancyGrid in `world`)    visible floor, obstacles and unknowns
              /eye/obstacles (PoseArray in `world`)            3D (X, Y, Z) centroids of YOLO obstacles
+             /eye/objects (String, JSON)                      the same obstacles with labels, for object_goal_node
 
 Every output is stamped with the IMAGE's header stamp (capture time), not now():
 the EKF needs to know how old the fix is.
@@ -44,12 +45,13 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
 
 from eye_perception.obstacle_detector import OCCUPIED, detect_obstacles, floor_model, tagged_box_grid
 from eye_perception.tag_localizer import camera_body
 from eye_perception.tag_pipeline import TagPipeline, load_tags, quaternion
 from eye_perception.yolo_obstacles import (YoloDetector, camera_from_mount,
-                                           localize_detections, yolo_obstacle_grid)
+                                           localize_detections, objects_json, yolo_obstacle_grid)
 
 WORLD = 'world'
 
@@ -109,6 +111,7 @@ class PerceptionNode(Node):
         self.fix_pub = self.create_publisher(PoseWithCovarianceStamped, '/eye/robot_fix', 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, '/eye/obstacle_grid', 10)
         self.obs_pub = self.create_publisher(PoseArray, '/eye/obstacles', 10)
+        self.objects_pub = self.create_publisher(String, '/eye/objects', 10)
         self.create_subscription(CameraInfo, '/camera_info', self.on_info, 10)
         self.create_subscription(Vector3Stamped, '/eye/head_yaw', self.on_yaw, 10)
         self.create_subscription(Odometry, '/state', self.on_state, 10)
@@ -171,6 +174,7 @@ class PerceptionNode(Node):
             )
             self._update_yolo_memory(stamp, fresh)
             self.publish_obstacles(msg.header.stamp, fresh)
+            self.publish_objects(stamp, fresh)
         else:
             self.yolo_last = [(t, o) for t, o in self.yolo_last if stamp - t <= self.box_hold]
         if cam is not None and (self.grid_stamp is None or stamp - self.grid_stamp >= self.grid_period):
@@ -194,6 +198,9 @@ class PerceptionNode(Node):
             pose.orientation.w = math.cos(obs.yaw_rad / 2.0)
             msg.poses.append(pose)
         self.obs_pub.publish(msg)
+
+    def publish_objects(self, stamp, obstacles):
+        self.objects_pub.publish(String(data=objects_json(stamp, obstacles)))
 
     def publish_grid(self, stamp, image, cam, result):
         poses = {i: T for i, (_, T) in self.box_last.items()}

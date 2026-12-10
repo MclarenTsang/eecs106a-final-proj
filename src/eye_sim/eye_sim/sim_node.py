@@ -6,10 +6,12 @@ Subscribes   /cmd_vel (Twist)           drive command
              /eye/head_cmd (Float64)    head pan, used when eye_mode is 'commanded'
              /clicked_point             RViz "Publish Point": moves the nearest box there
 Publishes    /odom, /scan, /eye/robot_fix, /eye/camera_pose, /eye/obstacle_grid
+             /eye/objects               every obstacle with its label, stands in for YOLO
              /sim/ground_truth          true pose, for plots and scoring only
              /goal                      the scenario's goal, once, when a planner is listening
              TF odom -> base_footprint -> base_scan
 """
+import json
 import math
 
 import rclpy
@@ -21,9 +23,10 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
+from eye_sim.objects import objects_message
 from eye_sim.scenarios import SCENARIOS
 from eye_sim.simulator import SimConfig, Simulator
 
@@ -62,6 +65,7 @@ class SimNode(Node):
         self.fix_pub = self.create_publisher(PoseWithCovarianceStamped, '/eye/robot_fix', 10)
         self.cam_pub = self.create_publisher(PoseStamped, '/eye/camera_pose', 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, '/eye/obstacle_grid', 10)
+        self.objects_pub = self.create_publisher(String, '/eye/objects', 10)
         self.truth_pub = self.create_publisher(Odometry, '/sim/ground_truth', 10)
         # A rosbag recorder starting after this one-shot publication can still
         # recover the original goal. RViz can continue publishing volatile goals.
@@ -233,6 +237,14 @@ class SimNode(Node):
         msg.info.origin.orientation.w = 1.0
         msg.data = grid.data.astype('int8').ravel().tolist()    # row-major, row 0 at the origin
         self.grid_pub.publish(msg)
+        self._publish_objects(msg.header.stamp)
+
+    def _publish_objects(self, stamp):
+        """The labelled obstacles at their true positions, stamped like the grid."""
+        out = String()
+        out.data = json.dumps(objects_message(self.sim.world.boxes.values(),
+                                              stamp.sec + stamp.nanosec * 1e-9))
+        self.objects_pub.publish(out)
 
 
 def main(args=None):

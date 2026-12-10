@@ -4,6 +4,7 @@ Feeds rendered camera frames to the node and checks what it publishes: message
 types, frames, capture-time stamps, the covariance layout the EKF reads, and the
 camera body-frame orientation.
 """
+import json
 import math
 import os
 
@@ -207,6 +208,12 @@ def test_yolo_obstacles_publish_xyz_and_populate_obstacle_grid(monkeypatch):
     pnode.subs['/camera_info'](fake_ros.camera_info(K))
     pnode.subs['/state'](fake_ros.odometry(0.15, 0.45, 0.0))
     pnode.subs['/image_raw'](fake_ros.image(render_box(anchor=True, box=False), stamp=20.0))
+
+    objects = json.loads(pnode.pubs['/eye/objects'].last.data)
+    assert objects['stamp'] == 20.0
+    assert objects['frame'] == 'world'
+    assert [o['label'] for o in objects['objects']] == ['cup']
+    assert objects['objects'][0]['radius'] > 0.0
 
     obs_msg = pnode.pubs['/eye/obstacles'].last
     assert obs_msg is not None
