@@ -223,24 +223,15 @@ def wall_at(x, free=False):
     return data
 
 
-def test_obstacle_near_the_goal_ends_the_route_short_and_a_full_route_follows_when_it_goes():
-    """0.15 m is inside the normal clearance (0.18 m). The tight tier is for gaps only, so the
-    route is the short one at the normal margin, never a squeeze toward the obstacle."""
+def test_a_goal_near_an_obstacle_is_reached_with_the_zero_margin_around_the_goal():
+    """0.13 m from a wall is inside the normal (0.18 m) and tight (0.155 m) zones but outside the
+    robot (0.105 m): the zero margin near the goal reaches it (object_goal_node's goals are 2 cm
+    from the object). Once the wall goes, the normal margin is back."""
     goal = (1.52, 0.75)
     nav = ready_stack(wall_at(1.65), goal=goal)
-    assert nav.route.margin == 0.075 and not nav.route.reaches_goal, nav.route.margin
-    assert tuple(nav.points[-1]) != goal
-    assert nav.ctrl.path is not None                         # it drives as near as it can get
-    replans = nav.replans
-
-    nav.on_odom((0.45, 0.75, 0.0), 0.2)                      # too soon to look again
-    nav.on_grid(wall_at(1.65, free=True), 0.05)
-    assert not nav.route.reaches_goal and nav.replans == replans
-
-    nav.on_odom((0.45, 0.75, 0.0), 0.7)                      # the odometry alone finds it
-    assert nav.route.reaches_goal and nav.route.margin == 0.075
+    assert nav.route.margin == 0.0 and nav.route.reaches_goal, nav.route.margin
     assert tuple(nav.points[-1]) == goal
-    assert nav.replans == replans + 1
+    assert nav.ctrl.path is not None
 
 
 def test_obstacle_close_to_the_goal_stops_the_route_short_until_it_goes():

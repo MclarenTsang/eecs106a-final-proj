@@ -19,7 +19,9 @@ Publishes    /plan (Path)        a new path whenever the goal changes or the old
                                  reachable point, and a better path is published once one opens.
                                  Routes are tried at the normal `margin` first, then at
                                  `tight_margin` (5 cm) for gaps the normal one closes, and for a
-                                 goal inside the normal keep-out zone only if that reaches it.
+                                 goal inside the normal keep-out zone only if that reaches it;
+                                 then `goal_margin` (0) within `goal_area` (0.3 m) of the goal,
+                                 for object_goal_node's goal 2 cm from the object (route.py).
              /costmap            what the planner is planning on, for RViz
              /lidar_map          the LiDAR layer as occupancy probability, after each scan is added
                                  (ekf_node matches the next scan against it)
@@ -46,7 +48,7 @@ from eye_planning.costmap import (
     laser_pose,
     mark,
     marked,
-    remember,
+    remember_for,
     unknown_cells,
 )
 from eye_planning.route import better, plan_route
@@ -65,6 +67,8 @@ class PlannerNode(Node):
         self.robot_radius = self.declare_parameter('robot_radius', 0.105).value
         self.margin = self.declare_parameter('margin', 0.075).value
         self.tight_margin = self.declare_parameter('tight_margin', 0.05).value
+        self.goal_margin = self.declare_parameter('goal_margin', 0.0).value
+        self.goal_area = self.declare_parameter('goal_area', 0.3).value
         self.mark_lifetime = self.declare_parameter('mark_lifetime', 30.0).value
         self.k = self.declare_parameter('k', 3.0).value
         self.lam = self.declare_parameter('lam', 0.08).value
@@ -78,6 +82,9 @@ class PlannerNode(Node):
         self.unknown = None
         self.frontier_changed = False
         self.memory = self.grid = self.blocked = self.cost = self.marks = None
+        self.seen_at = None                 # node time each cell of `memory` was last seen
+        # s a cell Reachy can't see right now keeps its last value, like perception's yolo_hold
+        self.memory_hold = self.declare_parameter('memory_hold', 20.0).value
         self.lidar = self.last_grid = None
         self.xy = self.goal = self.cells = self.points = self.route = None
         self.strikes = 0
@@ -135,7 +142,8 @@ class PlannerNode(Node):
 
     def on_grid(self, msg):
         data = np.array(msg.data, dtype=np.int8).reshape(msg.info.height, msg.info.width)
-        self.memory = remember(self.memory, data)
+        self.memory, self.seen_at = remember_for(self.memory, self.seen_at, data, self.now(),
+                                                 self.memory_hold)
         self.grid = Grid(self.memory, msg.info.resolution,
                          (msg.info.origin.position.x, msg.info.origin.position.y))
         self.frame = msg.header.frame_id
@@ -228,7 +236,8 @@ class PlannerNode(Node):
         return plan_route(self.grid, self.xy, self.goal, robot_radius=self.robot_radius,
                           margin=self.margin, tight_margin=self.tight_margin, k=self.k,
                           lam=self.lam, extra=marked(self.marks, self.now(), self.mark_lifetime),
-                          lidar=self.lidar, unknown=self.unknown)
+                          lidar=self.lidar, unknown=self.unknown, goal_margin=self.goal_margin,
+                          goal_area=self.goal_area)
 
     def replan(self, why):
         if self.grid is None or self.xy is None or self.goal is None:

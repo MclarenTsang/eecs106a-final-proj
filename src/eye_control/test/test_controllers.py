@@ -228,3 +228,5 @@ def test_the_lidar_stop_shrinks_only_near_the_goal_the_route_ends_at():
     assert stop_distance_for((0.7, 1.0), goal, np.array([0.8, 1.0])) == 0.20   # route stops short
     assert stop_distance_for(None, goal, end) == 0.20
     assert stop_distance_for((0.7, 1.0), None, None) == 0.20
+    from eye_control.safety import near_goal
+    assert near_goal((0.7, 1.0), goal, end) and not near_goal((0.2, 1.0), goal, end)
