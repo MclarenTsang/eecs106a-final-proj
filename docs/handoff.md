@@ -52,6 +52,7 @@ settings for a Mac are in `how_to_connect_to_reachy_robot.md`, section "Mac: ROS
 | TurtleBot `/odom`, `/scan` over Zenoh | `/odom` about 20 Hz |
 | `/cmd_vel` from the base station over Zenoh (2026-12-09, Windows laptop) | **Works**: `tools/turtlebot/cmd_vel_test.py` drove 5.2 cm for 5 cm expected, then stopped. The first runs that day didn't move the robot until it was power-cycled ([turtlebot.md](turtlebot.md#drive-it-from-the-laptop-over-zenoh)) |
 | **Self-driving, Reachy guiding the robot** (2026-12-09, Windows laptop, Docker) | **Works**, with clock workarounds (Known problems 8). Goal 0.5 m away: reached in 6 s, 3 cm off. Goal 38 cm short of a bottle: reached. Loop around two bottles (`tools/turtlebot/drive_loop.py`): 4 of 8 waypoints, then stopped when the robot hid floor tag 0 from Reachy. See "2026-12-09 session" below |
+| **Full loop around two bottles** (2026-12-09 evening, Mac, Docker, default time limits) | **Works**: 8 of 8 waypoints in 46 s (about 4 m), 27 cm centre to centre from the nearest bottle. Needed `yolo_period` (YOLO once a second) and `planner_lidar:=false`. See "2026-12-09 evening" below |
 | Floor anchor -> camera pose -> robot fix | Works with tag 10 shown on an iPad lying flat (`tags_ipad.yaml`), about 10 fixes/s |
 | McLaren's head tracker following a carried robot | Works with `reachy_pivot` set: kept about 9 fixes/s while the iPad went in and out of view |
 | Tag-follow mode (`tag_follow:=true`) | Works: keeps the robot's tag centred in the image. A stand-in needing no anchors, off by default |
@@ -289,6 +290,54 @@ Lessons:
   keeps running in the container, and Python buffers its output so it looks hung.
 - `ros2 topic pub` goals have stamp 0; the controller accepts them.
 
+## 2026-12-09 evening: full loop around the bottles from the Mac
+
+Same course and bottles as McLaren's runs, from the Mac (`eye-ros` container, Docker). The loop
+script went all the way round: 8 of 8 waypoints, 46 s, about 4 m. Closest to a bottle 27 cm centre
+to centre (about 12 cm between the robot's edge and the bottle). 168 camera fixes in the loop, the
+longest gap 2.5 s; EKF position std median 1.0 cm, max 3.6 cm; camera fix vs EKF median 4.9 cm.
+
+- **Clock: fine on the Mac.** Robot `/odom` and `/scan` arrived 0.03-0.05 s after their stamps and
+  never ahead of the container clock, so none of the Windows workarounds (Known problems 8) were
+  needed. All time limits at their defaults.
+- **Tag solvers agree.** On the same live frames the new numpy solver (now the default) and OpenCV
+  gave the same robot fix within 1 mm and 0.1 deg, and the same camera pose.
+- **YOLO on every frame made the fixes late.** On this 4-core container, frames queued behind YOLO
+  and robot fixes reached the EKF a median 1.18 s after capture. `fix_input_timeout` is 1.0 s, so
+  90% were dropped (11 accepted in 45 s), and the controller kept stopping because its last
+  accepted fix was over `absolute_fix_timeout` (4 s) old. It looked like the robot stopping about
+  30 cm short of each waypoint for no reason. Fix: `perception_node` `yolo_period` (s between YOLO
+  runs, 0 = every frame), set to 1.0 in `params.yaml`. After it: fixes 0.44 s old, none dropped,
+  both bottles still detected about once a second.
+- **Tall bottles hide the robot.** Reachy's camera is about 44 cm off the floor. In one try the
+  robot stopped behind a bottle exactly in line with it from Reachy (111 vs 112 deg) and got no
+  fixes, so the controller stopped, as it should. In the run that worked the longest gap was
+  2.5 s. See Known problems 10.
+- **LiDAR map layer off.** With `planner_lidar:=true` the LiDAR showed an object about 25-70 cm past
+  the left bottle that Reachy doesn't see (not identified), and one waypoint had no free spot. It
+  also left too little CPU for perception. Run with `planner_lidar:=false`: the planner uses only
+  what Reachy sees. The controller's LiDAR safety stop still works, it uses the live `/scan`.
+  With the layer off there is no `/lidar_map`, so the EKF's scan matching does nothing either.
+- **Carrying the robot smears the LiDAR map.** The wheels don't turn, so the scans are drawn from
+  the old pose. Restart `planner_node` to clear its LiDAR map after moving the robot by hand.
+- **The controller was restarted by hand with `absolute_fix_timeout:=12.0`** (let it drive up to
+  12 s on odometry if Reachy loses it). It never came into play: no gap was over 2.5 s. Not in
+  the repo.
+- **`pip install ultralytics` breaks `colcon build` for Python packages** (`canonicalize_version()
+  got an unexpected keyword argument 'strip_trailing_zero'`: pip upgraded `packaging`). With
+  `--symlink-install` changed `.py` files still take effect; new files or entry points need the
+  build fixed first.
+- Same lesson as McLaren's: check for a second `controller_node` after every restart. A
+  `kill -INT` left the launch's controller running twice tonight. `ros2 node list` can also show
+  stale nodes; `ps` in the container is the truth.
+
+```bash
+ros2 launch eye_bringup robot.launch.py reachy_host:=<reachy-ip> autonomy:=true planner_lidar:=false \
+  yolo_model:=/ws/yolov8n.pt tags_file:=/ws/src/eye_perception/config/tags_course.yaml \
+  camera_file:=/ws/src/eye_perception/config/camera.yaml
+python3 -u /repo/tools/turtlebot/drive_loop.py --dry --margin 0.2   # then without --dry
+```
+
 ## Known problems
 
 1. **Camera not calibrated.** `camera.yaml` is a placeholder (f = 828 px, no distortion), so
@@ -351,13 +400,16 @@ Lessons:
    fixes, and the controller stops ("robot tags in view but no recent camera pose"). On 2026-12-09
    the loop stopped when the robot drove between Reachy and the tag. Keep routes off the line from
    Reachy to the tag, or add a second anchor.
+10. **Tall objects hide the robot from Reachy.** The camera is about 44 cm up, so a bottle blocks
+    the robot behind it, and the controller stops after `absolute_fix_timeout` (4 s) with no fix.
+    Use short objects (YOLO knows "cup"), put Reachy higher, or keep routes off the line from
+    Reachy through each object.
 
 ## Next steps, in order
 
-1. **Repeat the self-driving runs on a machine with a good clock** (a Mac or Linux running ROS
-   natively), with the default time limits. On 2026-12-09 they worked from the Windows laptop only
-   with the clock workarounds (Known problems 8). A full loop around the bottles needs floor tag 0
-   kept in view (Known problems 9), or a second anchor.
+1. **Record the demo loop.** Done once from the Mac on the evening of 2026-12-09 with default time
+   limits (above). Before the next run: charge the TurtleBot (11.2 V that evening), find what the
+   LiDAR saw past the left bottle, and fix `colcon build` after the YOLO install.
 2. **Calibrate the camera** (issue #7).
 3. **Run the path controller** at low speed with someone ready to stop it (issue #30). First runs
    done 2026-12-09 (above).
