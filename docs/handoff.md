@@ -50,7 +50,7 @@ settings for a Mac are in `how_to_connect_to_reachy_robot.md`, section "Mac: ROS
 | Reachy camera into ROS | 9 to 13 images/s at 1280x720 on the Mac, no lag after Wi-Fi dropouts |
 | Head commands | Work: commanded and reported yaw agree within a few degrees. Neck to +-45 deg, the body turns for the rest, limit +-155 deg |
 | TurtleBot `/odom`, `/scan` over Zenoh | `/odom` about 20 Hz |
-| `/cmd_vel` from the base station over Zenoh (2026-12-09, Windows laptop) | **Robot did not move.** The command reached the robot's bridge, but odometry and the wheel encoders stayed at 0. Not solved yet: [turtlebot.md](turtlebot.md#if-the-robot-does-not-move) |
+| `/cmd_vel` from the base station over Zenoh (2026-12-09, Windows laptop) | **Works**: `tools/turtlebot/cmd_vel_test.py` drove 5.2 cm for 5 cm expected, then stopped. The first runs that day didn't move the robot until it was power-cycled ([turtlebot.md](turtlebot.md#drive-it-from-the-laptop-over-zenoh)) |
 | Floor anchor -> camera pose -> robot fix | Works with tag 10 shown on an iPad lying flat (`tags_ipad.yaml`), about 10 fixes/s |
 | McLaren's head tracker following a carried robot | Works with `reachy_pivot` set: kept about 9 fixes/s while the iPad went in and out of view |
 | Tag-follow mode (`tag_follow:=true`) | Works: keeps the robot's tag centred in the image. A stand-in needing no anchors, off by default |
