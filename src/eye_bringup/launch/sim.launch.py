@@ -4,6 +4,7 @@
     ros2 launch eye_bringup sim.launch.py scenario:=replan controller:=feedback_lin
     ros2 launch eye_bringup sim.launch.py eye_mode:=commanded      # use head_tracker_node
     ros2 launch eye_bringup sim.launch.py rviz:=true               # open RViz
+    ros2 launch eye_bringup sim.launch.py scenario:=search auto_goal:=false goal_object:=bottle
 """
 import os
 
@@ -26,7 +27,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('scenario', default_value='realistic',
                               description='floor | realistic | replan | occlusion | low_camera '
-                                          '| stuck | hidden_box | crowded'),
+                                          '| stuck | hidden_box | crowded | search'),
         DeclareLaunchArgument('controller', default_value='pure_pursuit',
                               description='pure_pursuit | feedback_lin'),
         DeclareLaunchArgument('seed', default_value='0'),
@@ -35,10 +36,17 @@ def generate_launch_description():
         DeclareLaunchArgument('eye_height', default_value='-1.0',
                               description='camera height in m; below 0 keeps the scenario value'),
         DeclareLaunchArgument('rviz', default_value='false', description='open RViz'),
+        DeclareLaunchArgument('goal_object', default_value='',
+                              description='label to drive to (for example bottle); empty waits '
+                                          'for one on /eye/goal_object'),
+        DeclareLaunchArgument('auto_goal', default_value='true',
+                              description="send the scenario's own goal at start; false when "
+                                          'searching for an object'),
 
         Node(package='eye_sim', executable='sim_node', output='screen', parameters=[{
             'scenario': scenario,
             'wait_for_stack': True,
+            'auto_goal': ParameterValue(LaunchConfiguration('auto_goal'), value_type=bool),
             'seed': ParameterValue(LaunchConfiguration('seed'), value_type=int),
             'eye_mode': eye_mode,
             'eye_height': ParameterValue(LaunchConfiguration('eye_height'), value_type=float),
@@ -48,6 +56,9 @@ def generate_launch_description():
              parameters=[params]),
         Node(package='eye_control', executable='controller_node', output='screen',
              parameters=[params, {'controller': LaunchConfiguration('controller')}]),
+        Node(package='eye_perception', executable='object_goal_node', output='screen',
+             parameters=[{'goal_object': ParameterValue(LaunchConfiguration('goal_object'),
+                                                        value_type=str)}]),
         Node(package='eye_estimation', executable='head_tracker_node', output='screen',
              parameters=[params, {'tags_file': tags}],
              condition=IfCondition(PythonExpression(["'", eye_mode, "' == 'commanded'"]))),

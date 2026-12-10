@@ -4,6 +4,7 @@ Feeds rendered camera frames to the node and checks what it publishes: message
 types, frames, capture-time stamps, the covariance layout the EKF reads, and the
 camera body-frame orientation.
 """
+import json
 import math
 import os
 
@@ -178,3 +179,51 @@ def test_no_grid_without_a_camera_pose(node):
     assert len(node.pubs['/eye/obstacle_grid'].sent) == 1
     feed(node, 4.0, anchor=False)                                  # the pose is 2 s old: stale again
     assert len(node.pubs['/eye/obstacle_grid'].sent) == 1
+
+
+def test_yolo_obstacles_publish_xyz_and_populate_obstacle_grid(monkeypatch):
+    import cv2
+    from eye_perception.tag_localizer import inv_T
+    from eye_perception.yolo_obstacles import YoloDetection
+
+    mod = fake_ros.load('eye_perception.perception_node', monkeypatch, {'tags_file': TAGS})
+    pnode = mod.PerceptionNode()
+
+    face = np.array([
+        [0.55, 0.35, 0.0], [0.55, 0.55, 0.0],
+        [0.55, 0.55, 0.25], [0.55, 0.35, 0.25],
+    ])
+    T_cam_world = inv_T(T_BOX_CAM)
+    rvec, _ = cv2.Rodrigues(T_cam_world[:3, :3])
+    uv, _ = cv2.projectPoints(face, rvec, T_cam_world[:3, 3], K, None)
+    uv = uv.reshape(-1, 2)
+    det_box = (float(uv[:, 0].min()), float(uv[:, 1].min()),
+               float(uv[:, 0].max()), float(uv[:, 1].max()))
+
+    class FakeYolo:
+        def detect(self, _image):
+            return [YoloDetection(box=det_box, confidence=0.95, label='cup')]
+
+    pnode.yolo = FakeYolo()
+    pnode.subs['/camera_info'](fake_ros.camera_info(K))
+    pnode.subs['/state'](fake_ros.odometry(0.15, 0.45, 0.0))
+    pnode.subs['/image_raw'](fake_ros.image(render_box(anchor=True, box=False), stamp=20.0))
+
+    objects = json.loads(pnode.pubs['/eye/objects'].last.data)
+    assert objects['stamp'] == 20.0
+    assert objects['frame'] == 'world'
+    assert [o['label'] for o in objects['objects']] == ['cup']
+    assert objects['objects'][0]['radius'] > 0.0
+
+    obs_msg = pnode.pubs['/eye/obstacles'].last
+    assert obs_msg is not None
+    assert obs_msg.header.frame_id == 'world'
+    assert len(obs_msg.poses) == 1
+    p = obs_msg.poses[0].position
+    assert math.hypot(p.x - 0.55, p.y - 0.45) < 0.20
+    assert p.z > 0.05
+
+    grid_msg = pnode.pubs['/eye/obstacle_grid'].last
+    assert grid_msg is not None
+    data = grid_array(grid_msg)
+    assert data[int(p.y / 0.025), int(p.x / 0.025)] == 100

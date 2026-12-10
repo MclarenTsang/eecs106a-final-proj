@@ -25,6 +25,9 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 | `/eye/last_absolute_fix` | `sensor_msgs/TimeReference` | EKF | controller |
 | `/eye/camera_pose` | `PoseStamped` | perception | head tracker, logging |
 | `/eye/obstacle_grid` | `OccupancyGrid` | perception | planner |
+| `/eye/objects` | `std_msgs/String` (JSON) | perception, simulator | `object_goal_node`, operator page |
+| `/eye/goal_object` | `std_msgs/String` | operator, operator page | `object_goal_node` |
+| `/eye/goal_status` | `std_msgs/String` (JSON) | `object_goal_node` | operator page, operator |
 | `/eye/head_cmd` | `std_msgs/Float64` | head tracker | Reachy bridge or simulator |
 | `/odom` | `Odometry` | TurtleBot or simulator | EKF |
 | `/scan` | `LaserScan` | TurtleBot or simulator | controller, planner (LiDAR layer of the costmap), EKF (scan matching) |
@@ -35,7 +38,7 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 | `/eye/plan_goal` | `PoseStamped` | planner | controller |
 | `/replan_request` | `PoseArray` | controller | planner |
 | `/cmd_vel` | `Twist` | controller | TurtleBot or simulator |
-| `/goal` | `PoseStamped` | RViz or simulator | planner and controller |
+| `/goal` | `PoseStamped` | RViz, simulator or `object_goal_node` | planner and controller |
 | `/image_raw`, `/camera_info` | `Image`, `CameraInfo` | Reachy bridge | perception |
 
 Simulator only: `/sim/ground_truth` (`Odometry`, the true pose) and `/clicked_point` (moves a box).
@@ -53,6 +56,26 @@ position is used today.
 
 **`/eye/obstacle_grid`** In `world`. Cell values: `0` free, `100` blocked, `-1` not seen. The planner
 keeps the last known value of every cell, because the eye only sees part of the arena at a time.
+
+**`/eye/objects`** What YOLO saw in one image, as JSON in `world`:
+`{"stamp": 12.345, "frame": "world", "objects": [{"label": "bottle", "confidence": 0.82, "x": 1.2, "y": 0.8, "z": 0.1, "radius": 0.06}]}`.
+`stamp` is the image's capture time in seconds. `radius` is half the larger footprint side, in
+metres. Published every time YOLO ran on an image, with an empty `objects` list when it saw
+nothing. Same detections as `/eye/obstacles`, with labels.
+
+**`/eye/goal_object`** The class name to drive to, as plain text (for example `bottle`). Case and
+surrounding spaces are ignored. `object_goal_node` looks for it in `/eye/objects`, waits until its
+position is steady, then publishes a `/goal` 0.30 m of clear floor short of it. With the planner
+and controller running, **a search makes the robot drive**. An empty string stops the search. A new
+name or an empty string cancels the goal sent for the old one, with one `/goal` whose frame is
+`cancel`, so the robot stops until the new object is found. Sending the same name again searches
+again.
+
+**`/eye/goal_status`** JSON, 2 times a second and at once on any change:
+`{"target": "bottle", "state": "searching", "message": "...", "seen": ["bottle", "chair"], "object": [1.2, 0.8], "goal": [1.0, 0.9]}`.
+`state` is `idle` (no target), `searching` or `found`. `message` is one plain sentence for the
+operator. `seen` lists the labels detected in the last 5 seconds. `object` and `goal` are `null`
+until known. `target` is `""` when idle.
 
 **`/eye/head_cmd`** Pan angle in radians, relative to the direction Reachy's base faces. Positive is
 counter-clockwise seen from above. Reachy's body does not turn all the way round: the limit is a
@@ -81,7 +104,8 @@ holds the scan would only agree with itself. The EKF ignores scans until a map h
 always when `scan_matching` is false.
 
 **`/goal`** In `world`. RViz's "2D Goal Pose" tool publishes to `/goal_pose` by default. Change it to
-`/goal` in the Tool Properties panel.
+`/goal` in the Tool Properties panel. `object_goal_node` publishes here too. A `/goal` in any other
+frame (it uses `cancel`) makes the planner publish an empty plan and the controller drop its goal.
 
 **`/scan`** Uses the sensor-data QoS (best effort), as on the TurtleBot. Subscribe with
 `qos_profile_sensor_data` or you will receive nothing.

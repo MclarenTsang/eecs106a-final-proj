@@ -105,4 +105,18 @@ SCENARIOS = {
         goal=(2.7, 1.7),
         eye=dict(height=0.25),
     ),
+    # Look for a named object. Same arena, camera and noise as realistic, with three
+    # labelled objects well apart. Start it with auto_goal:=false and name one on
+    # /eye/goal_object. `goal` is only the fallback when auto_goal is on.
+    'search': dict(
+        arena=(3.0, 2.0),
+        boxes=[
+            dict(name='bottle', cx=2.0, cy=1.45, w=0.08, h=0.08, height=0.20, label='bottle'),
+            dict(name='backpack', cx=1.1, cy=0.9, w=0.30, h=0.30, label='backpack'),
+            dict(name='chair', cx=2.2, cy=0.8, w=0.45, h=0.45, label='chair'),
+        ],
+        start=(0.3, 0.3, 0.0),
+        goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
+    ),
 }
