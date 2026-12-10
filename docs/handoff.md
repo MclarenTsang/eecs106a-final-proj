@@ -53,6 +53,7 @@ settings for a Mac are in `how_to_connect_to_reachy_robot.md`, section "Mac: ROS
 | `/cmd_vel` from the base station over Zenoh (2026-12-09, Windows laptop) | **Works**: `tools/turtlebot/cmd_vel_test.py` drove 5.2 cm for 5 cm expected, then stopped. The first runs that day didn't move the robot until it was power-cycled ([turtlebot.md](turtlebot.md#drive-it-from-the-laptop-over-zenoh)) |
 | **Self-driving, Reachy guiding the robot** (2026-12-09, Windows laptop, Docker) | **Works**, with clock workarounds (Known problems 8). Goal 0.5 m away: reached in 6 s, 3 cm off. Goal 38 cm short of a bottle: reached. Loop around two bottles (`tools/turtlebot/drive_loop.py`): 4 of 8 waypoints, then stopped when the robot hid floor tag 0 from Reachy. See "2026-12-09 session" below |
 | **Full loop around two bottles** (2026-12-09 evening, Mac, Docker, default time limits) | **Works**: 8 of 8 waypoints in 46 s (about 4 m), 27 cm centre to centre from the nearest bottle. Needed `yolo_period` (YOLO once a second) and `planner_lidar:=false`. See "2026-12-09 evening" below |
+| **Figure 8 around two bottles** (2026-12-09 evening, Mac) | **Works**: 12 of 12 waypoints in 50 s, `drive_loop.py --shape figure8`, map widened to 2.6 x 1.6 m, `fix_timeout:=12`. See "Figure 8" below |
 | Floor anchor -> camera pose -> robot fix | Works with tag 10 shown on an iPad lying flat (`tags_ipad.yaml`), about 10 fixes/s |
 | McLaren's head tracker following a carried robot | Works with `reachy_pivot` set: kept about 9 fixes/s while the iPad went in and out of view |
 | Tag-follow mode (`tag_follow:=true`) | Works: keeps the robot's tag centred in the image. A stand-in needing no anchors, off by default |
@@ -337,6 +338,32 @@ ros2 launch eye_bringup robot.launch.py reachy_host:=<reachy-ip> autonomy:=true 
   camera_file:=/ws/src/eye_perception/config/camera.yaml
 python3 -u /repo/tools/turtlebot/drive_loop.py --dry --margin 0.2   # then without --dry
 ```
+
+### Figure 8 round the two bottles (same evening)
+
+`drive_loop.py --shape figure8` went round one bottle, through the gap, round the other the other
+way and back: 12 of 12 waypoints, 50 s, 4.2 m. Closest 24 cm centre to centre (about 8 cm of floor
+between the robot and the bottle). 149 camera fixes, the longest gap 4.0 s; EKF std at most 1.9 cm.
+
+- Bottles side by side as Reachy sees them (one behind the other hides the far one from YOLO),
+  about 60 cm apart: the robot plus its keep-out needs a gap of about 36 cm.
+- They were near the map's edge, so the map was made bigger instead of moving them: the LiDAR
+  showed open floor out to x = 2.6. A loop needs room for both loops inside the map.
+- The loops were tighter (`--margin 0.12` instead of 0.2).
+- The controller ran with a 12 s camera-fix limit. The longest gap was 4.0 s, right at the
+  default 4 s limit, so with the default the robot would likely have paused there.
+- After moving bottles, restart `planner_node`: it remembers a bottle's old spot until Reachy sees
+  that spot clear, and a spot behind the other bottle never is.
+
+```bash
+ros2 launch eye_bringup robot.launch.py reachy_host:=<reachy-ip> autonomy:=true planner_lidar:=false \
+  arena_width:=2.6 arena_height:=1.6 fix_timeout:=12 yolo_model:=/ws/yolov8n.pt \
+  tags_file:=/ws/src/eye_perception/config/tags_course.yaml camera_file:=/ws/src/eye_perception/config/camera.yaml
+python3 -u /repo/tools/turtlebot/drive_loop.py --shape figure8 --margin 0.12 --dry   # then without --dry
+```
+
+Check the floor past the map edge is clear before making the map bigger: the planner treats
+everything inside the map that Reachy hasn't marked as an obstacle as floor it may drive on.
 
 ## Known problems
 

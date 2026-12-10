@@ -101,6 +101,10 @@ def generate_launch_description():
                                           'the chosen object on /eye/goal_object and so moves the '
                                           'robot'),
         DeclareLaunchArgument('v_cruise', default_value='0.08'),
+        DeclareLaunchArgument('fix_timeout', default_value='4.0',
+                              description='s the controller keeps driving with no new camera fix '
+                                          '(odometry only). 12 got the figure 8 past a bottle '
+                                          'that hid the robot from Reachy'),
         DeclareLaunchArgument('require_lidar_clearance', default_value='false'),
         DeclareLaunchArgument('planner_lidar', default_value='true',
                               description='false: plan around what Reachy sees only (the '
@@ -149,7 +153,9 @@ def generate_launch_description():
         Node(package='eye_control', executable='controller_node', output='screen',
              parameters=[params, laser, {'controller': LaunchConfiguration('controller'),
                                   'v_cruise': ParameterValue(LaunchConfiguration('v_cruise'),
-                                                             value_type=float)}],
+                                                             value_type=float),
+                                  'absolute_fix_timeout': ParameterValue(
+                                      LaunchConfiguration('fix_timeout'), value_type=float)}],
              condition=IfCondition(LaunchConfiguration('autonomy'))),
         Node(package='eye_perception', executable='object_goal_node', output='screen',
              parameters=[{'goal_object': ParameterValue(LaunchConfiguration('goal_object'),

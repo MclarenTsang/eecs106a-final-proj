@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 """Drive a loop around the detected objects (bottles by default): waypoints on a circle, sent one
-after another on /goal while robot.launch.py runs with the planner and controller.
+after another on /goal while robot.launch.py runs with the planner and controller. With
+--shape figure8 and two objects it goes round one, through the gap, and round the other the
+other way.
 
 Run it in a ROS shell on the base station (ROS_DOMAIN_ID=106), with someone at the robot:
 
     python3 -u tools/turtlebot/drive_loop.py --dry --margin 0.2   # show the loop, send nothing
     python3 -u tools/turtlebot/drive_loop.py --margin 0.2         # drive it; --laps 2 for two
+    python3 -u tools/turtlebot/drive_loop.py --shape figure8 --margin 0.12 --dry
+
+A figure 8 needs a gap of about 36 cm between the two objects (robot plus keep-out) and room for
+a loop round each inside the map: launch with a bigger arena_width/arena_height if the floor
+past the map edge is clear, and fix_timeout:=12 so a bottle hiding the robot from Reachy for a
+few seconds doesn't stop it.
 
 It averages a few seconds of /eye/objects (YOLO, so launch with yolo_model:=...), puts --points
 waypoints on a circle around all of them (bottle edge + --margin + robot radius), slides blocked
@@ -28,6 +36,7 @@ ap.add_argument('--label', default='bottle')
 ap.add_argument('--margin', type=float, default=0.30, help='clear floor between bottle edge and path, m')
 ap.add_argument('--points', type=int, default=8)
 ap.add_argument('--laps', type=int, default=1)
+ap.add_argument('--shape', choices=('circle', 'figure8'), default='circle')
 args = ap.parse_args()
 
 rclpy.init()
@@ -56,7 +65,7 @@ def spin(t):
 
 # Average a few seconds of detections so a flicker doesn't move the loop.
 seen = []
-end = time.time() + 4
+end = time.time() + (10 if args.shape == 'figure8' else 4)
 while time.time() < end:
     s.pop('obj', None)
     spin(0.3)
@@ -65,8 +74,10 @@ while time.time() < end:
 counts = [len(x) for x in seen]
 if not seen or max(counts) == 0:
     sys.exit(f'no {args.label} detected')
-k = max(set(counts), key=counts.count)          # most common number of bottles seen
-frames = [x for x in seen if len(x) == k]
+# The most bottles seen at least twice: a bottle half behind another one flickers, and the
+# most common count then misses it.
+k = max([c for c in set(counts) if counts.count(c) >= 2] or [max(counts)])
+frames = [sorted(x, key=lambda o: o['x']) for x in seen if len(x) == k]   # same order in each
 bottles = []
 for i in range(k):
     xs = sorted(f[i]['x'] for f in frames); ys = sorted(f[i]['y'] for f in frames)
@@ -88,21 +99,42 @@ def cost(x, y):
 
 
 rx, ry = s['p']
-start = math.atan2(ry - cy, rx - cx)               # begin at the point nearest the robot
-pts = [(cx + R * math.cos(start + 2 * math.pi * j / args.points),
-        cy + R * math.sin(start + 2 * math.pi * j / args.points)) for j in range(1, args.points + 1)]
 print(f'{k} {args.label}(s): ' + ', '.join(f'({b[0]:.2f}, {b[1]:.2f})' for b in bottles))
-print(f'robot ({rx:.2f}, {ry:.2f}); loop centre ({cx:.2f}, {cy:.2f}), radius {R:.2f} m')
+if args.shape == 'circle':
+    start = math.atan2(ry - cy, rx - cx)           # begin at the point nearest the robot
+    pts = [(cx + R * math.cos(start + 2 * math.pi * j / args.points),
+            cy + R * math.sin(start + 2 * math.pi * j / args.points), (cx, cy))
+           for j in range(1, args.points + 1)]
+    print(f'robot ({rx:.2f}, {ry:.2f}); loop centre ({cx:.2f}, {cy:.2f}), radius {R:.2f} m')
+else:
+    if k != 2:
+        sys.exit(f'a figure 8 needs 2 {args.label}s, saw {k}: put them side by side as Reachy sees them')
+    A, B = bottles
+    phi = math.atan2(B[1] - A[1], B[0] - A[0])    # from A to B
+    mid = ((A[0] + B[0]) / 2, (A[1] + B[1]) / 2)
+    gap = math.hypot(B[0] - A[0], B[1] - A[1]) - A[2] - B[2]
+    pts = []                                       # (x, y, the centre a blocked point slides to)
+    for b, turn, sign in ((B, math.pi, 1), (A, 0.0, -1)):
+        r = b[2] + args.margin + 0.105
+        for j in range(1, 6):                      # five points round it, the gap side left out
+            a = phi + turn + sign * j * math.pi / 3
+            pts.append((b[0] + r * math.cos(a), b[1] + r * math.sin(a), b[:2]))
+        pts.append((mid[0], mid[1], None))         # through the gap, then round the other way
+    first = min(range(len(pts)), key=lambda j: math.hypot(pts[j][0] - rx, pts[j][1] - ry))
+    pts = pts[first:] + pts[:first]
+    print(f'robot ({rx:.2f}, {ry:.2f}); figure 8 through ({mid[0]:.2f}, {mid[1]:.2f}), '
+          f'gap between the {args.label}s {gap:.2f} m')
 bad = []
 fixed = []
-for j, (x, y) in enumerate(pts, 1):
+for j, (x, y, centre) in enumerate(pts, 1):
     # A blocked waypoint slides towards the centre until it is free, but never closer to a bottle
-    # than its edge + the robot's radius + 8 cm.
-    ux, uy = cx - x, cy - y
-    L = math.hypot(ux, uy); ux, uy = ux / L, uy / L
+    # than its edge + the robot's radius + 8 cm. The point in the gap stays where it is.
+    ux, uy = (0.0, 0.0) if centre is None else (centre[0] - x, centre[1] - y)
+    L = math.hypot(ux, uy) or 1.0; ux, uy = ux / L, uy / L
     note = ''
     clear = False
-    for step in [0] + [k for a in range(1, 31) for k in (a, -a)]:   # in and out by up to 30 cm
+    steps = [0] if centre is None else [0] + [k for a in range(1, 31) for k in (a, -a)]
+    for step in steps:                             # in and out by up to 30 cm
         qx, qy = x + ux * 0.01 * step, y + uy * 0.01 * step
         clear = all(math.hypot(qx - b[0], qy - b[1]) >= b[2] + 0.105 + 0.08 for b in bottles)
         if clear and cost(qx, qy) < 50:
