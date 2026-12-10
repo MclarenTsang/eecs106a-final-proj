@@ -11,7 +11,8 @@ Subscribes   /eye/obstacle_grid (OccupancyGrid in `world`)   what the eye sees
 Publishes    /plan (Path)        a new path whenever the goal changes or the old path is blocked
                                  within 1 m ahead of the robot, or on two cost updates in a row
                                  (astar.replan_due).
-                                 An empty path means "no route": the controller stops.
+                                 An empty path means "no route": the controller stops, and the
+                                 log says why and which goal would work (astar.why_no_route).
              /costmap            what the planner is planning on, for RViz
              /lidar_map          the LiDAR layer as occupancy probability, after each scan is added
                                  (ekf_node matches the next scan against it)
@@ -29,7 +30,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 
-from eye_planning.astar import plan, replan_due
+from eye_planning.astar import plan, replan_due, why_no_route
 from eye_planning.costmap import (
     Grid,
     LidarMap,
@@ -222,7 +223,11 @@ class PlannerNode(Node):
             self.plan_goal_pub.publish(requested)
         self.plan_pub.publish(msg)
         if points is None:
-            self.get_logger().warn(f'no route to the goal ({why})', throttle_duration_sec=2.0)
+            reason, nearest = why_no_route(self.grid, self.blocked, self.xy, self.goal,
+                                           unknown=self.unknown)
+            hint = f'. Closest goal it can reach: x={nearest[0]}, y={nearest[1]}' if nearest else ''
+            self.get_logger().warn(f'no route to the goal ({why}): {reason}{hint}',
+                                   throttle_duration_sec=2.0)
         elif math.dist(points[-1], self.goal) > 1e-9:
             self.get_logger().info(f'planned {len(points)} points to the observed frontier ({why})')
         else:
