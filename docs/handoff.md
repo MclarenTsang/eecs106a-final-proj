@@ -49,7 +49,8 @@ settings for a Mac are in `how_to_connect_to_reachy_robot.md`, section "Mac: ROS
 |---|---|
 | Reachy camera into ROS | 9 to 13 images/s at 1280x720 on the Mac, no lag after Wi-Fi dropouts |
 | Head commands | Work: commanded and reported yaw agree within a few degrees. Neck to +-45 deg, the body turns for the rest, limit +-155 deg |
-| TurtleBot `/odom`, `/scan` over Zenoh | `/odom` about 20 Hz. `/cmd_vel` is NOT tried yet |
+| TurtleBot `/odom`, `/scan` over Zenoh | `/odom` about 20 Hz |
+| `/cmd_vel` from the base station over Zenoh (2026-12-09, Windows laptop) | **Robot did not move.** The command reached the robot's bridge, but odometry and the wheel encoders stayed at 0. Not solved yet: [turtlebot.md](turtlebot.md#if-the-robot-does-not-move) |
 | Floor anchor -> camera pose -> robot fix | Works with tag 10 shown on an iPad lying flat (`tags_ipad.yaml`), about 10 fixes/s |
 | McLaren's head tracker following a carried robot | Works with `reachy_pivot` set: kept about 9 fixes/s while the iPad went in and out of view |
 | Tag-follow mode (`tag_follow:=true`) | Works: keeps the robot's tag centred in the image. A stand-in needing no anchors, off by default |
@@ -152,6 +153,12 @@ What happened, in order, so the next session doesn't repeat it:
    Not explained yet; may be the head's roll (~11 deg) mixing into the yaw read from the pose.
 7. **Head motors can give out after a long session** (2026-12-07, see above). Rest Reachy between
    long runs.
+8. **Docker Desktop's clock on the Windows laptop lags the robots** (2026-12-09). Inside a
+   container, the TurtleBot's `/odom` stamps were a median 0.38 s and up to 1.26 s ahead of the
+   container's clock (390 messages over 20 s), and the container clock steps forward 0.6-1.3 s about
+   every 15 s. The EKF drops odometry stamped more than 0.05 s in the future, and
+   `reachy_bridge_node` dropped 57 % of camera frames as too old or too new. Restarting Docker
+   Desktop (or `wsl --shutdown`) resets the clock; measure again before a run.
 
 ## Next steps, in order
 

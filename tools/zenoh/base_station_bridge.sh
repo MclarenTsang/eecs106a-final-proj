@@ -20,6 +20,9 @@ case "$(uname -s)" in MINGW*|MSYS*)
   fi ;;
 esac
 HERE=$(cd "$(dirname "$0")" && pwd)
+# Git Bash's own paths (/c/..., or /tmp/... for the temp folder) are not always paths Docker
+# Desktop can mount; pwd -W gives the Windows form (C:/...), which always is.
+case "$(uname -s)" in MINGW*|MSYS*) HERE=$(cd "$(dirname "$0")" && pwd -W) ;; esac
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows would rewrite the container paths below
 
 docker rm -f eye-zenoh > /dev/null 2>&1 || true
