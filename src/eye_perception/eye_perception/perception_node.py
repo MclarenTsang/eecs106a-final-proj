@@ -5,9 +5,11 @@ B2 done: camera pose from the floor anchors and robot fixes from the robot's tag
 Uses tagged boxes and optionally a floor colour reference to map untagged obstacles.
 
 Subscribes   /image_raw (Image), /camera_info (CameraInfo)    from the Reachy bridge
+             /state (Odometry, optional)                      fused robot pose for obstacle distances
 Publishes    /eye/camera_pose (PoseStamped in `world`)        from the floor anchor tags
              /eye/robot_fix (PoseWithCovarianceStamped)       from the tags on the robot
              /eye/obstacle_grid (OccupancyGrid in `world`)    visible floor, obstacles and unknowns
+             /eye/obstacles (PoseArray in `world`)            3D (X, Y, Z) centroids of YOLO obstacles
 
 Every output is stamped with the IMAGE's header stamp (capture time), not now():
 the EKF needs to know how old the fix is.
@@ -36,16 +38,18 @@ import cv2
 import numpy as np
 import rclpy
 from cv_bridge import CvBridge
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Vector3Stamped
-from nav_msgs.msg import OccupancyGrid
+from geometry_msgs.msg import Pose, PoseArray, PoseStamped, PoseWithCovarianceStamped, Vector3Stamped
+from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
-from eye_perception.obstacle_detector import detect_obstacles, floor_model, tagged_box_grid
+from eye_perception.obstacle_detector import OCCUPIED, detect_obstacles, floor_model, tagged_box_grid
 from eye_perception.tag_localizer import camera_body
 from eye_perception.tag_pipeline import TagPipeline, load_tags, quaternion
+from eye_perception.yolo_obstacles import (YoloDetector, camera_from_mount,
+                                           localize_detections, yolo_obstacle_grid)
 
 WORLD = 'world'
 
@@ -83,7 +87,19 @@ class PerceptionNode(Node):
             if image is None:
                 raise ValueError(f'cannot read floor reference: {reference}')
             self.floor = floor_model(image)
+        yolo_model = self.declare_parameter('yolo_model', '').value
+        yolo_conf = float(self.declare_parameter('yolo_conf', 0.35).value)
+        yolo_classes = self.declare_parameter('yolo_classes', '').value
+        yolo_ignore = self.declare_parameter('yolo_ignore_classes', '').value
+        self.yolo = (YoloDetector(yolo_model, conf_threshold=yolo_conf,
+                                  classes=yolo_classes, ignore_classes=yolo_ignore)
+                     if yolo_model else None)
+        cam_h = float(self.declare_parameter('camera_height', 0.0).value)
+        cam_pitch = float(self.declare_parameter('camera_pitch_deg', 25.0).value)
+        self.mount_cam = camera_from_mount(cam_h, cam_pitch) if cam_h > 0.0 else None
+        self.state_pose = None              # latest (x, y, yaw) from /state
         self.box_last = {}                  # {id: (stamp last seen, T_world_box)}
+        self.yolo_last = []                 # [(stamp, Obstacle3D)] held for box_hold seconds
         self.grid_stamp = None              # capture time of the last grid published
         self.bridge = CvBridge()
         self.K = None
@@ -92,8 +108,10 @@ class PerceptionNode(Node):
         self.cam_pub = self.create_publisher(PoseStamped, '/eye/camera_pose', 10)
         self.fix_pub = self.create_publisher(PoseWithCovarianceStamped, '/eye/robot_fix', 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, '/eye/obstacle_grid', 10)
+        self.obs_pub = self.create_publisher(PoseArray, '/eye/obstacles', 10)
         self.create_subscription(CameraInfo, '/camera_info', self.on_info, 10)
         self.create_subscription(Vector3Stamped, '/eye/head_yaw', self.on_yaw, 10)
+        self.create_subscription(Odometry, '/state', self.on_state, 10)
         self.create_subscription(Image, '/image_raw', self.on_image, qos_profile_sensor_data)
         self.get_logger().info(f'{len(robot_tags)} robot tags, {len(anchor_tags)} anchors, '
                                f'dictionary {cfg["dictionary"]}')
@@ -106,6 +124,13 @@ class PerceptionNode(Node):
         if math.isfinite(msg.vector.z):
             stamp = msg.header.stamp.sec + 1e-9 * msg.header.stamp.nanosec
             self.head_yaw = (stamp, msg.vector.z)
+
+    def on_state(self, msg):
+        p = msg.pose.pose.position
+        q = msg.pose.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        if math.isfinite(p.x) and math.isfinite(p.y) and math.isfinite(yaw):
+            self.state_pose = (float(p.x), float(p.y), float(yaw))
 
     def on_image(self, msg):
         if self.K is None:
@@ -134,14 +159,50 @@ class PerceptionNode(Node):
         self.box_last = {i: (t, T) for i, (t, T) in self.box_last.items()
                          if stamp - t <= self.box_hold}
         cam = self.pipeline.camera_pose(stamp, head_yaw=yaw)
+        if cam is None and self.mount_cam is not None:
+            cam = self.mount_cam
+        robot_pose = tuple(result.fix.pose) if result.fix is not None else self.state_pose
+        if self.yolo is not None and cam is not None:
+            dets = self.yolo.detect(image)
+            fresh = localize_detections(
+                dets, image.shape, self.K, cam, dist=self.dist,
+                robot_pose=robot_pose, arena=self.arena,
+                ignore_tags=list(result.corners.values()),
+            )
+            self._update_yolo_memory(stamp, fresh)
+            self.publish_obstacles(msg.header.stamp, fresh)
+        else:
+            self.yolo_last = [(t, o) for t, o in self.yolo_last if stamp - t <= self.box_hold]
         if cam is not None and (self.grid_stamp is None or stamp - self.grid_stamp >= self.grid_period):
             self.grid_stamp = stamp
             self.publish_grid(msg.header.stamp, image, cam, result)
 
+    def _update_yolo_memory(self, stamp, fresh):
+        kept = [(t, o) for t, o in self.yolo_last
+                if stamp - t <= self.box_hold and
+                all(math.hypot(o.xyz[0] - f.xyz[0], o.xyz[1] - f.xyz[1]) > 0.15 for f in fresh)]
+        self.yolo_last = kept + [(stamp, f) for f in fresh]
+
+    def publish_obstacles(self, stamp, obstacles):
+        msg = PoseArray()
+        msg.header.stamp = stamp
+        msg.header.frame_id = WORLD
+        for obs in obstacles:
+            pose = Pose()
+            pose.position.x, pose.position.y, pose.position.z = obs.xyz
+            pose.orientation.z = math.sin(obs.yaw_rad / 2.0)
+            pose.orientation.w = math.cos(obs.yaw_rad / 2.0)
+            msg.poses.append(pose)
+        self.obs_pub.publish(msg)
+
     def publish_grid(self, stamp, image, cam, result):
         poses = {i: T for i, (_, T) in self.box_last.items()}
         tagged = tagged_box_grid(poses, self.box_tags, self.arena, self.resolution)
-        robot_xy = result.fix.pose[:2] if result.fix is not None else None
+        if self.yolo_last:
+            yolo_grid = yolo_obstacle_grid([o for _, o in self.yolo_last], self.arena, self.resolution)
+            tagged = np.where((tagged == OCCUPIED) | (yolo_grid == OCCUPIED), OCCUPIED, tagged)
+        robot_xy = (result.fix.pose[:2] if result.fix is not None
+                    else (self.state_pose[:2] if self.state_pose is not None else None))
         ignore = [corners for i, corners in result.corners.items() if i not in self.box_tags]
         data = detect_obstacles(image, self.K, cam, self.arena, self.resolution, robot_xy,
                                 model=self.floor, dist=self.dist, tagged=tagged, ignore_tags=ignore)
