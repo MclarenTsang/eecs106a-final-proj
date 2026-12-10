@@ -176,6 +176,20 @@ def remember(memory, new):
     return np.where(new != UNKNOWN, new, memory)
 
 
+def remember_for(memory, seen_at, new, now, hold=20.0):
+    """remember(), but a cell not seen for `hold` seconds goes back to unknown. Returns
+    (memory, seen_at). Reachy marks cells unknown when they are out of the picture or behind
+    something; kept forever, an object that was moved or a misread stayed in the planner's map
+    long after it was gone from Reachy's (2026-12-09)."""
+    known = new != UNKNOWN
+    if memory is None or memory.shape != new.shape:
+        return new.copy(), np.where(known, now, -np.inf)
+    memory = np.where(known, new, memory)
+    seen_at = np.where(known, now, seen_at)
+    memory[now - seen_at > hold] = UNKNOWN
+    return memory, seen_at
+
+
 def inflate(mask, radius_cells, border=True):
     """Grow a boolean mask by a disc. With border=True the grid edge counts as an obstacle."""
     r = int(np.ceil(radius_cells))

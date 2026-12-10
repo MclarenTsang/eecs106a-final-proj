@@ -28,15 +28,15 @@ def test_goal_puts_the_robot_front_standoff_short_of_the_object_edge():
     goals = locate(p, robot=(0.0, 0.0), x=1.2, y=0.8, radius=0.06)
     assert goals[:2] == [None, None]
     gx, gy = goals[2]
-    # object radius 0.06 + robot radius 0.105 + 0.05 between the robot's front and the object
-    assert math.isclose(math.hypot(gx - 1.2, gy - 0.8), 0.215, abs_tol=1e-9)
+    # object radius 0.06 + robot radius 0.105 + 0.02 between the robot's front and the object
+    assert math.isclose(math.hypot(gx - 1.2, gy - 0.8), 0.185, abs_tol=1e-9)
     # On the segment from the object to the robot: same bearing from the object.
     assert math.isclose(math.atan2(gy - 0.8, gx - 1.2), math.atan2(-0.8, -1.2), abs_tol=1e-9)
     status = p.status()
     assert status['state'] == 'found'
     assert status['object'] == [1.2, 0.8]
     assert status['goal'] == [round(gx, 3), round(gy, 3)]
-    assert status['message'] == 'Found bottle at (1.20, 0.80). Goal set 0.05 m short of it.'
+    assert status['message'] == 'Found bottle at (1.20, 0.80). Goal set 0.02 m short of it.'
 
 
 def test_scattered_sightings_do_not_lock():
@@ -89,7 +89,7 @@ def test_a_small_move_sends_nothing_a_big_one_sends_a_new_goal():
     # 0.40 m away from where the goal was computed.
     goals = locate(p, start=20.0, x=1.60)
     assert goals[2] is not None
-    assert math.isclose(math.hypot(goals[2][0] - 1.6, goals[2][1] - 0.8), 0.215, abs_tol=1e-9)
+    assert math.isclose(math.hypot(goals[2][0] - 1.6, goals[2][1] - 0.8), 0.185, abs_tol=1e-9)
 
 
 def test_old_sightings_expire():
@@ -144,7 +144,7 @@ def test_no_robot_pose_sends_nothing_until_there_is_one():
 def test_robot_already_close_sends_no_goal():
     p = GoalPicker()
     p.set_target('bottle')
-    goals = locate(p, robot=(1.2, 0.6))             # 0.20 m away, inside 0.06 + 0.105 + 0.05
+    goals = locate(p, robot=(1.2, 0.63))            # 0.17 m away, inside 0.06 + 0.105 + 0.02
     assert goals == [None] * 3
     status = p.status()
     assert status['state'] == 'found'
@@ -168,3 +168,23 @@ def test_idle_status():
     assert GoalPicker().status() == {'target': '', 'state': 'idle',
                                      'message': 'Not looking for anything.', 'seen': [],
                                      'object': None, 'goal': None}
+
+
+def test_a_success_message_once_the_robot_gets_to_the_object():
+    p = GoalPicker()
+    p.set_target('bottle')
+    goal = locate(p, robot=(0.0, 0.0), x=1.2, y=0.8, radius=0.06)[2]
+    assert not p.check_arrival((0.6, 0.4))                      # still on its way
+    assert p.status()['state'] == 'found'
+    assert p.check_arrival(goal)                                # at the goal: 2 cm from the bottle
+    assert not p.check_arrival(goal)                            # said once
+    status = p.status()
+    assert status['state'] == 'arrived'
+    assert status['message'] == 'Success! The robot made it to the bottle, 2 cm from it.'
+
+
+def test_no_success_message_without_a_goal_sent():
+    p = GoalPicker()
+    p.set_target('bottle')
+    assert not p.check_arrival((1.0, 0.7))
+    assert p.status()['state'] == 'searching'

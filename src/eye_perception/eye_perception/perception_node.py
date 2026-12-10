@@ -34,8 +34,7 @@ Parameters
   box_hold             s; keep a box's last pose this long after its tag was last seen, so one
                        missed detection does not erase it (2.0). A box not seen for longer is gone.
   yolo_period          s between YOLO runs; 0 runs it on every frame
-  yolo_forget_misses   a YOLO object is kept until Reachy has looked at its spot this many YOLO
-                       runs in a row, in view and not hidden, and found nothing there (5)
+  yolo_hold            s a YOLO object stays on the map after it was last seen (20.0)
   yolo_confirm_window  s; an object seen only once is dropped if not seen again within this (5.0)
 """
 import math
@@ -53,7 +52,7 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 
 from eye_perception.obstacle_detector import OCCUPIED, detect_obstacles, floor_model, tagged_box_grid
-from eye_perception.obstacle_memory import ObstacleMemory, in_clear_view
+from eye_perception.obstacle_memory import ObstacleMemory
 from eye_perception.tag_localizer import camera_body
 from eye_perception.tag_pipeline import TagPipeline, load_tags, quaternion
 from eye_perception.yolo_obstacles import (YoloDetector, camera_from_mount,
@@ -96,7 +95,7 @@ class PerceptionNode(Node):
                 raise ValueError(f'cannot read floor reference: {reference}')
             self.floor = floor_model(image)
         yolo_model = self.declare_parameter('yolo_model', '').value
-        yolo_conf = float(self.declare_parameter('yolo_conf', 0.30).value)
+        yolo_conf = float(self.declare_parameter('yolo_conf', 0.45).value)
         yolo_classes = self.declare_parameter('yolo_classes', '').value
         yolo_ignore = self.declare_parameter('yolo_ignore_classes', '').value
         self.yolo = (YoloDetector(yolo_model, conf_threshold=yolo_conf,
@@ -112,9 +111,9 @@ class PerceptionNode(Node):
         self.mount_cam = camera_from_mount(cam_h, cam_pitch) if cam_h > 0.0 else None
         self.state_pose = None              # latest (x, y, yaw) from /state
         self.box_last = {}                  # {id: (stamp last seen, T_world_box)}
-        # YOLO objects stay on the map until Reachy sees their spot empty (obstacle_memory.py).
+        # YOLO objects stay on the map 20 s after they were last seen (obstacle_memory.py).
         self.yolo_memory = ObstacleMemory(
-            forget_misses=int(self.declare_parameter('yolo_forget_misses', 5).value),
+            hold=float(self.declare_parameter('yolo_hold', 20.0).value),
             confirm_window=float(self.declare_parameter('yolo_confirm_window', 5.0).value))
         self.grid_stamp = None              # capture time of the last grid published
         self.bridge = CvBridge()
@@ -190,11 +189,7 @@ class PerceptionNode(Node):
                 ignore_tags=list(result.corners.values()),
             )
             robot_xy = robot_pose[:2] if robot_pose is not None else None
-            size = (image.shape[1], image.shape[0])
-            self.yolo_memory.update(
-                stamp, fresh,
-                lambda obs, others: in_clear_view(obs, others, cam, self.K, size, robot_xy),
-                robot_xy=robot_xy)
+            self.yolo_memory.update(stamp, fresh, robot_xy=robot_xy)
             self.publish_obstacles(msg.header.stamp, fresh)
             self.publish_objects(stamp, fresh)
         if cam is not None and (self.grid_stamp is None or stamp - self.grid_stamp >= self.grid_period):

@@ -5,7 +5,8 @@ import pytest
 
 from eye_planning.astar import (astar, line_cells, line_clear, path_blocked, plan, replan_due,
                                 resample, shortcut, why_no_route)
-from eye_planning.costmap import FREE, OCCUPIED, UNKNOWN, Grid, build_cost, inflate, remember
+from eye_planning.costmap import (FREE, OCCUPIED, UNKNOWN, Grid, build_cost, inflate, remember,
+                                  remember_for)
 
 
 def wall_grid(gap=True):
@@ -494,3 +495,15 @@ def test_why_no_route_says_when_reachy_has_not_seen_the_robot_or_the_goal():
     blocked[:, 19] = True                        # nothing seen leads there
     reason, nearest = why_no_route(grid, blocked, (0.3, 0.5), (1.7, 0.5), unknown=unknown)
     assert 'not seen the floor at the goal' in reason and nearest[0] < 1.0
+
+
+def test_a_cell_out_of_view_keeps_its_value_for_20_s_then_goes_back_to_unknown():
+    seen = np.array([[OCCUPIED, FREE]], dtype=np.int8)
+    hidden = np.array([[UNKNOWN, FREE]], dtype=np.int8)
+    memory, seen_at = remember_for(None, None, seen, 0.0)
+    memory, seen_at = remember_for(memory, seen_at, hidden, 20.0)
+    assert memory.tolist() == [[OCCUPIED, FREE]]
+    memory, seen_at = remember_for(memory, seen_at, hidden, 20.5)
+    assert memory.tolist() == [[UNKNOWN, FREE]]
+    memory, seen_at = remember_for(memory, seen_at, seen, 21.0)    # seen again
+    assert memory.tolist() == [[OCCUPIED, FREE]]

@@ -7,14 +7,16 @@ Subscribes   /eye/objects (String, JSON)        YOLO detections in `world`, from
                                                 cancels the goal sent for the old one
              /state (Odometry)                  robot position (x, y only)
 Publishes    /goal (PoseStamped in `world`)     the drive-to point; frame `cancel` cancels it
-             /eye/goal_status (String, JSON)    target, state, message, seen labels, object, goal
+             /eye/goal_status (String, JSON)    target, state, message, seen labels, object, goal.
+                                                state 'arrived' (with a success message) once the
+                                                robot gets within standoff + 4 cm of the object
 
 With the planner and controller running, a search makes the robot drive.
 
 Parameters   goal_object     class to look for at start ('' for none)
-             standoff        m between the robot's front and the object's edge at the goal (0.05)
+             standoff        m between the robot's front and the object's edge at the goal (0.02)
              robot_radius    m from the robot's centre to its front (0.105, TurtleBot3 Burger)
-             min_confidence  detections below this are ignored (0.3, the same as perception's yolo_conf)
+             min_confidence  detections below this are ignored (0.45, the same as perception's yolo_conf)
              stable_count    detections that must agree before the object counts as found (3)
              stable_radius   m; how closely they must agree (0.15)
              window          s; detections older than this are dropped (5.0; YOLO runs once a
@@ -61,9 +63,9 @@ class ObjectGoalNode(Node):
     def __init__(self):
         super().__init__('object_goal_node')
         self.picker = GoalPicker(
-            standoff=float(self.declare_parameter('standoff', 0.05).value),
+            standoff=float(self.declare_parameter('standoff', 0.02).value),
             robot_radius=float(self.declare_parameter('robot_radius', 0.105).value),
-            min_confidence=float(self.declare_parameter('min_confidence', 0.3).value),
+            min_confidence=float(self.declare_parameter('min_confidence', 0.45).value),
             stable_count=int(self.declare_parameter('stable_count', 3).value),
             stable_radius=float(self.declare_parameter('stable_radius', 0.15).value),
             window=float(self.declare_parameter('window', 5.0).value),
@@ -86,6 +88,10 @@ class ObjectGoalNode(Node):
         p = msg.pose.pose.position
         if math.isfinite(p.x) and math.isfinite(p.y):
             self.robot_xy = (float(p.x), float(p.y))
+            if self.picker.check_arrival(self.robot_xy):
+                self.get_logger().info(f'made it to the {self.picker.target}, '
+                                       f'{100 * self.picker.done_gap:.0f} cm from it')
+                self.publish_status(changed_only=True)
 
     def on_target(self, msg):
         self.set_target(msg.data)

@@ -353,7 +353,8 @@ between the robot and the bottle). 149 camera fixes, the longest gap 4.0 s; EKF 
 - The controller ran with a 12 s camera-fix limit. The longest gap was 4.0 s, right at the
   default 4 s limit, so with the default the robot would likely have paused there.
 - After moving bottles, restart `planner_node`: it remembers a bottle's old spot until Reachy sees
-  that spot clear, and a spot behind the other bottle never is.
+  that spot clear, and a spot behind the other bottle never is. (Since 2026-12-10 the planner
+  forgets a cell after 20 s out of view, `memory_hold`.)
 
 ```bash
 ros2 launch eye_bringup robot.launch.py reachy_host:=<reachy-ip> autonomy:=true planner_lidar:=false \
@@ -364,6 +365,31 @@ python3 -u /repo/tools/turtlebot/drive_loop.py --shape figure8 --margin 0.12 --d
 
 Check the floor past the map edge is clear before making the map bigger: the planner treats
 everything inside the map that Reachy hasn't marked as an obstacle as floor it may drive on.
+
+## 2026-12-10: drive to a named object, from the field map page
+
+Pick an object on the field map page (`field_map_node` with `drive:=true`) and press Drive: the
+robot stops with its front about 2 cm from the object and the page shows a green "Success!" line.
+Laptop and apple both ended 6 cm away.
+
+- **YOLO objects stay on the map 20 s** after they were last seen (`yolo_hold`,
+  obstacle_memory.py). Before it was 2 s: the robot drove between Reachy and a phone, the phone
+  dropped off the map and the robot ran it over (a phone is below the LiDAR). An object the robot
+  is standing on is dropped at once, and one seen only once is dropped after 5 s.
+- **`yolo_conf` is 0.45** (was 0.35; the goal picker's `min_confidence` matches). At 0.2-0.3 low
+  confidence misreads piled up into big blocked patches. A phone can sit near 0.45: lower it if one
+  goes missing.
+- **Goal 2 cm short:** object_goal_node's `standoff` (0.02) is now from the robot's front, not its
+  centre. The planner reaches such a goal with `goal_margin` 0 within `goal_area` 0.3 m of it (the
+  normal 0.18 m keep-out everywhere else), and near the goal the controller stops for the LiDAR at
+  `goal_stop_distance` 0.12 m and does not back off. A goal clicked by hand near a box gets the
+  same treatment.
+- **The planner's map forgets after 20 s** (`memory_hold`). It kept every cell Reachy couldn't see
+  forever, so old misreads blocked half the arena long after Reachy's map had dropped them.
+- **Use yolov8n, not yolov8s,** on the Mac. yolov8s finds cups and phones with more confidence but
+  uses about a core more: fixes arrived 1.1-1.6 s old, past the EKF's 1.0 s limit, the controller's
+  last fix aged past its 12 s limit, and the robot planned but never moved (it logs nothing then).
+  With yolov8n fixes are about 0.55 s old.
 
 ## Known problems
 

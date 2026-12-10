@@ -59,7 +59,7 @@ controller_node:
     stop_distance: 0.20       # LiDAR range straight ahead at which the robot stops
     slow_distance: 0.50       # ...and at which it starts to slow down
     goal_stop_distance: 0.12  # the stop within slow_distance of the goal, so it can get its front
-                              # 5 cm from an object it was sent to (LiDAR minimum range is 0.12)
+                              # 2 cm from an object it was sent to (LiDAR minimum range is 0.12)
     recovery: true            # back away and replan when the LiDAR stop holds the robot still
     stuck_time: 3.0           # s of no progress, with something ahead, before recovering
     back_distance: 0.15       # m

@@ -12,9 +12,11 @@ from statistics import median
 
 class GoalPicker:
 
-    def __init__(self, standoff=0.05, min_confidence=0.3, stable_count=3, stable_radius=0.15,
-                 window=5.0, move_threshold=0.25, seen_window=5.0, robot_radius=0.105):
+    def __init__(self, standoff=0.02, min_confidence=0.45, stable_count=3, stable_radius=0.15,
+                 window=5.0, move_threshold=0.25, seen_window=5.0, robot_radius=0.105,
+                 arrive_slack=0.04):
         self.standoff = standoff
+        self.arrive_slack = arrive_slack    # m past the standoff that still counts as arrived
         self.robot_radius = robot_radius
         self.min_confidence = min_confidence
         self.stable_count = stable_count
@@ -35,6 +37,7 @@ class GoalPicker:
         self.sent = False                   # a goal has been published for this target
         self.arrived = False                # robot already within reach of the object
         self.no_robot = False               # located, but no robot position to aim from
+        self.done_gap = None                # m from the robot's front to the object once it got there
 
     def set_target(self, name):
         """Start looking for `name` ('' stops). True if a goal had been sent for the old target."""
@@ -82,8 +85,20 @@ class GoalPicker:
             return None
         self.arrived = False
         self.sent = True
+        self.done_gap = None
         self.goal = (x + dx / dist * reach, y + dy / dist * reach)
         return self.goal
+
+    def check_arrival(self, robot_xy):
+        """True once, when the robot gets to the object after a goal was sent for it."""
+        if not self.sent or self.lock is None or robot_xy is None or self.done_gap is not None:
+            return False
+        x, y, radius = self.lock
+        gap = math.hypot(robot_xy[0] - x, robot_xy[1] - y) - radius - self.robot_radius
+        if gap > self.standoff + self.arrive_slack:
+            return False
+        self.done_gap = gap
+        return True
 
     def _locate(self):
         if len(self.sightings) < self.stable_count:
@@ -101,7 +116,11 @@ class GoalPicker:
         state, message = 'idle', 'Not looking for anything.'
         if self.target:
             name = self.target
-            if self.goal is not None:
+            if self.done_gap is not None:
+                state = 'arrived'
+                message = (f'Success! The robot made it to the {name}, '
+                           f'{max(0.0, self.done_gap) * 100:.0f} cm from it.')
+            elif self.goal is not None:
                 state = 'found'
                 message = (f'Found {name} at ({self.lock[0]:.2f}, {self.lock[1]:.2f}). '
                            f'Goal set {self.standoff:.2f} m short of it.')

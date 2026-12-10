@@ -62,11 +62,11 @@ def test_a_gap_that_only_the_tight_margin_passes_works_while_the_goal_is_free_at
     assert route.reaches_goal and route.margin == 0.05
 
 
-def test_a_goal_too_close_even_for_the_tight_margin_keeps_the_normal_short_route():
-    """A goal 15 cm from a box face is inside both keep-out zones (0.18 and 0.155 m): the short
-    route at the normal margin is what is wanted."""
+def test_a_goal_too_close_for_every_margin_keeps_the_normal_short_route():
+    """A goal 8 cm from a box face is inside the robot itself (0.105 m): the short route at the
+    normal margin is what is wanted."""
     box = (1.5, 0.75)
-    goal = (1.5 + 0.025 + 0.15, 0.75)
+    goal = (1.5 + 0.025 + 0.08, 0.75)
     grid = room(box=box)
     route = plan_route(grid, START, goal)
     gx, gy = grid.to_cell(*goal)
@@ -85,6 +85,22 @@ def test_a_goal_5_cm_from_the_robot_front_is_reached_at_the_tight_margin():
     normal = plan_route(grid, START, goal, tight_margin=0.075)
     assert not normal.reaches_goal
     assert route.reaches_goal and route.margin == 0.05
+
+
+def test_a_goal_2_cm_from_the_robot_front_is_reached_with_the_goal_margin():
+    """object_goal_node's goal: 0.105 + 0.02 from the box face, plus a cell. Inside the tight
+    zone too, so only the zero margin around the goal reaches it; the rest of the route keeps the
+    normal margin."""
+    box = (1.5, 0.75)
+    goal = (1.5 - 0.025 - 0.15, 0.75)
+    grid = room(box=box)
+    route = plan_route(grid, START, goal)
+    assert route.reaches_goal and route.margin == 0.0
+    far = route.blocked.copy()
+    normal = plan_route(grid, START, goal, goal_margin=0.075)
+    assert not normal.reaches_goal
+    gx, gy = grid.to_cell(1.2, 0.75)
+    assert far[gy, gx] == normal.blocked[gy, gx]
 
 
 def test_a_goal_off_the_grid_gets_the_normal_result_without_a_tight_attempt(monkeypatch):

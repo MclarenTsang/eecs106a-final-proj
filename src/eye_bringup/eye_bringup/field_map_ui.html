@@ -43,6 +43,7 @@ button.link { border: 0; background: none; padding: 0; text-align: left; text-de
 #driveBar { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 #resetBar { margin-top: 8px; }
 #goalStatus { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
+#goalStatus.arrived { color: #1a7f37; font-weight: 600; }
 
 .mapwrap { position: relative; line-height: 0; background: var(--surface); border: 1px solid var(--line); min-height: 120px; }
 #map { display: block; width: 100%; height: auto; }
@@ -320,6 +321,7 @@ function renderDrive() {
   const named = (g.state === 'searching' || g.state === 'found') && g.target;
   const text = (named ? g.target + ': ' : '') + (g.message || '');
   if (line.textContent !== text) line.textContent = text;
+  line.classList.toggle('arrived', g.state === 'arrived');
 }
 
 let labelSig = '';

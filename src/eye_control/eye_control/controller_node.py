@@ -18,7 +18,7 @@ Publishes    /cmd_vel (Twist)    rate-limited tracking commands, immediate zero 
 The robot stops on stale sensors, stale absolute localization, excessive pose uncertainty,
 a missing route or a route endpoint.
 If the LiDAR stop holds it still for a few seconds it backs away and asks for
-a new path (recovery.py).
+a new path (recovery.py), except within `slow_distance` of the goal.
 """
 import math
 import time
@@ -36,7 +36,7 @@ from sensor_msgs.msg import LaserScan, TimeReference
 from eye_control.controllers import CONTROLLERS, Limits
 from eye_control.recovery import Recovery, RecoveryParams
 from eye_control.safety import (CommandLimiter, lidar_points, localization_scale, scan_clearances,
-                                speed_scale, stop_distance_for)
+                                near_goal, speed_scale, stop_distance_for)
 
 CONTROL_PERIOD = 0.05              # s
 PLANAR = (0, 1, 5)
@@ -257,7 +257,11 @@ class ControllerNode(Node):
                 self.finish_route()
                 self.limiter.reset()
             else:
-                if self.recovery is not None:
+                # Near the goal the thing ahead is what it was sent to: crawl up, don't back off.
+                if self.recovery is not None and near_goal(
+                        self.pose[:2], self.goal, self.endpoint, self.slow_dist):
+                    self.recovery.new_path()
+                elif self.recovery is not None:
                     override, replan = self.recovery.step(now, self.pose, self.ctrl.progress,
                                                           self.scale, self.rear)
                     if override is not None:

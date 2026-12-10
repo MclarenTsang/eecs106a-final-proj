@@ -43,7 +43,7 @@ def test_search_then_three_detections_publishes_one_goal_in_world(monkeypatch):
     goal = node.pubs['/goal'].last
     assert goal.header.frame_id == 'world'
     assert goal.pose.orientation.w == 1.0
-    assert (goal.pose.position.x - 1.2) ** 2 + (goal.pose.position.y - 0.8) ** 2 == pytest.approx(0.215 ** 2)
+    assert (goal.pose.position.x - 1.2) ** 2 + (goal.pose.position.y - 0.8) ** 2 == pytest.approx(0.185 ** 2)
 
 
 def test_empty_target_cancels_the_goal_once(monkeypatch):
