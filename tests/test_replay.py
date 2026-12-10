@@ -1,4 +1,6 @@
 """E1: a recording played back through the stack gives the same estimates and plans as the live run."""
+import copy
+
 import numpy as np
 import pytest
 
@@ -16,6 +18,42 @@ def test_recording_round_trips_through_a_file(tmp_path):
         assert rec.count(stream) == live['recording'].count(stream) > 0, stream
     assert np.array_equal(rec.array('grid', 'data'), live['recording'].array('grid', 'data'))
     assert rec.meta['goal'] == list(live['sim'].cfg.goal)
+
+
+def test_recording_keeps_where_the_camera_looked_and_old_files_without_it_still_load(tmp_path):
+    live = run_sim.run('floor', seed=0, record=True, timeout=10.0)
+    rec = live['recording']
+    eye = live['sim'].eye
+    assert rec.count('camera') > 50
+    x, y, yaw = rec.array('camera', 'pose')[0]
+    assert (x, y) == pytest.approx(tuple(eye.xy)) and yaw == pytest.approx(eye.axis)
+    rec.save(tmp_path / 'new.npz')
+    assert Recording.load(tmp_path / 'new.npz').count('camera') == rec.count('camera')
+
+    rec.data['camera'] = {key: [] for key in rec.data['camera']}      # a file from before the stream
+    rec.save(tmp_path / 'old.npz')
+    with np.load(tmp_path / 'old.npz') as z:
+        assert not any(key.startswith('camera.') for key in z.files)
+    old = Recording.load(tmp_path / 'old.npz')
+    assert old.count('camera') == 0 and old.count('odom') == rec.count('odom')
+    assert replay.replay(old)['replans'] >= 1
+
+
+def test_extra_streams_only_reach_the_observer_and_do_not_change_the_replay():
+    rec = copy.deepcopy(run_sim.run('floor', seed=0, record=True, timeout=10.0)['recording'])
+    rec.add('camera', float(rec.array('odom', 't')[0]) - 0.05, pose=(1.0, -1.4, 1.5))
+    first = next(iter(rec.events(('odom', 'camera'))))
+    assert first[1] == 'camera'                                  # a camera event before any odom
+    plain = replay.replay(rec)
+    seen = []
+    extra = replay.replay(rec, extra_streams=('camera',),
+                          observer=lambda t, stream, item, stack: seen.append(stream))
+    assert seen.count('camera') == rec.count('camera') > 0
+    assert plain['log']['t'] == extra['log']['t']
+    assert plain['log']['cmd_t'] == extra['log']['cmd_t']
+    assert [None if c is None else tuple(c) for c in plain['log']['cmd']] ==         [None if c is None else tuple(c) for c in extra['log']['cmd']]
+    assert np.array_equal(plain['log']['est'], extra['log']['est'])
+    assert plain['time'] == extra['time']
 
 
 def test_replay_reproduces_the_live_estimates_and_plan(tmp_path):

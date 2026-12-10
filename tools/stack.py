@@ -17,7 +17,7 @@ import sys
 from collections import deque
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for _pkg in ('eye_sim', 'eye_control', 'eye_estimation', 'eye_planning'):
+for _pkg in ('eye_sim', 'eye_control', 'eye_estimation', 'eye_planning', 'eye_bringup'):
     _path = os.path.join(ROOT, 'src', _pkg)
     if _path not in sys.path:
         sys.path.insert(0, _path)

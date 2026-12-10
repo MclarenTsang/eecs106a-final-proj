@@ -2,8 +2,9 @@
 
 Holds what the stack reads: /odom, /scan, /eye/robot_fix and /eye/obstacle_grid,
 each with its arrival time `t` (seconds from the start of the recording), plus
-optional extras: the commands that were sent, the true pose (simulator only) and
-a `meta` dict (goal, arena, boxes, where Reachy stood).
+optional extras: the commands that were sent, the true pose (simulator only), where the camera
+was and which way it looked (`camera`, for the field map) and a `meta` dict (goal, arena, boxes,
+where Reachy stood).
 
 Made by `tools/run_sim.py --record FILE` or, from a ROS bag, by
 `tools/bag_to_recording.py`.
@@ -28,6 +29,7 @@ STREAMS = {
     'goal': ('xy',),
     'state': ('stamp', 'pose'),
     'lidar_map': ('stamp', 'data'),
+    'camera': ('pose',),               # x, y, yaw of the camera's viewing direction (older files: none)
 }
 
 

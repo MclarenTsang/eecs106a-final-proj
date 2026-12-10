@@ -54,6 +54,10 @@ def to_bag(rec, goal):
         msg = fake_ros.Odometry()
         msg.pose.pose = pose_msg(*pose)
         add('/sim/ground_truth', t, msg)
+    for t, pose in zip(rec.data['camera']['t'], rec.data['camera']['pose']):
+        msg = fake_ros.PoseStamped()
+        msg.pose = pose_msg(*pose)                           # body x along the view, as perception
+        add('/eye/camera_pose', t, msg)
     # A fix before the scan of the same step, as run_sim feeds them: scan matching starts from
     # the filter after the fix, so the order is part of what a replay reproduces.
     for t, s, pose, cov in zip(rec.data['fix']['t'], rec.data['fix']['stamp'],
@@ -94,8 +98,8 @@ def converted(live):
 
 def test_every_stream_comes_through(live, converted):
     rec = live['recording']
-    for stream in ('odom', 'scan', 'fix', 'grid', 'cmd', 'truth'):
-        assert converted.count(stream) == rec.count(stream), stream
+    for stream in ('odom', 'scan', 'fix', 'grid', 'cmd', 'truth', 'camera'):
+        assert converted.count(stream) == rec.count(stream) > 0, stream
     assert converted.meta == {'source': 'bag test', 'goal': list(live['sim'].cfg.goal)}
     assert converted.grid_resolution == rec.grid_resolution
     assert converted.scan_range_min == 0.12
@@ -117,6 +121,7 @@ def test_values_survive(live, converted):
     assert np.allclose(converted.array('fix', 'cov'), rec.array('fix', 'cov'))
     assert np.array_equal(converted.array('grid', 'data'), rec.array('grid', 'data'))
     assert np.allclose(converted.array('cmd', 'cmd'), rec.array('cmd', 'cmd'))
+    assert np.allclose(converted.array('camera', 'pose'), rec.array('camera', 'pose'), atol=1e-9)
 
 
 def test_a_converted_bag_replays_like_the_original(live, converted):

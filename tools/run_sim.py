@@ -50,7 +50,7 @@ def scene_of(sim):
     eye = sim.eye
     return dict(
         arena=[sim.world.width, sim.world.height],
-        boxes=[dict(name=b.name, cx=b.cx, cy=b.cy, w=b.w, h=b.h, visible=b.visible)
+        boxes=[dict(name=b.name, cx=b.cx, cy=b.cy, w=b.w, h=b.h, visible=b.visible, label=b.label)
                for b in sim.world.boxes.values()],
         eye=dict(x=eye.p.x, y=eye.p.y, height=eye.p.height, axis=eye.axis,
                  hfov=eye.p.hfov, range_max=eye.p.range_max),
@@ -85,6 +85,7 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
                               require_lidar_clearance=require_lidar_clearance)) if record else None
 
     cmd, next_control, reached_at = None, 0.0, None
+    next_camera = 0.0
     replans_seen, new_paths = 0, []          # when each new path came out of the planner
     log = dict(t=[], truth=[], est=[], fixes=[], pan=[], cmd_t=[], cmd=[], track_err=[])
     min_clearance = math.inf
@@ -128,6 +129,10 @@ def run(scenario='realistic', controller='pure_pursuit', seed=0, timeout=120.0,
                 head.on_camera(sim.t, eye.axis)
             sim.eye.pan_cmd = head.update(sim.t, stack.ekf.x if stack.ekf.ready else None,
                                           v_odom, eye.xy)
+
+        if rec is not None and sim.t >= next_camera:         # for the field map's view wedge
+            next_camera += HEAD_PERIOD
+            rec.add('camera', out.t, pose=(*sim.eye.xy, sim.eye.axis))
 
         control_due = sim.t >= next_control - 1e-9
         if control_due:

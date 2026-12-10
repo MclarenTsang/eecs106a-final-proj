@@ -70,6 +70,63 @@ ros2 launch eye_bringup robot.launch.py reachy_host:=192.168.5.2 head_tracker:=t
 (`192.168.5.2` is how Colima containers reach the Mac, through the SSH tunnels. On Linux with ROS
 installed, use Reachy's address instead.)
 
+## Field map (a live page of what the robots know)
+
+`field_map:=true` on `robot.launch.py` starts `field_map_node`. It draws the LiDAR map (built at the
+EKF pose, so with poses from Reachy's camera), what Reachy sees, the objects YOLO detected with their
+names and coordinates, the robot, its trails and the plan, and serves them as a web page with
+Reachy's camera picture and a search box. It works with `autonomy:=false` too.
+
+```bash
+ros2 launch eye_bringup robot.launch.py ... field_map:=true field_map_host:=0.0.0.0
+```
+
+(plus your usual arguments). Then open `http://127.0.0.1:8770/` in a browser on the laptop.
+
+- **In Docker** the page is only reachable from the host if the container was started with the port
+  published: add `-p 127.0.0.1:8770:8770` to the `docker run` line in [setup.md](setup.md), and launch
+  with `field_map_host:=0.0.0.0` as above (inside a container `127.0.0.1` is the container itself).
+  Outside Docker leave `field_map_host` at its default `127.0.0.1`, so only this computer can open the
+  page. The page has no password: with `0.0.0.0` on a machine that is not behind Docker's port
+  publishing, anyone on the network can see the camera picture, and with `field_map_drive:=true`
+  they can also drive the robot. Open the page by IP address or `localhost`: the server refuses
+  other host names (this blocks DNS rebinding).
+- **Search**: type a name (`bottle`) and press Locate. Every detected object whose name contains the
+  text is ringed on the map and listed with its `world` coordinates. Locate never moves the robot.
+- **Detected objects** come from `/eye/objects` (labelled; needs `yolo_model:=<weights file>` on the
+  launch, `ros2 launch eye_bringup robot.launch.py --show-args` lists the other `yolo_*` arguments).
+  They disappear from the map 3 s after the last message.
+- **Drive to it** is hidden unless you add `field_map_drive:=true`. It publishes the typed name on
+  `/eye/goal_object`, which `object_goal_node` turns into a `/goal`: **the robot drives** if the
+  controller is running. Stop publishes an empty name, which cancels that goal. The line under the
+  search box is `/eye/goal_status`.
+- `field_map_port` (default `8770`) changes the port; `0` turns the page off. If the port is taken the
+  node says so and carries on without the page.
+
+The same picture is still written to `<field_map_dir>/map.png` twice a second, with a bare viewer
+`index.html` next to it, for when publishing a port is not possible: give a folder inside the repo
+mount (`field_map_dir:=/ws/field_map` in the Windows recipe, `/repo/field_map` in the Mac/Colima
+recipe in [how_to_connect_to_reachy_robot.md](../how_to_connect_to_reachy_robot.md)) and open
+`field_map/index.html` on the host. The folder is git-ignored.
+
+Two more arguments. `field_map_margin` (default `1.5`) is the room shown round the arena, in m:
+the camera can stand up to 1.4 m outside the arena edge, and it is drawn at the picture's edge,
+labelled "Reachy (off map)", if it is further out than the margin. `field_map_camera:=true` also
+puts a thumbnail of `/image_raw` into `map.png` (the web page shows the camera either way). Layers
+and colours are in [simulator.md](simulator.md#field-map); `tools/draw_field_map.py` draws the same
+picture from a recording, and `tools/field_map_demo.py` serves the page from the simulator with no
+ROS at all.
+
+**Not tested on the real robots yet.** Tested on 2026-12-09 in a ROS Humble container with
+`sim.launch.py scenario:=search auto_goal:=false field_map_drive:=true` and the port published: the
+page, map, object list, Locate, Drive to it (the simulated robot drove to the bottle), the goal
+status line, and the camera picture from a stand-in `/image_raw` publisher. Never tried: real YOLO
+detections, Reachy's real camera stream, and Drive to it with the real TurtleBot.
+Things to check on the first run with the robots: that the page opens through the published port
+and the camera picture is live, that detected objects sit where the real objects are, that the LiDAR walls line up with the taped arena (a wrong `laser_x`,
+`laser_y` or `laser_yaw` shows as doubled or smeared walls), and that the view wedge points where
+the camera really looks.
+
 ## Head tracker vs tag-follow: which is which
 
 - **`head_tracker_node` (McLaren's, workstream C)** points the head at where the robot is in the

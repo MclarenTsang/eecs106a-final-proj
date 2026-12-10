@@ -33,14 +33,19 @@ from run_sim import marked_points, save_plot  # noqa: E402
 from eye_control.controllers import CONTROLLERS  # noqa: E402
 
 ODOM_ONLY_COV = np.diag([1e-6, 1e-6, 1e-6])
+DEFAULT_STREAMS = ('odom', 'scan', 'fix', 'grid', 'goal')       # what Recording.events() gives
 
 
 def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radius=0.105,
            use_lidar=True, scan_matching=None, ekf_inputs=None, laser=(0., 0., 0.),
-           v_cruise=0.18, margin=0.075, require_lidar_clearance=False):
+           v_cruise=0.18, margin=0.075, require_lidar_clearance=False, observer=None,
+           extra_streams=()):
     """Feed a Recording through a Stack. Returns a result dict shaped like run_sim.run()'s.
 
     `scan_matching` None: as the recording was made (run_sim stores it), else the Stack default.
+    `observer(t, stream, item, stack)` is called after the stack has handled each event, and for
+    the `extra_streams` too: tools/draw_field_map.py's way in. Those events go to the observer
+    only: they do not move the control ticks or the log, so the result is the same without them.
     """
     meta = rec.meta
     recorded_goals = goal is None and rec.count('goal') > 0
@@ -77,11 +82,19 @@ def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radiu
                   map_observer=compare_map if reference_maps else None)
     log = dict(t=[], est=[], truth=[], fixes=[], cmd_t=[], cmd=[], track_err=[])
 
-    events = list(rec.events())
-    if not events:
+    events = list(rec.events(DEFAULT_STREAMS + tuple(s for s in extra_streams
+                                                     if s not in DEFAULT_STREAMS)))
+    times = [e[0] for e in events if e[1] in DEFAULT_STREAMS]       # the replay's own timeline
+    if not times:
         raise ValueError('the recording is empty')
-    next_control = events[0][0]
-    for i, (t, stream, item) in enumerate(events):
+    next_control = times[0]
+    seen = 0
+    for t, stream, item in events:
+        if stream not in DEFAULT_STREAMS:
+            if observer is not None:
+                observer(t, stream, item, stack)
+            continue
+        seen += 1
         # Run pending ticks with only data available at that tick. A message
         # after a long silence must not retroactively authorize motion during it.
         while next_control < t - 1e-9:
@@ -113,8 +126,10 @@ def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radiu
                 stack.ctrl.set_path(None)
             else:
                 stack.replan()
+        if observer is not None:
+            observer(t, stream, item, stack)
 
-        last_at_t = i + 1 == len(events) or events[i + 1][0] > t
+        last_at_t = seen == len(times) or times[seen] > t
         if not last_at_t:
             continue                       # finish every message that arrived at t first
         if stack.ekf.ready:
@@ -137,7 +152,7 @@ def replay(rec, controller='pure_pursuit', goal=None, recovery=True, robot_radiu
 
     scene = {k: meta[k] for k in ('arena', 'boxes', 'eye', 'start') if k in meta}
     scene['goal'] = None if stack.goal is None else list(stack.goal)
-    duration = events[-1][0] - events[0][0]
+    duration = times[-1] - times[0]
     return dict(
         scene=scene, log=log, path=stack.points, grid=stack.grid, stack=stack,
         marks=marked_points(stack) if stack.grid is not None else None,

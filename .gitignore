@@ -16,6 +16,7 @@ venv/
 *.db3
 rosbag2_*/
 runs/
+field_map/
 *.png
 !docs/img/*.png
 

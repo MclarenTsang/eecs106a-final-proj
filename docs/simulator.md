@@ -43,6 +43,13 @@ ros2 launch eye_bringup sim.launch.py controller:=feedback_lin eye_mode:=command
 | `rviz` | `false` | `true` opens RViz with `src/eye_bringup/rviz/eye.rviz`. |
 | `goal_object` | empty | Label to drive to, for example `bottle`. Empty waits for one on `/eye/goal_object`. |
 | `auto_goal` | `true` | Send the scenario's own goal at start. `false` when searching for an object. |
+| `field_map` | `false` | `true` starts `field_map_node`, which writes `field_map/map.png` and `field_map/index.html` (see "Field map"). |
+| `field_map_dir` | `field_map` | Where it writes, relative to where you launch. In Docker give a folder inside the repo mount (for example `/ws/field_map`) to open the page on the host. |
+| `field_map_margin` | `1.5` | Metres of room drawn round the arena. |
+| `field_map_port` | `8770` | Port of the field map web page (`http://127.0.0.1:8770/`); `0` for no page. |
+| `field_map_host` | `127.0.0.1` | Address the page listens on. In Docker use `0.0.0.0` and start the container with `-p 127.0.0.1:8770:8770`. |
+| `field_map_drive` | `false` | `true` shows the page's Drive button, which publishes the chosen object on `/eye/goal_object` and so moves the robot. |
+| `arena_width`, `arena_height` | `3.0`, `2.0` | Only for the field map: the scenario's arena (`floor` is 2.0 x 1.5). |
 
 With `rviz:=true` the config already has fixed frame `world`, a top-down view of the arena, and the "2D Goal Pose" tool on `/goal`:
 click to send a new goal. "Publish Point" moves the nearest box to where you click. `/sim/ground_truth` is the true pose.
@@ -98,7 +105,7 @@ python tools/replay.py run.npz --controller feedback_lin --goal 2.5 1.0
 From the real robots, record a bag on the base station and convert it (needs ROS 2, once):
 
 ```bash
-ros2 bag record -o run1 /odom /scan /eye/robot_fix /eye/obstacle_grid /cmd_vel /goal
+ros2 bag record -o run1 /odom /scan /eye/robot_fix /eye/obstacle_grid /cmd_vel /goal /eye/camera_pose
 python3 tools/bag_to_recording.py run1 run1.npz
 python tools/replay.py run1.npz --plot run1.png                  # any laptop from here on
 ```
@@ -111,6 +118,61 @@ straight into the real nodes.
 The `.npz` format is in [recording.py](../tools/recording.py). `tools/fit_params.py run.npz`
 measures rates, limits, noise and delay from a recording, for
 [setup.md, "Measured numbers"](setup.md#5-measured-numbers).
+
+## Field map
+
+One top-down picture of the whole field in `world`: the TurtleBot's LiDAR map, what Reachy's camera
+sees, and the robot. The LiDAR layer is mapped at the EKF pose (odometry corrected by Reachy's
+camera fixes), so it is mapping with poses from vision. It is drawn on the arena plus a margin all
+round (1.5 m by default, as Reachy's camera can stand outside the arena edge), so the walls and
+furniture of the room outside the arena show up too. If the camera is still further out, it is drawn
+at the edge of the picture and labelled "Reachy (off map)".
+
+```bash
+python tools/draw_field_map.py --scenario hidden_box --out map.png --video map.mp4
+python tools/draw_field_map.py run1.npz --out map.png --margin 1.5 --laser 0.0 0.0 0.0
+```
+
+The first runs the simulator and draws it; the second draws a recording from `run_sim.py --record`
+or `bag_to_recording.py` (record `/eye/camera_pose` too if you want the view wedge). `--out` is the
+last frame. The video has a frame every 0.2 s of recording time. Live, the same picture is written
+twice a second by `field_map_node` (`field_map:=true`, see [handoff.md](handoff.md)). The live node
+has been run under ROS 2 Humble in Docker against the simulator (`scenario:=hidden_box`) and its
+page opened in a browser; it has not been run on the real robots. Layers, bottom to top:
+
+- **LiDAR map**: dark is occupied (the darker, the surer), white is free, light grey was never seen.
+  A wall seen once stays, so this is also a picture of what the LiDAR has covered.
+- **Reachy sees** (inside the arena only): orange is a cell it marks blocked (paler if it was seen
+  blocked earlier and is not in its latest frame), a faint aqua tint is a cell it has seen free.
+  A box the LiDAR outlines but orange does not fill is one Reachy misses (`hidden_box`).
+- **Reachy view**: the camera and its field of view as an aqua wedge. When no camera pose has come
+  for 2 s the wedge turns into grey outlines.
+- **Camera fixes** (yellow dots, one per centimetre the robot has moved, so a robot standing still
+  shows one) and the **trails**: blue is the EKF, grey dashed is raw odometry
+  put in the world at the first state (what odometry alone would have believed), green is the
+  simulator's true path.
+- **Plan and goal** (magenta), and **LiDAR hits now** (violet): the points of the latest scan.
+- **Detected objects** (diamonds): what YOLO found, each with its name, confidence and `world`
+  coordinates, from `/eye/objects`. The one you searched for is ringed. They are dropped 3 s after
+  the last message.
+- Dashed outlines are the simulator's true boxes, squares are anchor tags, if known.
+
+### The page
+
+`field_map_node` also serves the picture as a web page (`field_map_port`, default 8770): the map, a
+search box that rings every detected object whose name contains what you type and lists its
+coordinates, Reachy's camera picture, and a table of the detected objects. Hover the map for `world`
+coordinates; click an object or a table row to select it. To try it with no ROS and no robots:
+
+```bash
+python tools/field_map_demo.py --scenario hidden_box      # then open http://127.0.0.1:8770/
+```
+
+It replays the scenario in real time, over and over (`--once` for one pass, `--speed 2` for double
+speed, `--port` for another port). The simulator has no camera picture and no detector, so the demo
+lists the scenario's boxes (by the box's label where it has one, such as `bottle`, `backpack` and
+`chair` in `search`, otherwise as `box`) while they are inside Reachy's field of view and the page
+marks them "simulated detections"; `--camera-image FILE` shows a still in place of the camera.
 
 ## Ablation
 

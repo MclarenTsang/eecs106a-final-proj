@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field map</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #f9f9f9; --ink: #191919; --ink2: #666666; --line: #e7e7e7; --surface: #ffffff;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--ink2); }
+
+.page { max-width: 1680px; margin: 0 auto; padding: 14px 20px 32px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 18px; font-weight: 600; margin: 0; }
+h2 { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink2); margin: 0 0 8px; }
+.status { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ink); border: 2px solid var(--ink); }
+.stale .dot { background: transparent; border-color: var(--ink2); }
+.badge { border: 1px solid var(--ink); border-radius: 3px; padding: 1px 8px; font-size: 12px; }
+[hidden] { display: none !important; }
+
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 20px; margin-top: 16px; align-items: start; }
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+section { margin-bottom: 20px; }
+
+form.search { display: flex; flex-wrap: wrap; gap: 8px; }
+.search input { flex: 1 1 220px; min-width: 0; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ink2); border-radius: 3px; padding: 6px 10px; }
+button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ink); border-radius: 3px; padding: 6px 14px; cursor: pointer; }
+button.primary { background: var(--ink); color: var(--surface); }
+button.drive { border-width: 2px; border-style: dashed; font-weight: 600; }
+button.link { border: 0; background: none; padding: 0; text-align: left; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+#result { margin: 8px 0 0; min-height: 1.45em; }
+#driveBar { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#goalStatus { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
+
+.mapwrap { position: relative; line-height: 0; background: var(--surface); border: 1px solid var(--line); min-height: 120px; }
+#map { display: block; width: 100%; height: auto; }
+#mapWait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; line-height: 1.45; }
+#mapCanvas { position: absolute; left: 0; top: 0; touch-action: pan-y; }
+#tip { position: absolute; z-index: 2; pointer-events: none; line-height: 1.4; font-size: 12px; background: var(--surface); border: 1px solid var(--ink2); border-radius: 3px; padding: 5px 8px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+#tip b { display: block; }
+#coords { margin: 6px 0 0; font-size: 12px; color: var(--ink2); min-height: 1.45em; }
+
+.cam { position: relative; background: var(--surface); border: 1px solid var(--line); aspect-ratio: 4 / 3; overflow: hidden; }
+.cam img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#camEmpty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--ink2); text-align: center; padding: 8px; }
+#camCaption { margin: 6px 0 0; font-size: 12px; color: var(--ink2); min-height: 1.45em; }
+
+.tablewrap { max-height: 18rem; overflow: auto; border-top: 1px solid var(--line); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: right; font-weight: 600; font-size: 12px; color: var(--ink2); padding: 5px 6px; position: sticky; top: 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+th:nth-child(1), td:nth-child(1) { width: 1.2em; padding-right: 0; text-align: center; }
+th:nth-child(2), td:nth-child(2) { text-align: left; }
+tr.sel td { font-weight: 600; background: #f0f0f0; }
+tr.row { cursor: pointer; }
+#none { margin: 8px 0 0; color: var(--ink2); }
+
+dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; }
+dt { color: var(--ink2); }
+dd { margin: 0; }
+
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Field map</h1>
+    <span id="live" class="status stale"><span class="dot" aria-hidden="true"></span><span id="liveText" role="status">Stale</span></span>
+    <span id="liveDetail" class="muted"></span>
+    <span id="sim" class="badge" hidden>simulated detections</span>
+  </header>
+
+  <div class="grid">
+    <div>
+      <section>
+        <form id="searchForm" class="search" autocomplete="off">
+          <label class="sr" for="q">Find an object</label>
+          <input id="q" type="search" list="labels" placeholder="Find an object…" maxlength="64">
+          <datalist id="labels"></datalist>
+          <button type="submit" class="primary">Locate</button>
+          <button type="button" id="clear">Clear</button>
+        </form>
+        <p id="result" aria-live="polite"></p>
+        <div id="driveBar" hidden>
+          <button type="button" id="drive" class="drive">Drive to it (moves the robot)</button>
+          <button type="button" id="stop" class="drive">Stop</button>
+        </div>
+        <p id="goalStatus" aria-live="polite" hidden></p>
+      </section>
+
+      <section>
+        <div class="mapwrap">
+          <img id="map" alt="Map of the arena: LiDAR map, what Reachy sees, the robot, its plan and the detected objects" hidden>
+          <div id="mapWait" class="muted">Waiting for the map…</div>
+          <canvas id="mapCanvas"></canvas>
+          <div id="tip" hidden></div>
+        </div>
+        <p id="coords"></p>
+      </section>
+    </div>
+
+    <div>
+      <section>
+        <h2>Reachy camera</h2>
+        <div class="cam" id="camWrap">
+          <img id="cam" alt="Reachy camera preview" hidden>
+          <div id="camEmpty"><span>No camera image</span><span id="camAge"></span></div>
+        </div>
+        <p id="camCaption"></p>
+      </section>
+
+      <section>
+        <h2>Detected objects</h2>
+        <div class="tablewrap" id="tableWrap" tabindex="0" role="region" aria-label="Detected objects">
+          <table id="objTable" hidden>
+            <thead><tr><th><span class="sr">Selected</span></th><th>Object</th><th>Conf.</th><th>x (m)</th><th>y (m)</th><th>Dist. (m)</th></tr></thead>
+            <tbody id="objBody"></tbody>
+          </table>
+        </div>
+        <p id="none">No objects detected</p>
+      </section>
+
+      <section>
+        <h2>Status</h2>
+        <dl id="statusList"></dl>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const finite = v => typeof v === 'number' && isFinite(v);
+const num = (v, d = 2) => finite(v) ? v.toFixed(d) : '–';
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const LABEL_MAX = 64, HOVER_PX = 12, STALE_MS = 3000;
+const INK = '#191919', WHITE = '#ffffff';
+
+let state = null;            // last /state.json
+let stateOk = false;         // the last request for it worked
+let lastTime = null;         // state.time we last saw ...
+let lastAdvance = performance.now();   // ... and when it last changed
+let objs = [];               // state.objects plus the distance from the robot
+let mouse = null;            // pointer in CSS px over the map canvas, or null
+let pending = null;          // {text, until}: a search sent, not yet in the state
+let sendError = '';
+let notice = '';             // what the last drive/stop button press asked the robot to do
+let dirty = false;           // the user has typed in the search box
+let cameraOk = false;        // the last /camera.jpg request worked
+let raf = 0;
+
+const input = $('q'), mapImg = $('map'), mapCanvas = $('mapCanvas'), tip = $('tip');
+const camWrap = $('camWrap'), camImg = $('cam');
+
+// selecting -----------------------------------------------------------------------------------
+
+async function select(text) {
+  text = text.trim().slice(0, LABEL_MAX);
+  pending = { text, until: performance.now() + 3000 };
+  sendError = '';
+  notice = '';
+  dirty = false;
+  input.value = text;
+  render();
+  try {
+    const r = await fetch('/select', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: text }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+  } catch (e) {
+    pending = null;
+    sendError = 'Could not send the search (' + e.message + ')';
+    render();
+    return;
+  }
+  setTimeout(pollState, 150);
+}
+
+$('searchForm').addEventListener('submit', e => { e.preventDefault(); select(input.value); });
+// Locate matches any label that contains the text, but the robot only takes an exact class name:
+// if exactly one detected label contains it, send that label; otherwise send the text as typed
+// (nothing matches yet, or it is ambiguous, and the robot can wait for a class it has not seen).
+function driveName(typed) {
+  const q = typed.trim().slice(0, LABEL_MAX), low = q.toLowerCase();
+  const hits = new Map();
+  for (const o of objs) if (o.label.toLowerCase().includes(low)) hits.set(o.label.toLowerCase(), o.label);
+  return hits.size === 1 ? [...hits.values()][0] : q;
+}
+
+async function drive(text) {
+  text = text.trim().slice(0, LABEL_MAX);
+  sendError = '';
+  notice = '';
+  try {
+    const r = await fetch('/drive', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: text }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    notice = text ? 'Asked the robot to drive to ' + text : 'Asked the robot to stop';
+  } catch (e) {
+    sendError = 'Could not send the drive command (' + e.message + ')';
+  }
+  render();
+}
+
+$('drive').addEventListener('click', () => { if (input.value.trim()) drive(driveName(input.value)); });
+$('stop').addEventListener('click', () => drive(''));
+$('clear').addEventListener('click', () => { select(''); input.focus(); });
+input.addEventListener('input', () => { dirty = true; notice = ''; if (state) renderResult(); });
+input.addEventListener('blur', () => {
+  setTimeout(() => { if (document.activeElement !== input) dirty = false; }, 1500);
+});
+
+// state ---------------------------------------------------------------------------------------
+
+async function pollState() {
+  try {
+    const r = await fetch('/state.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const s = await r.json();
+    stateOk = true;
+    if (s.time !== lastTime) { lastTime = s.time; lastAdvance = performance.now(); }
+    state = s;
+  } catch (e) {
+    stateOk = false;
+  }
+  render();
+}
+
+function derive() {
+  const r = state && state.robot;
+  objs = ((state && state.objects) || []).filter(o => finite(o.x) && finite(o.y)).map(o => {
+    const dist = r && finite(r.x) && finite(r.y) ? Math.hypot(o.x - r.x, o.y - r.y) : null;
+    return Object.assign({}, o, { dist, label: String(o.label), selected: !!o.selected });
+  });
+}
+
+function render() {
+  const now = performance.now();
+  const stale = !stateOk || now - lastAdvance > STALE_MS;
+  $('live').classList.toggle('stale', stale);
+  $('liveText').textContent = stale ? 'Stale' : 'Live';
+  $('liveDetail').textContent = !stateOk ? (state ? 'no connection to the server' : 'waiting for the first map')
+    : stale ? 'no update for ' + Math.round((now - lastAdvance) / 1000) + ' s' : '';
+  if (!state) { renderResult(); return; }
+
+  if (pending && (pending.text === (state.selected || '') || now > pending.until)) pending = null;
+  derive();
+  $('sim').hidden = !state.simulated;
+  renderResult();
+  renderDrive();
+  renderLabels();
+  renderTable();
+  renderStatus();
+  renderCamera();
+  schedule();
+}
+
+function where(o) { return o.label + ' at (' + num(o.x) + ', ' + num(o.y) + ')'; }
+
+function renderResult() {
+  let text = '';
+  const sel = state ? state.selected || '' : '';
+  if (sendError) text = sendError;
+  else if (notice) text = notice;
+  else if (pending) text = pending.text ? 'Locating "' + pending.text + '"…' : '';
+  else if (sel) {
+    const hits = objs.filter(o => o.selected);
+    if (!hits.length) text = 'No "' + sel + '" in view right now';
+    else {
+      const shown = hits.slice(0, 6).map(where).join(', ');
+      text = hits.length + (hits.length === 1 ? ' match: ' : ' matches: ') + shown
+        + (hits.length > 6 ? ' and ' + (hits.length - 6) + ' more' : '');
+    }
+  }
+  if ($('result').textContent !== text) $('result').textContent = text;
+  if (state && !pending && !dirty && document.activeElement !== input && input.value !== sel) input.value = sel;
+}
+
+function renderDrive() {
+  $('driveBar').hidden = !state.drive;
+  const g = state.goal_status;
+  const line = $('goalStatus');
+  line.hidden = !g;
+  if (!g) return;
+  const named = (g.state === 'searching' || g.state === 'found') && g.target;
+  const text = (named ? g.target + ': ' : '') + (g.message || '');
+  if (line.textContent !== text) line.textContent = text;
+}
+
+let labelSig = '';
+function renderLabels() {
+  const labels = [...new Set(objs.map(o => o.label))].sort((a, b) => a.localeCompare(b));
+  const sig = labels.join('\n');
+  if (sig === labelSig) return;
+  labelSig = sig;
+  $('labels').replaceChildren(...labels.map(l => { const o = document.createElement('option'); o.value = l; return o; }));
+}
+
+function cell(text, cls) {
+  const td = document.createElement('td');
+  td.textContent = text;
+  if (cls) td.className = cls;
+  return td;
+}
+
+let tableSig = '';
+function renderTable() {
+  const rows = objs.slice().sort((a, b) =>
+    a.label.toLowerCase().localeCompare(b.label.toLowerCase())
+    || (a.dist === null) - (b.dist === null) || a.dist - b.dist);
+  $('none').hidden = rows.length > 0;
+  $('objTable').hidden = rows.length === 0;
+  // Rebuilding the rows on every poll can swallow a click that is halfway through (mousedown on
+  // the old row, mouseup on its replacement), so only rebuild when something shown has changed.
+  const sig = JSON.stringify(rows.map(o => [o.label, finite(o.confidence) ? Math.round(o.confidence * 100) : null,
+    num(o.x), num(o.y), o.selected, num(o.dist)]));
+  if (sig === tableSig) return;
+  tableSig = sig;
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.row : undefined;
+  const body = $('objBody');
+  body.replaceChildren(...rows.map((o, i) => {
+    const tr = document.createElement('tr');
+    tr.className = 'row' + (o.selected ? ' sel' : '');
+    const mark = document.createElement('td');
+    if (o.selected) {
+      const dot = document.createElement('span'); dot.textContent = '●'; dot.setAttribute('aria-hidden', 'true');
+      const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = 'selected';
+      mark.append(dot, sr);
+    }
+    const name = document.createElement('td');
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'link'; b.textContent = o.label; b.dataset.row = i;
+    b.setAttribute('aria-pressed', o.selected ? 'true' : 'false');
+    b.addEventListener('click', e => { e.stopPropagation(); select(o.label); });
+    name.append(b);
+    tr.append(mark, name, cell(finite(o.confidence) ? Math.round(o.confidence * 100) + '%' : '–'),
+      cell(num(o.x)), cell(num(o.y)), cell(num(o.dist)));
+    tr.addEventListener('click', () => select(o.label));
+    return tr;
+  }));
+  if (focused !== undefined) {
+    const again = body.querySelector('button[data-row="' + focused + '"]');
+    if (again) again.focus();
+  }
+}
+
+function renderStatus() {
+  const s = state, r = s.robot, c = s.camera, ci = s.camera_image;
+  const rows = [
+    ['Robot', r ? 'x ' + num(r.x) + ', y ' + num(r.y) + ', yaw ' + num(r.yaw * 180 / Math.PI, 0) + '°' : 'not seen'],
+    ['Reachy sees from', c ? 'x ' + num(c.x) + ', y ' + num(c.y)
+      + (finite(c.yaw) ? ', yaw ' + num(c.yaw * 180 / Math.PI, 0) + '°' : '') + ', ' + num(c.age, 1) + ' s ago' : 'not seen'],
+    ['Camera image', ci ? ci.width + '×' + ci.height + ' px, ' + num(ci.age, 1) + ' s old' : 'none'],
+    ['Goal', s.goal ? '(' + num(s.goal[0]) + ', ' + num(s.goal[1]) + ')' : 'none'],
+    ['Plan', (s.plan_points || 0) + ' points'],
+    ['Objects', finite(s.objects_age) ? objs.length + ' detected, updated ' + num(s.objects_age, 1) + ' s ago' : 'none received'],
+  ];
+  const dl = $('statusList');
+  const kids = [];
+  for (const [k, v] of rows) {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = v;
+    kids.push(dt, dd);
+  }
+  dl.replaceChildren(...kids);
+}
+
+// the two pictures ----------------------------------------------------------------------------
+
+// Loads into an off-screen Image first and swaps only once it has decoded, so the picture never
+// blanks. fetch + blob URL rather than a bare Image src: the responses are no-store, which would
+// make the swap download the same bytes a second time.
+async function swap(url, target) {
+  const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const blobUrl = URL.createObjectURL(await r.blob());
+  const probe = new Image();
+  probe.src = blobUrl;
+  try { await probe.decode(); } catch (e) { URL.revokeObjectURL(blobUrl); throw e; }
+  const old = target.dataset.blob;
+  target.src = blobUrl;
+  target.dataset.blob = blobUrl;
+  if (old) URL.revokeObjectURL(old);
+}
+
+function every(ms, fn) {
+  const step = async () => {
+    const t = performance.now();
+    try { await fn(); } catch (e) { /* keep what is on screen, try again */ }
+    setTimeout(step, Math.max(0, ms - (performance.now() - t)));
+  };
+  step();
+}
+
+mapImg.addEventListener('load', () => { mapImg.hidden = false; $('mapWait').hidden = true; schedule(); });
+
+function renderCamera() {
+  const ci = state.camera_image;
+  if (ci && finite(ci.width) && finite(ci.height) && ci.width > 0 && ci.height > 0) {
+    const ratio = ci.width + ' / ' + ci.height;
+    if (camWrap.style.aspectRatio !== ratio) camWrap.style.aspectRatio = ratio;
+  }
+  const showing = cameraOk && !!ci;
+  camImg.hidden = !showing;
+  $('camEmpty').hidden = showing;
+  $('camAge').textContent = ci && finite(ci.age) ? 'last frame ' + num(ci.age, 1) + ' s ago' : '';
+  $('camCaption').textContent = showing ? ci.width + '×' + ci.height + ' px, ' + num(ci.age, 1) + ' s old' : '';
+}
+
+// overlays ------------------------------------------------------------------------------------
+
+function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
+
+function frame() {
+  raf = 0;
+  drawMap();
+  if (!reduceMotion.matches && objs.some(o => o.selected)) schedule();
+}
+
+function fit(canvas, w, h) {
+  const d = window.devicePixelRatio || 1;
+  const pw = Math.round(w * d), ph = Math.round(h * d);
+  if (canvas.width !== pw) canvas.width = pw;
+  if (canvas.height !== ph) canvas.height = ph;
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  const c = canvas.getContext('2d');
+  c.setTransform(d, 0, 0, d, 0, 0);
+  c.clearRect(0, 0, w, h);
+  return c;
+}
+
+function ring(c, x, y, r, width) {
+  c.beginPath(); c.arc(x, y, r, 0, 2 * Math.PI);
+  c.strokeStyle = WHITE; c.lineWidth = width + 3; c.stroke();
+  c.strokeStyle = INK; c.lineWidth = width; c.stroke();
+}
+
+function drawMap() {
+  const w = mapImg.clientWidth, h = mapImg.clientHeight;
+  const c = fit(mapCanvas, w, h);
+  const m = state && state.map, im = state && state.image;
+  if (!m || !im || !w || !h || !(im.width > 0)) { tip.hidden = true; $('coords').textContent = ''; return; }
+  const k = w / im.width;
+  const toCss = (x, y) => [(m.left + (x - m.x_min) * m.scale) * k, (m.top + (m.y_max - y) * m.scale) * k];
+
+  const phase = reduceMotion.matches ? 0 : 0.5 + 0.5 * Math.sin(performance.now() / 1000 * 2 * Math.PI / 1.4);
+  for (const o of objs) {
+    if (!o.selected) continue;
+    const [x, y] = toCss(o.x, o.y);
+    ring(c, x, y, 15 + 5 * phase, 2);
+  }
+
+  // pointer: world coordinates, and the nearest object if it is close enough
+  let near = null;
+  if (mouse) {
+    let best = HOVER_PX;
+    for (const o of objs) {
+      const [x, y] = toCss(o.x, o.y);
+      const d = Math.hypot(x - mouse.x, y - mouse.y);
+      if (d <= best) { best = d; near = o; }
+    }
+  }
+  mapCanvas.style.cursor = near ? 'pointer' : 'default';
+  if (near) {
+    const [x, y] = toCss(near.x, near.y);
+    ring(c, x, y, 9, 1.5);
+  }
+  showTip(near, toCss);
+
+  let text = 'Move the pointer over the map to read coordinates';
+  if (mouse) {
+    const wx = (mouse.x / k - m.left) / m.scale + m.x_min;
+    const wy = m.y_max - (mouse.y / k - m.top) / m.scale;
+    const a = state.arena;
+    const inside = a ? wx >= m.x_min && wx <= a[0] - m.x_min && wy >= a[1] - m.y_max && wy <= m.y_max
+      : mouse.x / k >= m.left && mouse.y / k >= m.top;
+    if (inside) text = 'x ' + num(wx) + ' m, y ' + num(wy) + ' m';
+  }
+  $('coords').textContent = text;
+}
+
+function showTip(o, toCss) {
+  if (!o) { tip.hidden = true; return; }
+  const lines = [];
+  const head = document.createElement('b');
+  head.textContent = o.label;
+  lines.push(head);
+  const add = t => { const d = document.createElement('div'); d.textContent = t; lines.push(d); };
+  if (finite(o.confidence)) add('confidence ' + Math.round(o.confidence * 100) + '%');
+  add('x ' + num(o.x) + ' m, y ' + num(o.y) + ' m');
+  const size = [['w', o.width], ['d', o.depth], ['h', o.height]].filter(p => finite(p[1]));
+  if (size.length) add('size ' + size.map(p => p[0] + ' ' + num(p[1])).join(' × ') + ' m');
+  else if (finite(o.radius)) add('radius ' + num(o.radius) + ' m');
+  if (o.dist !== null) add(num(o.dist) + ' m from the robot');
+  tip.replaceChildren(...lines);
+  tip.hidden = false;
+  const wrap = tip.parentElement;
+  let x = mouse.x + 14, y = mouse.y + 14;
+  if (x + tip.offsetWidth > wrap.clientWidth) x = mouse.x - 14 - tip.offsetWidth;
+  if (y + tip.offsetHeight > wrap.clientHeight) y = mouse.y - 14 - tip.offsetHeight;
+  tip.style.left = Math.max(0, x) + 'px';
+  tip.style.top = Math.max(0, y) + 'px';
+}
+
+mapCanvas.addEventListener('pointermove', e => {
+  const r = mapCanvas.getBoundingClientRect();
+  mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+  schedule();
+});
+mapCanvas.addEventListener('pointerleave', () => { mouse = null; schedule(); });
+mapCanvas.addEventListener('click', e => {
+  const r = mapCanvas.getBoundingClientRect();
+  mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+  drawMap();
+  const label = mapCanvas.style.cursor === 'pointer' && nearestLabel();
+  if (label) select(label);
+});
+
+// the label under the pointer, by the same rule drawMap uses
+function nearestLabel() {
+  const m = state && state.map, im = state && state.image;
+  if (!m || !im || !mouse) return '';
+  const k = mapImg.clientWidth / im.width;
+  let best = HOVER_PX, label = '';
+  for (const o of objs) {
+    const d = Math.hypot((m.left + (o.x - m.x_min) * m.scale) * k - mouse.x, (m.top + (m.y_max - o.y) * m.scale) * k - mouse.y);
+    if (d <= best) { best = d; label = o.label; }
+  }
+  return label;
+}
+
+new ResizeObserver(schedule).observe(mapImg);
+reduceMotion.addEventListener('change', schedule);
+
+every(500, pollState);
+every(500, () => swap('/map.png', mapImg));
+every(200, async () => {
+  if (!state || !state.camera_image) { if (cameraOk) { cameraOk = false; if (state) renderCamera(); } return; }
+  try { await swap('/camera.jpg', camImg); cameraOk = true; }
+  catch (e) { cameraOk = false; throw e; }
+  finally { if (state) renderCamera(); }
+});
+</script>
+</body>
+</html>

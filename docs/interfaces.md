@@ -21,25 +21,25 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 
 | Topic | Type | From | To |
 |---|---|---|---|
-| `/eye/robot_fix` | `PoseWithCovarianceStamped` | perception | EKF, head tracker |
+| `/eye/robot_fix` | `PoseWithCovarianceStamped` | perception | EKF, head tracker, field_map_node |
 | `/eye/last_absolute_fix` | `sensor_msgs/TimeReference` | EKF | controller |
-| `/eye/camera_pose` | `PoseStamped` | perception | head tracker, logging |
-| `/eye/obstacle_grid` | `OccupancyGrid` | perception | planner |
-| `/eye/objects` | `std_msgs/String` (JSON) | perception, simulator | `object_goal_node`, operator page |
-| `/eye/goal_object` | `std_msgs/String` | operator, operator page | `object_goal_node` |
-| `/eye/goal_status` | `std_msgs/String` (JSON) | `object_goal_node` | operator page, operator |
+| `/eye/camera_pose` | `PoseStamped` | perception | head tracker, logging, field_map_node |
+| `/eye/obstacle_grid` | `OccupancyGrid` | perception | planner, field_map_node |
+| `/eye/objects` | `std_msgs/String` (JSON) | perception, simulator | `object_goal_node`, field_map_node (map layer and the page's search) |
+| `/eye/goal_object` | `std_msgs/String` | operator, field_map_node (the page's Drive and Stop buttons, only with `field_map_drive:=true`) | `object_goal_node` |
+| `/eye/goal_status` | `std_msgs/String` (JSON) | `object_goal_node` | field_map_node (status line on the page), operator |
 | `/eye/head_cmd` | `std_msgs/Float64` | head tracker | Reachy bridge or simulator |
-| `/odom` | `Odometry` | TurtleBot or simulator | EKF |
-| `/scan` | `LaserScan` | TurtleBot or simulator | controller, planner (LiDAR layer of the costmap), EKF (scan matching) |
-| `/state` | `Odometry` | EKF | planner, controller, head tracker |
+| `/odom` | `Odometry` | TurtleBot or simulator | EKF, field_map_node |
+| `/scan` | `LaserScan` | TurtleBot or simulator | controller, planner (LiDAR layer of the costmap), EKF (scan matching), field_map_node |
+| `/state` | `Odometry` | EKF | planner, controller, head tracker, field_map_node |
 | `/costmap` | `OccupancyGrid` | planner | RViz, logging |
 | `/lidar_map` | `OccupancyGrid` | planner | EKF (scan matching) |
-| `/plan` | `Path` | planner | controller |
+| `/plan` | `Path` | planner | controller, field_map_node |
 | `/eye/plan_goal` | `PoseStamped` | planner | controller |
 | `/replan_request` | `PoseArray` | controller | planner |
 | `/cmd_vel` | `Twist` | controller | TurtleBot or simulator |
-| `/goal` | `PoseStamped` | RViz, simulator or `object_goal_node` | planner and controller |
-| `/image_raw`, `/camera_info` | `Image`, `CameraInfo` | Reachy bridge | perception |
+| `/goal` | `PoseStamped` | RViz, simulator or `object_goal_node` | planner and controller, field_map_node |
+| `/image_raw`, `/camera_info` | `Image`, `CameraInfo` | Reachy bridge | perception, field_map_node (`/image_raw` only, for the page's camera preview) |
 
 Simulator only: `/sim/ground_truth` (`Odometry`, the true pose) and `/clicked_point` (moves a box).
 
