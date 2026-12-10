@@ -4,6 +4,10 @@
     ros2 launch eye_bringup sim.launch.py scenario:=replan controller:=feedback_lin
     ros2 launch eye_bringup sim.launch.py eye_mode:=commanded      # use head_tracker_node
     ros2 launch eye_bringup sim.launch.py rviz:=true               # open RViz
+    ros2 launch eye_bringup sim.launch.py mission:=true            # wait for "go to b3"
+
+With mission:=true the scenario's own goal is not sent. Name a box the eye has mapped instead:
+    ros2 topic pub --once /eye/voice_transcript std_msgs/String "data: 'go to b3'"
 """
 import os
 
@@ -35,10 +39,16 @@ def generate_launch_description():
         DeclareLaunchArgument('eye_height', default_value='-1.0',
                               description='camera height in m; below 0 keeps the scenario value'),
         DeclareLaunchArgument('rviz', default_value='false', description='open RViz'),
+        DeclareLaunchArgument('mission', default_value='false',
+                              description='go to named objects on /eye/voice_transcript'),
+        DeclareLaunchArgument('open_model_dir', default_value='',
+                              description='local OWLv2 model; empty: only objects already seen'),
 
         Node(package='eye_sim', executable='sim_node', output='screen', parameters=[{
             'scenario': scenario,
             'wait_for_stack': True,
+            'auto_goal': ParameterValue(PythonExpression(
+                ["'", LaunchConfiguration('mission'), "' != 'true'"]), value_type=bool),
             'seed': ParameterValue(LaunchConfiguration('seed'), value_type=int),
             'eye_mode': eye_mode,
             'eye_height': ParameterValue(LaunchConfiguration('eye_height'), value_type=float),
@@ -51,6 +61,10 @@ def generate_launch_description():
         Node(package='eye_estimation', executable='head_tracker_node', output='screen',
              parameters=[params, {'tags_file': tags}],
              condition=IfCondition(PythonExpression(["'", eye_mode, "' == 'commanded'"]))),
+        Node(package='eye_mission', executable='voice_rehearsal', output='screen',
+             parameters=[{'goal_topic': '/goal', 'plan_topic': '/plan',
+                          'open_model_dir': LaunchConfiguration('open_model_dir')}],
+             condition=IfCondition(LaunchConfiguration('mission'))),
         Node(package='rviz2', executable='rviz2', arguments=['-d', rviz_config], output='screen',
              condition=IfCondition(LaunchConfiguration('rviz'))),
     ])

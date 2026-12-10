@@ -2,6 +2,10 @@
 
 The TurtleBot driver must already publish /odom and /scan and accept /cmd_vel.
 See docs/setup.md for the fixed-head startup and hardware checks.
+
+mission:=true also starts the "go to the <object>" mission on the live /goal and /plan. Give the
+boxes names in tags_file (box_tags: 20: {..., name: red box}) and type a command:
+    ros2 topic pub --once /eye/voice_transcript std_msgs/String "data: 'go to the red box'"
 """
 import os
 
@@ -60,6 +64,10 @@ def generate_launch_description():
                               description='Empty-arena colour reference image for tag-free mapping'),
         DeclareLaunchArgument('v_cruise', default_value='0.08'),
         DeclareLaunchArgument('require_lidar_clearance', default_value='false'),
+        DeclareLaunchArgument('mission', default_value='false',
+                              description='go to named objects on /eye/voice_transcript'),
+        DeclareLaunchArgument('open_model_dir', default_value='',
+                              description='local OWLv2 model; empty: only objects already seen'),
         SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE',
                                os.environ.get('FASTRTPS_DEFAULT_PROFILES_FILE', dds)),
         OpaqueFunction(function=validate_calibration),
@@ -88,6 +96,14 @@ def generate_launch_description():
              parameters=[params, laser, {'controller': LaunchConfiguration('controller'),
                                   'v_cruise': ParameterValue(LaunchConfiguration('v_cruise'),
                                                              value_type=float)}]),
+        Node(package='eye_mission', executable='voice_rehearsal', output='screen',
+             parameters=[laser, {'goal_topic': '/goal', 'plan_topic': '/plan',
+                                 'open_model_dir': LaunchConfiguration('open_model_dir'),
+                                 'arena_width': ParameterValue(LaunchConfiguration('arena_width'),
+                                                               value_type=float),
+                                 'arena_height': ParameterValue(LaunchConfiguration('arena_height'),
+                                                                value_type=float)}],
+             condition=IfCondition(LaunchConfiguration('mission'))),
         Node(package='rviz2', executable='rviz2', arguments=['-d', rviz_config], output='screen',
              condition=IfCondition(LaunchConfiguration('rviz'))),
     ])

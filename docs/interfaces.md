@@ -37,6 +37,8 @@ TF tree: `world -> odom -> base_footprint -> base_scan`.
 | `/cmd_vel` | `Twist` | controller | TurtleBot or simulator |
 | `/goal` | `PoseStamped` | RViz or simulator | planner and controller |
 | `/image_raw`, `/camera_info` | `Image`, `CameraInfo` | Reachy bridge | perception |
+| `/eye/seen_objects` | `std_msgs/String` (JSON) | perception or simulator | mission |
+| `/eye/target_footprint` | `PolygonStamped` | mission | planner |
 
 Simulator only: `/sim/ground_truth` (`Odometry`, the true pose) and `/clicked_point` (moves a box).
 
@@ -71,6 +73,19 @@ first camera fix arrives.
 away. The poses (only positions are used) are the LiDAR hits in front of the robot, in `world`.
 The planner marks those cells blocked for the rest of the run and plans a new path. An empty array
 just asks for a replan. Stand-in until the costmap's LiDAR layer (D1) is proven on hardware.
+
+**`/eye/seen_objects`** The tagged boxes perception holds in view, sent with each obstacle grid as a
+JSON list of `{id, name, aliases, x, y, yaw, w, h, stamp, footprint}`: position and yaw in `world`,
+size in metres, `stamp` the capture time in seconds, `footprint` the four floor corners `[[x, y], ...]`.
+`name` and `aliases` come from `box_tags` in tags.yaml (`20: {w: 0.17, h: 0.17, height: 0.09, name: red box}`);
+a box without a name is `"box <id>"`. The simulator sends its mapped boxes by scenario name (`b1`, ...).
+The mission keeps the last place each one was seen, so it can drive to a box that has left the view.
+
+**`/eye/target_footprint`** The floor outline of the object the mission is driving to, in `world`. The
+planner blocks it like an obstacle until the next footprint (an empty polygon clears it), so a low
+object the LiDAR passes over is still avoided, and republishes `/costmap` stamped with the
+footprint's stamp. The mission waits for that costmap (up to 1 s), then picks its goal beside the
+object with `eye_planning.approach.choose_approach` and sends it on `/goal` like a click.
 
 **`/lidar_map`** The planner's LiDAR layer in `world`, on the same cells as `/eye/obstacle_grid`:
 `0`-`100` the probability that the cell is occupied (from the log-odds, rounded up, so `> 70` is

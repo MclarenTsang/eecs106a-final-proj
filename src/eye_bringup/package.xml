@@ -23,6 +23,7 @@
   <exec_depend>eye_estimation</exec_depend>
   <exec_depend>eye_perception</exec_depend>
   <exec_depend>eye_planning</exec_depend>
+  <exec_depend>eye_mission</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>rviz2</exec_depend>
 

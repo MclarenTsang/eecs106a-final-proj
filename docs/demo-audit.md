@@ -250,6 +250,20 @@ For the ROS software smoke, run `ROS_DOMAIN_ID=89 ROS_LOCALHOST_ONLY=1 python3 t
 
 During offline verification, the model found a blue shoe and a black backpack in saved product photos. The colour check rejected a high-scoring red-shoe prediction on a blue-shoe photo. With a test calibration, both the typed request and a synthesized WAV for “find the blue shoe” ran through the real model and finished 9 cm from the commanded approach point in simulation. The camera pose and LiDAR returns in that navigation test were simulated. [Test image dataset](https://huggingface.co/datasets/hgjun/fashion-product-images-small)
 
+### Go to an object Reachy has already seen
+
+The mission remembers what Reachy has seen. That covers tagged boxes from perception's `/eye/seen_objects`, named in `box_tags` (`20: {w: 0.17, h: 0.17, height: 0.09, name: red box}`), and anything an open-vision search located. A command naming one of them drives straight there, with no scan. The object's outline goes to the planner first, on `/eye/target_footprint`, so the planner avoids it even if the LiDAR passes over it. The goal is then the cheapest reachable spot beside the object on the planner's costmap (`eye_planning/approach.py`). The old rule stopped 0.30 m from the centre on the line toward the robot, which for a 30 × 15 cm box lies inside the blocked zone, so the robot reported "no route". A tagged target is confirmed by its tag still being in view, because the LiDAR passes over a 9 cm box.
+
+```bash
+ros2 launch eye_bringup sim.launch.py mission:=true            # simulator: boxes b1-b4
+ros2 launch eye_bringup robot.launch.py mission:=true ...      # robot: the usual arguments
+ros2 topic pub --once /eye/voice_transcript std_msgs/String "data: 'go to the red box'"
+ros2 topic pub --once /eye/voice_transcript std_msgs/String "data: 'what have you seen'"
+ros2 topic echo /eye/voice_report
+```
+
+With no `open_model_dir` the mission uses memory only and says "I have not seen the white shoe yet." for anything else. In the offline closed-loop test (`tests/test_go_to_object_sim.py`, Realistic layout plus a 30 × 15 cm box with its long side toward the robot) the robot stopped 3.6 cm from the chosen spot with no collision on seeds 0–2. Hardware has not been tried.
+
 ### Live camera and detection preview
 
 The preview is the operator's search console: Reachy's live camera beside the latest OWLv2 detections, with the controls to find an object and send it to the base station. It talks to the operator port of the bridge, so start the bridge on the robot first and leave it running. It owns the camera and the head, so close any other Reachy camera client.
