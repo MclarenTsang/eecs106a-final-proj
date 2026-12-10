@@ -20,6 +20,10 @@ perception_node:
     # same 1.5 cm median miss.
     pixel_noise: 3.0
     heading_noise_deg: 4.0
+    # With YOLO on every frame (4-core laptop, 2026-12-09) robot fixes reached the EKF a median
+    # 1.18 s after capture, past its 1 s limit, so 90% were dropped and the controller kept
+    # stopping on stale fixes. Once a second is enough for objects that stay put.
+    yolo_period: 1.0
 
 planner_node:
   ros__parameters:

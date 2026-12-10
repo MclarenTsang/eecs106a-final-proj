@@ -246,3 +246,21 @@ def test_yolo_obstacles_publish_xyz_and_populate_obstacle_grid(monkeypatch):
     assert grid_msg is not None
     data = grid_array(grid_msg)
     assert data[int(p.y / 0.025), int(p.x / 0.025)] == 100
+
+
+def test_yolo_period_runs_the_detector_at_most_once_per_period(monkeypatch):
+    mod = fake_ros.load('eye_perception.perception_node', monkeypatch,
+                        {'tags_file': TAGS, 'yolo_period': 1.0})
+    pnode = mod.PerceptionNode()
+    calls = []
+
+    class CountingYolo:
+        def detect(self, _image):
+            calls.append(1)
+            return []
+
+    pnode.yolo = CountingYolo()
+    pnode.subs['/camera_info'](fake_ros.camera_info(K))
+    for stamp in (20.0, 20.2, 20.9, 21.0, 21.5, 22.1):
+        pnode.subs['/image_raw'](fake_ros.image(render_box(anchor=True, box=False), stamp=stamp))
+    assert len(calls) == 3                       # 20.0, 21.0 and 22.1

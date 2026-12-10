@@ -97,6 +97,11 @@ class PerceptionNode(Node):
         self.yolo = (YoloDetector(yolo_model, conf_threshold=yolo_conf,
                                   classes=yolo_classes, ignore_classes=yolo_ignore)
                      if yolo_model else None)
+        # YOLO on a laptop CPU takes long enough that frames queue up behind it, and the robot
+        # fixes then reach the EKF too late to use. Objects that sit still don't need it on every
+        # frame: 0 runs it on every frame, a positive value at most once per that many seconds.
+        self.yolo_period = float(self.declare_parameter('yolo_period', 0.0).value)
+        self.yolo_stamp = None
         cam_h = float(self.declare_parameter('camera_height', 0.0).value)
         cam_pitch = float(self.declare_parameter('camera_pitch_deg', 25.0).value)
         self.mount_cam = camera_from_mount(cam_h, cam_pitch) if cam_h > 0.0 else None
@@ -167,7 +172,9 @@ class PerceptionNode(Node):
         if cam is None and self.mount_cam is not None:
             cam = self.mount_cam
         robot_pose = tuple(result.fix.pose) if result.fix is not None else self.state_pose
-        if self.yolo is not None and cam is not None:
+        yolo_due = self.yolo_stamp is None or not 0 <= stamp - self.yolo_stamp < self.yolo_period
+        if self.yolo is not None and cam is not None and yolo_due:
+            self.yolo_stamp = stamp
             dets = self.yolo.detect(image)
             fresh = localize_detections(
                 dets, image.shape, self.K, cam, dist=self.dist,
