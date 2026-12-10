@@ -152,8 +152,13 @@ class TagPipeline:
         self.pan_pivot = None if pan_pivot is None else np.asarray(pan_pivot, dtype=float)
 
     def camera_pose(self, stamp, head_yaw=None):
-        """The remembered camera pose, or None if there is none or it is too old."""
-        if self.T_world_cam is None or not 0 <= stamp - self.camera_stamp <= self.camera_pose_max_age:
+        """The remembered camera pose, or None if there is none or it is too old.
+
+        camera_pose_max_age 0 means it never gets too old: the last pose is used until an
+        anchor is seen again."""
+        if self.T_world_cam is None or stamp < self.camera_stamp:
+            return None
+        if 0 < self.camera_pose_max_age < stamp - self.camera_stamp:
             return None
         if self.camera_stamp == stamp or not self.moving_camera:
             return self.T_world_cam

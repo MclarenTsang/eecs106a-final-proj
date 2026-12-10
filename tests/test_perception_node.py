@@ -32,6 +32,14 @@ def node(monkeypatch):
     return mod.PerceptionNode()
 
 
+@pytest.fixture
+def node_1s(monkeypatch):
+    """A node that forgets the camera pose 1 s after the last anchor (the default keeps it)."""
+    mod = fake_ros.load('eye_perception.perception_node', monkeypatch,
+                        {'tags_file': TAGS, 'camera_pose_max_age': 1.0})
+    return mod.PerceptionNode()
+
+
 def render(anchor=True, robot=True):
     cfg, robot_tags, anchor_tags, _ = load_tags(TAGS)
     scene = Scene(K)
@@ -87,7 +95,17 @@ def test_publishes_camera_pose_and_fix_stamped_at_capture(node):
     assert np.all(cov[2:5, :] == 0) and np.all(cov[:, 2:5] == 0)  # z, roll, pitch left empty
 
 
-def test_no_anchor_for_too_long_means_no_fix_and_a_warning(node):
+def test_with_no_anchor_in_view_the_last_camera_pose_is_kept(node):
+    node.subs['/camera_info'](fake_ros.camera_info(K))
+    node.subs['/image_raw'](fake_ros.image(render(robot=False), stamp=1.0))
+    node.subs['/image_raw'](fake_ros.image(render(anchor=False), stamp=200.0))
+    assert len(node.pubs['/eye/robot_fix'].sent) == 1              # the anchor was seen 199 s ago
+    assert len(node.pubs['/eye/camera_pose'].sent) == 1            # only a seen anchor is published
+    assert not any('no recent camera pose' in text for _, text in node.logger.lines)
+
+
+def test_no_anchor_for_too_long_means_no_fix_and_a_warning(node_1s):
+    node = node_1s
     node.subs['/camera_info'](fake_ros.camera_info(K))
     node.subs['/image_raw'](fake_ros.image(render(robot=False), stamp=1.0))
     node.subs['/image_raw'](fake_ros.image(render(anchor=False), stamp=1.5))
@@ -171,7 +189,8 @@ def test_a_box_seen_between_grids_is_not_lost(node):
     assert (grid_array(grids.last) == 100).sum() > 0
 
 
-def test_no_grid_without_a_camera_pose(node):
+def test_no_grid_without_a_camera_pose(node_1s):
+    node = node_1s
     node.subs['/camera_info'](fake_ros.camera_info(K))
     feed(node, 1.0, anchor=False)
     assert node.pubs['/eye/obstacle_grid'].last is None

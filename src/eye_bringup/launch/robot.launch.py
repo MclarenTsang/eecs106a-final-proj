@@ -61,9 +61,9 @@ def generate_launch_description():
                                           'no anchor needed; overrides head_tracker'),
         DeclareLaunchArgument('reachy_pivot', default_value='',
                               description='Measured world x,y of the Reachy pan axis'),
-        DeclareLaunchArgument('camera_pose_max_age', default_value='1.0',
-                              description='s to keep the camera pose with no anchor in view '
-                                          '(longer is fine once reachy_pivot is set)'),
+        DeclareLaunchArgument('camera_pose_max_age', default_value='0.0',
+                              description='s to keep the camera pose with no anchor in view; '
+                                          '0 keeps the last one until an anchor is seen again'),
         DeclareLaunchArgument('arena_width', default_value='2.0'),
         DeclareLaunchArgument('arena_height', default_value='1.5'),
         DeclareLaunchArgument('laser_x', default_value='0.0', description='Laser forward of axle (m)'),

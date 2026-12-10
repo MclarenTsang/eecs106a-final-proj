@@ -16,9 +16,10 @@ robot_tags:
 
 # Tags taped flat on the floor at known spots. They define the world frame W:
 # origin at one arena corner, x along the long side, z up.
-# Reachy must see at least one anchor whenever the head has moved, or fixes stop after
-# perception_node's camera_pose_max_age (1 s). With a ~75 deg view from the middle of the
-# long side, these corner spots are all out of frame: put anchors where the camera looks.
+# With no anchor in view perception_node keeps the last camera pose (camera_pose_max_age 0,
+# the default), so a head that moved needs reachy_pivot or an anchor in view, or fixes stop.
+# With a ~75 deg view from the middle of the long side, these corner spots are all out of
+# frame: put anchors where the camera looks.
 # `yaw` is the direction the tag's x axis (its right-hand edge when read) points in W.
 anchor_tags:
   10: {x: 0.0, y: 0.0, yaw: 0.0}
