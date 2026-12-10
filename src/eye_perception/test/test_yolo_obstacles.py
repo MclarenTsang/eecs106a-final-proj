@@ -1,4 +1,5 @@
 """Unit tests for YOLO 2D -> 3D floor-ray localization, TurtleBot distance, and grid mapping."""
+import json
 import math
 
 import cv2
@@ -12,6 +13,7 @@ from eye_perception.yolo_obstacles import (
     camera_from_mount,
     draw_yolo_overlay,
     localize_detections,
+    objects_json,
     project_pixel_to_floor,
     yolo_obstacle_grid,
 )
@@ -120,3 +122,27 @@ def test_yolo_grid_and_overlay():
     vis = draw_yolo_overlay(blank, obs, ['test header'])
     assert vis.shape == IMAGE_SHAPE
     assert vis.sum() > 0
+
+
+def test_objects_json_has_labelled_world_positions_rounded_to_three_decimals():
+    K = camera_matrix()
+    T_world_cam = look_at([0.0, 0.0, 1.0], [1.8, 0.0, 0.0])
+    box = _project_world_box([[1.5, -0.1, 0.0], [1.5, 0.1, 0.0], [1.5, 0.1, 0.2], [1.5, -0.1, 0.2]],
+                             K, T_world_cam)
+    found = localize_detections([YoloDetection(box=box, confidence=0.8234567, label='bottle')],
+                                IMAGE_SHAPE, K, T_world_cam)
+    data = json.loads(objects_json(12.3456789, found))
+    assert data['stamp'] == 12.346
+    assert data['frame'] == 'world'
+    assert len(data['objects']) == 1
+    obj = data['objects'][0]
+    assert set(obj) == {'label', 'confidence', 'x', 'y', 'z', 'radius'}
+    assert obj['label'] == 'bottle'
+    assert obj['confidence'] == 0.823
+    assert (obj['x'], obj['y'], obj['z']) == tuple(round(v, 3) for v in found[0].xyz)
+    assert obj['radius'] == round(max(found[0].width_m, found[0].depth_m) / 2.0, 3)
+    assert obj['radius'] > 0.0
+
+
+def test_objects_json_is_valid_with_no_detections():
+    assert json.loads(objects_json(1.0, [])) == {'stamp': 1.0, 'frame': 'world', 'objects': []}

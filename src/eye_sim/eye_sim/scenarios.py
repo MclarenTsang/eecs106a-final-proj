@@ -84,6 +84,19 @@ SCENARIOS = {
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
     ),
+    # The only way to the goal is a 0.34 m gap between two boxes. The robot is 0.21 m wide, but
+    # the normal clearance wants 0.36 m: the planner has to squeeze through at the tight
+    # clearance (0.31 m) instead of reporting that there is no route.
+    'crowded': dict(
+        arena=(3.0, 2.0),
+        boxes=[
+            dict(name='wall_low', cx=1.5, cy=0.415, w=0.2, h=0.83),
+            dict(name='wall_high', cx=1.5, cy=1.585, w=0.2, h=0.83),
+        ],
+        start=(0.3, 0.3, 0.0),
+        goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
+    ),
     # Reachy on the floor: camera 0.25 m up, cannot see over the 0.3 m boxes.
     'low_camera': dict(
         arena=(3.0, 2.0),
@@ -91,5 +104,19 @@ SCENARIOS = {
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
         eye=dict(height=0.25),
+    ),
+    # Look for a named object. Same arena, camera and noise as realistic, with three
+    # labelled objects well apart. Start it with auto_goal:=false and name one on
+    # /eye/goal_object. `goal` is only the fallback when auto_goal is on.
+    'search': dict(
+        arena=(3.0, 2.0),
+        boxes=[
+            dict(name='bottle', cx=2.0, cy=1.45, w=0.08, h=0.08, height=0.20, label='bottle'),
+            dict(name='backpack', cx=1.1, cy=0.9, w=0.30, h=0.30, label='backpack'),
+            dict(name='chair', cx=2.2, cy=0.8, w=0.45, h=0.45, label='chair'),
+        ],
+        start=(0.3, 0.3, 0.0),
+        goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
     ),
 }

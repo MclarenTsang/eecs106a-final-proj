@@ -35,6 +35,7 @@ Reachy camera -> reachy_bridge/bridge.py (on Reachy, TCP 8106) -> reachy_bridge_
                    -> /image_raw, /camera_info, /eye/head_yaw
 perception_node: floor anchor tag -> /eye/camera_pose, robot tag -> /eye/robot_fix
 ekf_node: /eye/robot_fix + /odom -> /state
+object_goal_node: /eye/objects + /eye/goal_object + /state -> /goal (a set distance short of the named object)
 head_tracker_node: /state -> /eye/head_cmd -> reachy_bridge_node -> bridge.py -> Reachy's head
 TurtleBot driver (ROS domain 73) <-> Zenoh (port 7447) <-> base station (ROS domain 106)
 ```

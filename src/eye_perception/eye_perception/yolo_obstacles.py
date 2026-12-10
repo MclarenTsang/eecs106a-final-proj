@@ -11,6 +11,7 @@ model is loaded, and `.onnx` models run directly through `cv2.dnn` with no extra
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 from typing import Iterable, List, Optional, Sequence, Tuple
 
@@ -486,6 +487,18 @@ def yolo_obstacle_grid(obstacles: Sequence[Obstacle3D], arena: Tuple[float, floa
         half_w = max(obs.width_m / 2.0, resolution * 0.5)
         grid[(np.abs(u) <= half_d) & (np.abs(v) <= half_w)] = OCCUPIED
     return grid
+
+
+def objects_json(stamp: float, obstacles: Sequence[Obstacle3D]) -> str:
+    """The /eye/objects message: labelled detections in `world` as JSON, floats to 3 decimals."""
+    return json.dumps({
+        'stamp': round(float(stamp), 3),
+        'frame': 'world',
+        'objects': [{'label': o.label, 'confidence': round(float(o.confidence), 3),
+                     'x': round(float(o.xyz[0]), 3), 'y': round(float(o.xyz[1]), 3),
+                     'z': round(float(o.xyz[2]), 3),
+                     'radius': round(max(o.width_m, o.depth_m) / 2.0, 3)} for o in obstacles],
+    })
 
 
 def _draw_badge(image: np.ndarray, lines: Sequence[str], x: int, y: int,

@@ -41,6 +41,8 @@ ros2 launch eye_bringup sim.launch.py controller:=feedback_lin eye_mode:=command
 | `eye_mode` | `scenario` | `fixed` head, `auto` (simulator's own tracker), or `commanded` (obeys `head_tracker_node`). |
 | `eye_height` | `-1.0` | Camera height in m. Below 0 keeps the scenario's value. |
 | `rviz` | `false` | `true` opens RViz with `src/eye_bringup/rviz/eye.rviz`. |
+| `goal_object` | empty | Label to drive to, for example `bottle`. Empty waits for one on `/eye/goal_object`. |
+| `auto_goal` | `true` | Send the scenario's own goal at start. `false` when searching for an object. |
 
 With `rviz:=true` the config already has fixed frame `world`, a top-down view of the arena, and the "2D Goal Pose" tool on `/goal`:
 click to send a new goal. "Publish Point" moves the nearest box to where you click. `/sim/ground_truth` is the true pose.
@@ -57,10 +59,28 @@ click to send a new goal. "Publish Point" moves the nearest box to where you cli
 | `low_camera` | 3 × 2 m, 4 boxes | Camera 0.25 m up. Boxes hide the robot and the floor behind them. |
 | `stuck` | 3 × 2 m, 4 boxes | One box is invisible to the eye. The LiDAR stop halts the robot; recovery backs off and replans (E2). |
 | `hidden_box` | 3 × 2 m, 5 boxes | A taller near box hides a short box from the 0.75 m camera. LiDAR finds the obstacle while the camera continues tracking the robot. |
+| `crowded` | 3 × 2 m, 2 boxes | The only way to the goal is a 0.34 m gap, too narrow for the normal clearance (0.36 m) but open at the tight one (5 cm, 0.31 m). The planner squeezes through, then switches to a wider route. |
+| `search` | 3 × 2 m, 3 labelled objects | A `bottle`, a `backpack` and a `chair`, well apart. For the object search below. |
 
 Add a scenario in [scenarios.py](../src/eye_sim/eye_sim/scenarios.py). It is a plain dictionary.
 A box with `visible=False` is one perception misses (no tag, failed segmentation): the eye neither
-sees it nor is blocked by it, but the robot and the LiDAR hit it.
+sees it nor is blocked by it, but the robot and the LiDAR hit it. A box with `label='bottle'` is
+reported under that name on `/eye/objects`.
+
+## Search for an object in the simulator
+
+```bash
+ros2 launch eye_bringup sim.launch.py scenario:=search auto_goal:=false
+ros2 topic pub --once /eye/goal_object std_msgs/msg/String "data: bottle"     # second terminal
+```
+
+The names are `bottle`, `backpack` and `chair`. The simulated robot drives to the one you name and
+stops 0.30 m short of it. An empty name (`"data: ''"`) cancels. `goal_object:=bottle` on the launch
+line does the same search from the start.
+
+The simulator has no YOLO. It publishes `/eye/objects` itself, listing every obstacle in the world
+with its label at its true position. Obstacles without a label are called `box`. A box moved with
+RViz "Publish Point" moves in the list too.
 
 ## Replay
 

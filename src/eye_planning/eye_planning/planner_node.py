@@ -5,7 +5,8 @@ Subscribes   /eye/obstacle_grid (OccupancyGrid in `world`)   what the eye sees
              /goal (PoseStamped)                             RViz "2D Goal Pose", remapped to /goal
              /replan_request (PoseArray in `world`)          from the controller after it got
                                                              stuck: mark these points blocked
-                                                             for the rest of the run, replan
+                                                             for `mark_lifetime` seconds,
+                                                             replan
              /scan (LaserScan)                               LiDAR rays, traced at the scan's
                                                              timestamp into a LidarMap
 Publishes    /plan (Path)        a new path whenever the goal changes or the old path is blocked
@@ -13,6 +14,12 @@ Publishes    /plan (Path)        a new path whenever the goal changes or the old
                                  (astar.replan_due).
                                  An empty path means "no route": the controller stops, and the
                                  log says why and which goal would work (astar.why_no_route).
+                                 A path may end short of the goal when the goal is blocked
+                                 (inside a keep-out zone or walled off): it runs to the nearest
+                                 reachable point, and a better path is published once one opens.
+                                 Routes are tried at the normal `margin` first, then at
+                                 `tight_margin` (5 cm) for gaps the normal one closes; never for
+                                 a goal that is itself inside the normal keep-out zone.
              /costmap            what the planner is planning on, for RViz
              /lidar_map          the LiDAR layer as occupancy probability, after each scan is added
                                  (ekf_node matches the next scan against it)
@@ -30,7 +37,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 
-from eye_planning.astar import plan, replan_due, why_no_route
+from eye_planning.astar import replan_due, why_no_route
 from eye_planning.costmap import (
     Grid,
     LidarMap,
@@ -38,9 +45,13 @@ from eye_planning.costmap import (
     build_cost,
     laser_pose,
     mark,
+    marked,
     remember,
     unknown_cells,
 )
+from eye_planning.route import better, plan_route
+
+UPGRADE_PERIOD = 0.5     # s between looks for a better route while driving a degraded one
 
 
 def seconds(stamp):
@@ -53,6 +64,8 @@ class PlannerNode(Node):
         super().__init__('planner_node')
         self.robot_radius = self.declare_parameter('robot_radius', 0.105).value
         self.margin = self.declare_parameter('margin', 0.075).value
+        self.tight_margin = self.declare_parameter('tight_margin', 0.05).value
+        self.mark_lifetime = self.declare_parameter('mark_lifetime', 30.0).value
         self.k = self.declare_parameter('k', 3.0).value
         self.lam = self.declare_parameter('lam', 0.08).value
         self.use_lidar = self.declare_parameter('use_lidar', True).value
@@ -66,9 +79,11 @@ class PlannerNode(Node):
         self.frontier_changed = False
         self.memory = self.grid = self.blocked = self.cost = self.marks = None
         self.lidar = self.last_grid = None
-        self.xy = self.goal = self.cells = self.points = None
+        self.xy = self.goal = self.cells = self.points = self.route = None
         self.strikes = 0
         self.retry_no_path_at = 0.0
+        self.upgrade_at = 0.0
+        self.zone_margin = self.margin
         self.frame = 'world'
         self.goal_stamp = 0.0
         self.clicked_at = None
@@ -97,6 +112,8 @@ class PlannerNode(Node):
         self.process_scans()
         if self.frontier_ready():
             self.replan('new observations near the end of the known route')
+        else:
+            self.try_better_route()
 
     def on_goal(self, msg):
         stamp = seconds(msg.header.stamp)
@@ -105,7 +122,7 @@ class PlannerNode(Node):
         self.goal_stamp = max(self.goal_stamp, stamp)
         xy = (msg.pose.position.x, msg.pose.position.y)
         if msg.header.frame_id not in ('', self.frame) or not all(map(math.isfinite, xy)):
-            self.goal = self.points = self.cells = None
+            self.goal = self.points = self.cells = self.route = None
             stop = Path()
             stop.header.frame_id = self.frame
             stop.header.stamp = self.get_clock().now().to_msg()
@@ -113,7 +130,7 @@ class PlannerNode(Node):
             return
         self.goal = xy
         self.clicked_at = msg.header.stamp
-        self.cells = None
+        self.cells = self.route = None
         self.replan('new goal')
 
     def on_grid(self, msg):
@@ -159,8 +176,7 @@ class PlannerNode(Node):
 
     def update_costmap(self):
         previous_blocked = self.blocked
-        self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
-                                             self.k, self.lam, extra=self.marks, lidar=self.lidar)
+        self.blocked, self.cost = self.build_costmap()
         unknown = unknown_cells(self.grid, self.lidar) if self.require_clearance else None
         observed_changed = self.require_clearance and not np.array_equal(self.unknown, unknown)
         self.frontier_changed |= observed_changed
@@ -177,6 +193,22 @@ class PlannerNode(Node):
             self.replan('new observations near the end of the known route')
         elif due:
             self.replan('path blocked')
+        else:
+            self.try_better_route()
+
+    def now(self):
+        """The node clock in seconds, so simulated time works."""
+        return seconds(self.get_clock().now().to_msg())
+
+    def build_costmap(self):
+        """The keep-out zone at the margin of the route being driven, so replan_due() checks the
+        path against the zone it was planned on, and /costmap shows that zone."""
+        margin = (self.route.margin if self.route is not None and self.route.points is not None
+                  else self.margin)
+        self.zone_margin = margin
+        return build_cost(self.grid, self.robot_radius, margin, self.k, self.lam,
+                          extra=marked(self.marks, self.now(), self.mark_lifetime),
+                          lidar=self.lidar)
 
     def frontier_ready(self):
         return (self.frontier_changed and self.points is not None and
@@ -188,20 +220,47 @@ class PlannerNode(Node):
             return
         points = [(p.position.x, p.position.y) for p in msg.poses]
         if points:
-            self.marks = mark(self.marks, self.grid, points)
-            self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
-                                                 self.k, self.lam, extra=self.marks,
-                                                 lidar=self.lidar)
+            self.marks = mark(self.marks, self.grid, points, self.now())
+            self.blocked, self.cost = self.build_costmap()
         self.replan(f'controller stuck, {len(points)} LiDAR points marked')
+
+    def plan_from_here(self):
+        return plan_route(self.grid, self.xy, self.goal, robot_radius=self.robot_radius,
+                          margin=self.margin, tight_margin=self.tight_margin, k=self.k,
+                          lam=self.lam, extra=marked(self.marks, self.now(), self.mark_lifetime),
+                          lidar=self.lidar, unknown=self.unknown)
 
     def replan(self, why):
         if self.grid is None or self.xy is None or self.goal is None:
             return
-        self.cells, points = plan(self.grid, self.blocked, self.cost, self.xy, self.goal,
-                                  unknown=self.unknown)
-        self.points, self.strikes, self.frontier_changed = points, 0, False
+        self.adopt(self.plan_from_here(), why)
+
+    def try_better_route(self):
+        """While driving a route that stops short or squeezes through at the tight margin, look
+        again now and then, and switch only to a route that is better."""
+        route = self.route
+        if (route is None or route.points is None or self.unknown is not None or
+                self.grid is None or self.xy is None or self.goal is None or
+                (route.reaches_goal and route.margin >= self.margin) or
+                monotonic() < self.upgrade_at):
+            return
+        self.upgrade_at = monotonic() + UPGRADE_PERIOD
+        candidate = self.plan_from_here()
+        if better(candidate, route):
+            self.adopt(candidate, 'a better route opened')
+
+    def adopt(self, route, why):
+        """Drive `route`: remember it, publish it, say what kind of route it is."""
+        points = route.points
+        self.route, self.cells, self.points = route, route.cells, points
+        self.blocked, self.cost = route.blocked, route.cost
+        self.strikes, self.frontier_changed = 0, False
         # Back off on unchanged grids, while still trying new routes on new evidence.
         self.retry_no_path_at = monotonic() + 0.5 if points is None else 0.0
+        self.upgrade_at = monotonic() + UPGRADE_PERIOD
+        if route.margin != self.zone_margin and self.last_grid is not None:
+            self.zone_margin = route.margin
+            self.publish_costmap(self.last_grid)      # show the zone this route was planned on
         msg = Path()
         msg.header.frame_id = self.frame
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -222,16 +281,24 @@ class PlannerNode(Node):
             requested.pose.orientation.w = 1.0
             self.plan_goal_pub.publish(requested)
         self.plan_pub.publish(msg)
+        log = self.get_logger()
         if points is None:
-            reason, nearest = why_no_route(self.grid, self.blocked, self.xy, self.goal,
+            reason, nearest = why_no_route(self.grid, route.blocked, self.xy, self.goal,
                                            unknown=self.unknown)
             hint = f'. Closest goal it can reach: x={nearest[0]}, y={nearest[1]}' if nearest else ''
-            self.get_logger().warn(f'no route to the goal ({why}): {reason}{hint}',
-                                   throttle_duration_sec=2.0)
-        elif math.dist(points[-1], self.goal) > 1e-9:
-            self.get_logger().info(f'planned {len(points)} points to the observed frontier ({why})')
+            log.warn(f'no route to the goal ({why}): {reason}{hint}', throttle_duration_sec=2.0)
+            return
+        if route.margin < self.margin:
+            log.warn(f'route squeezes through with {100.0 * route.margin:.0f} cm clearance '
+                     f'instead of {100.0 * self.margin:.0f} cm ({why})',
+                     throttle_duration_sec=2.0)
+        if route.reaches_goal:
+            log.info(f'planned {len(points)} points ({why})')
+        elif self.unknown is not None:
+            log.info(f'planned {len(points)} points to the observed frontier ({why})')
         else:
-            self.get_logger().info(f'planned {len(points)} points ({why})')
+            log.warn(f'the goal is blocked: route stops {100.0 * route.shortfall:.0f} cm short '
+                     f'({len(points)} points, {why})', throttle_duration_sec=2.0)
 
     def publish_lidar_map(self, stamp):
         """The map with this scan in it, stamped with the scan's time so ekf_node can tell."""
