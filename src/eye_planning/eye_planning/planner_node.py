@@ -12,7 +12,8 @@ Subscribes   /eye/obstacle_grid (OccupancyGrid in `world`)   what the eye sees
 Publishes    /plan (Path)        a new path whenever the goal changes or the old path is blocked
                                  within 1 m ahead of the robot, or on two cost updates in a row
                                  (astar.replan_due).
-                                 An empty path means "no route": the controller stops.
+                                 An empty path means "no route": the controller stops, and the
+                                 log says why and which goal would work (astar.why_no_route).
                                  A path may end short of the goal when the goal is blocked
                                  (inside a keep-out zone or walled off): it runs to the nearest
                                  reachable point, and a better path is published once one opens.
@@ -36,7 +37,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 
-from eye_planning.astar import replan_due
+from eye_planning.astar import replan_due, why_no_route
 from eye_planning.costmap import (
     Grid,
     LidarMap,
@@ -282,7 +283,10 @@ class PlannerNode(Node):
         self.plan_pub.publish(msg)
         log = self.get_logger()
         if points is None:
-            log.warn(f'no route to the goal ({why})', throttle_duration_sec=2.0)
+            reason, nearest = why_no_route(self.grid, route.blocked, self.xy, self.goal,
+                                           unknown=self.unknown)
+            hint = f'. Closest goal it can reach: x={nearest[0]}, y={nearest[1]}' if nearest else ''
+            log.warn(f'no route to the goal ({why}): {reason}{hint}', throttle_duration_sec=2.0)
             return
         if route.margin < self.margin:
             log.warn(f'route squeezes through with {100.0 * route.margin:.0f} cm clearance '

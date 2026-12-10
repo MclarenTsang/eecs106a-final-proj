@@ -38,6 +38,25 @@ def nearest_free(blocked, cell, max_steps=400):
     return None
 
 
+def reachable(blocked, start):
+    """Every cell astar() could get to from `start`, as a bool array [iy, ix]."""
+    ny, nx = blocked.shape
+    out = np.zeros_like(blocked, dtype=bool)
+    out[start[1], start[0]] = True
+    queue = deque([start])
+    while queue:
+        ix, iy = queue.popleft()
+        for dx, dy, _ in NEIGHBOURS:
+            jx, jy = ix + dx, iy + dy
+            if not (0 <= jx < nx and 0 <= jy < ny) or blocked[jy, jx] or out[jy, jx]:
+                continue
+            if dx and dy and (blocked[iy, jx] or blocked[jy, ix]):
+                continue
+            out[jy, jx] = True
+            queue.append((jx, jy))
+    return out
+
+
 def astar(blocked, cost, start, goal, nearest=False):
     """Cheapest path of cells (ix, iy) from start to goal, or None. Indices are [iy, ix].
 
@@ -289,3 +308,47 @@ def plan(grid, blocked, cost, start_xy, goal_xy, *, unknown=None, nearest=True):
             if not touched or cell != touched[-1]:
                 touched.append(cell)
     return touched, resample(points, SPACING)
+
+
+def why_no_route(grid, blocked, start_xy, goal_xy, *, unknown=None):
+    """Why plan() gave no route, in plain words, and the closest goal (x, y) the robot can
+    reach, or None. Only for the log: plan() makes its own decision.
+
+    During setup "no route" was all we got, and the box, robot and goal had to be moved
+    around by guessing. This says which of them is the problem.
+    """
+    def at(xy):
+        return f'({xy[0]:.2f}, {xy[1]:.2f})'
+
+    start, goal = grid.to_cell(*start_xy), grid.to_cell(*goal_xy)
+    if not grid.inside(*start):
+        return f'the robot at {at(start_xy)} is off the map', None
+    if unknown is not None and unknown[start[1], start[0]]:
+        return f'Reachy has not seen the floor under the robot at {at(start_xy)} yet', None
+    known = blocked if unknown is None else blocked | unknown
+    free = nearest_free(known, start)
+    if free is None:
+        return f'the robot at {at(start_xy)} is boxed in, nothing near it is clear', None
+
+    reach = reachable(known, free)
+    iy, ix = np.nonzero(reach)
+    best = np.argmin((ix - goal[0]) ** 2 + (iy - goal[1]) ** 2)
+    suggestion = tuple(round(v, 2) for v in grid.to_world(int(ix[best]), int(iy[best])))
+
+    ny, nx = blocked.shape
+    x0, y0 = grid.origin
+    if not grid.inside(*goal):
+        reason = (f'the goal {at(goal_xy)} is off the map, which runs x {x0:.2f} to '
+                  f'{x0 + nx * grid.resolution:.2f}, y {y0:.2f} to {y0 + ny * grid.resolution:.2f}')
+    elif blocked[goal[1], goal[0]]:
+        reason = (f'the goal {at(goal_xy)} is too close to a box or the map edge '
+                  f'(inside the safety padding)')
+    elif unknown is not None and unknown[goal[1], goal[0]]:
+        reason = (f'Reachy has not seen the floor at the goal {at(goal_xy)}, and no seen '
+                  f'path heads toward it')
+    elif reach[goal[1], goal[0]]:
+        reason = (f'a route exists, but the robot at {at(start_xy)} cannot get onto it in a '
+                  f'straight line, it is probably inside the padding of a box')
+    else:
+        reason = f'boxes or the map edge cut the robot off from the goal {at(goal_xy)}'
+    return reason, suggestion

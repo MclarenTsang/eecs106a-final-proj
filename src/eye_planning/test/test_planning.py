@@ -1,8 +1,10 @@
+import math
+
 import numpy as np
 import pytest
 
 from eye_planning.astar import (astar, line_cells, line_clear, path_blocked, plan, replan_due,
-                                resample, shortcut)
+                                resample, shortcut, why_no_route)
 from eye_planning.costmap import FREE, OCCUPIED, UNKNOWN, Grid, build_cost, inflate, remember
 
 
@@ -442,3 +444,53 @@ def test_lidar_clearing_advances_known_space_route():
     assert cost[10, 12] == 1.0
     _, route = plan(grid, blocked, cost, start, goal, unknown=unknown_cells(grid, lidar))
     assert route[-1] == goal
+
+
+def open_floor():
+    """2 m x 1 m at 5 cm cells, nothing blocked, and a flat cost."""
+    grid = Grid(np.zeros((20, 40), dtype=np.int8), 0.05)
+    return grid, np.zeros((20, 40), bool), np.ones((20, 40))
+
+
+def test_why_no_route_names_a_goal_off_the_map_and_offers_one_on_it():
+    grid, blocked, cost = open_floor()
+    assert plan(grid, blocked, cost, (0.3, 0.5), (2.5, 0.5)) == (None, None)
+    reason, nearest = why_no_route(grid, blocked, (0.3, 0.5), (2.5, 0.5))
+    assert 'off the map' in reason and 'x 0.00 to 2.00' in reason
+    assert nearest[0] == pytest.approx(1.975, abs=0.01)
+    assert nearest[1] == pytest.approx(0.475, abs=0.03)
+
+
+def test_why_no_route_names_a_goal_in_the_padding_and_its_suggestion_plans():
+    grid, blocked, cost = open_floor()
+    blocked[5:15, 25:32] = True                  # a padded box
+    goal = (1.40, 0.50)                          # its middle
+    assert plan(grid, blocked, cost, (0.3, 0.5), goal, nearest=False) == (None, None)
+    reason, nearest = why_no_route(grid, blocked, (0.3, 0.5), goal)
+    assert 'too close to a box' in reason
+    assert not blocked[grid.to_cell(*nearest)[1], grid.to_cell(*nearest)[0]]
+    assert math.dist(nearest, goal) < 0.25
+    assert plan(grid, blocked, cost, (0.3, 0.5), nearest)[1] is not None
+
+
+def test_why_no_route_says_when_boxes_cut_the_robot_off():
+    grid, blocked, cost = open_floor()
+    blocked[:, 20] = True                        # a wall with no gap
+    assert plan(grid, blocked, cost, (0.3, 0.5), (1.7, 0.5), nearest=False) == (None, None)
+    reason, nearest = why_no_route(grid, blocked, (0.3, 0.5), (1.7, 0.5))
+    assert 'cut the robot off' in reason
+    assert nearest[0] < 1.0                      # the best it can do is its own side
+
+
+def test_why_no_route_says_when_reachy_has_not_seen_the_robot_or_the_goal():
+    grid, blocked, cost = open_floor()
+    unknown = np.zeros_like(blocked)
+    unknown[:, :8] = True
+    reason, nearest = why_no_route(grid, blocked, (0.2, 0.5), (1.7, 0.5), unknown=unknown)
+    assert 'under the robot' in reason and nearest is None
+
+    unknown = np.zeros_like(blocked)
+    unknown[:, 20:] = True
+    blocked[:, 19] = True                        # nothing seen leads there
+    reason, nearest = why_no_route(grid, blocked, (0.3, 0.5), (1.7, 0.5), unknown=unknown)
+    assert 'not seen the floor at the goal' in reason and nearest[0] < 1.0
