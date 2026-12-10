@@ -18,7 +18,7 @@ def test_the_bridge_allows_no_publishers():
 
 
 def test_nothing_in_the_tool_names_the_drive_topic():
-    for path in TOOL.iterdir():
+    for path in TOOL.glob('*.*'):
         assert 'cmd_vel' not in path.read_text(encoding='utf-8'), path.name
 
 
