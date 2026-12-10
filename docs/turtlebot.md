@@ -87,3 +87,31 @@ The variables `ROS_DOMAIN_ID=73` and `ROS_LOCALHOST_ONLY=1` are already set insi
 To see these topics from a base station, use the Zenoh bridge
 ([setup.md](setup.md#turtlebot-link-its-ros-driver-to-the-base-station-zenoh)): the base station
 side uses domain 106. Like the container, the robot's bridge does not come back after a power cycle.
+
+## Watch the live LiDAR map (Windows, Docker Desktop)
+
+[`tools/live_lidar/live_lidar.sh`](../tools/live_lidar/live_lidar.sh) opens RViz on a laptop with
+the map the planner builds from the robot's `/scan`. It needs no camera and no base-station stack.
+Tested on 2026-12-09 with the robot standing still.
+
+```bash
+bash tools/live_lidar/live_lidar.sh ember     # Git Bash, with Tailscale and Docker Desktop running
+bash tools/live_lidar/live_lidar.sh stop
+```
+
+On the robot, the driver container and `ember_bridge.sh` must be running. The first run builds a
+Docker image with RViz, which takes a few minutes. The window can open minimised: look for RViz in
+the taskbar.
+
+- **It cannot drive the robot.** Its Zenoh bridge ([`listen_only.json5`](../tools/live_lidar/listen_only.json5))
+  allows no publishers, and it starts no controller.
+- **The pose is not the real one.** With `/odom` it follows odometry from where the robot was at
+  start-up, so the map drifts as the robot drives (not tried on the robot yet). With no `/odom`
+  for 4 s (the wheel driver is down) it takes the robot as standing still, and the map smears if
+  the robot is moved. `docker exec eye-live cat /tmp/odom_pose.log` says which one it chose.
+- **The map is 6 m square,** centred on the robot's starting point, not the arena.
+- For the map in arena coordinates, run the full stack with `rviz:=true` instead: the **LiDAR map**
+  display is in the standard RViz layout.
+
+The bridge logs `Error treating timestamp` when the robot's clock is ahead of the laptop's. The
+data still arrives.
