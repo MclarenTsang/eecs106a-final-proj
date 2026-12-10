@@ -3,6 +3,8 @@
 A 3 x 2 m arena the eye shows as all free floor, the robot on the left and
 the goal on the right, so the first plan runs straight across.
 """
+import math
+
 import numpy as np
 import pytest
 
@@ -88,19 +90,31 @@ def test_request_before_any_grid_is_ignored(node):
     assert not node.pubs['/plan'].sent and node.marks is None
 
 
+def blocked_floor():
+    return np.full(free_floor().shape, 100, dtype=np.int8)
+
+
 def test_no_route_publishes_an_empty_path(node):
-    start(node)
-    across = [(1.5, y) for y in np.arange(0.0, 2.01, 0.05)]  # hits wall to wall
-    node.subs['/replan_request'](fake_ros.pose_array(across))
+    """Nowhere to go at all (every cell is a box): not even a point short of the goal."""
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    node.on_grid(fake_ros.grid(blocked_floor(), RES))
+    node.on_goal(fake_ros.goal(*GOAL))
     assert node.pubs['/plan'].last.poses == []               # empty path = stop
     assert any(level == 'warn' and 'no route' in text for level, text in node.logger.lines)
 
 
+def test_a_wall_across_the_arena_gives_a_plan_that_stops_at_it(node):
+    start(node)
+    across = [(1.5, y) for y in np.arange(0.0, 2.01, 0.05)]  # hits wall to wall
+    node.subs['/replan_request'](fake_ros.pose_array(across))
+    pts = plan_points(node.pubs['/plan'].last)
+    assert 1.0 < pts[-1][0] < 1.5 and not np.allclose(pts[-1], GOAL)
+    assert any(level == 'warn' and 'goal is blocked' in text for level, text in node.logger.lines)
+
+
 def test_no_route_rate_limits_grid_retries_without_delaying_new_goals(node):
     node.on_state(fake_ros.odometry(*START, 0.0))
-    divided = free_floor()
-    divided[:, int(1.5 / RES)] = 100
-    grid = fake_ros.grid(divided, RES)
+    grid = fake_ros.grid(blocked_floor(), RES)
     node.subs['/eye/obstacle_grid'](grid)
     node.subs['/goal'](fake_ros.goal(*GOAL))
     assert node.pubs['/plan'].last.poses == []
@@ -113,7 +127,7 @@ def test_no_route_rate_limits_grid_retries_without_delaying_new_goals(node):
     assert len(node.pubs['/plan'].sent) == attempts + 1
     node.retry_no_path_at = float('inf')
     node.subs['/goal'](fake_ros.goal(0.6, 1.0))
-    assert np.allclose(plan_points(node.pubs['/plan'].last)[-1], (0.6, 1.0))
+    assert len(node.pubs['/plan'].sent) == attempts + 2     # a new goal is tried at once
 
 
 def box_ahead_scan(distance=1.2, half_width=0.2):
@@ -132,7 +146,9 @@ def test_scan_adds_lidar_hits_to_the_costmap_and_the_plan_goes_round(node):
     before = np.array(node.pubs['/costmap'].last.data).reshape(free_floor().shape)
     assert before[iy, ix] != 100                              # the eye says free floor
     plans_before = len(node.pubs['/plan'].sent)
-    node.subs['/scan'](box_ahead_scan(1.0))
+    # One hit is not enough to mark a cell: the box must be seen on two scans in a row.
+    assert plans_after_scans(node, box_ahead_scan(1.0)) == 0
+    assert plans_after_scans(node, box_ahead_scan(1.0)) == 1
     after = np.array(node.pubs['/costmap'].last.data).reshape(free_floor().shape)
     assert after[iy, ix] == 100                               # the LiDAR says box
     assert len(node.pubs['/plan'].sent) == plans_before + 1   # the straight route was blocked
@@ -149,10 +165,13 @@ def test_scan_publishes_the_lidar_map_for_ekf_node(node):
     start(node, stamp=2.5)
     assert not node.pubs['/lidar_map'].sent                   # nothing until a scan is in
     node.subs['/scan'](fake_ros.stamped(box_ahead_scan(), 2.5))
+    assert len(node.pubs['/lidar_map'].sent) == 1
+    node.subs['/state'](fake_ros.stamped(fake_ros.odometry(*START, 0.0), 2.6))
+    node.subs['/scan'](fake_ros.stamped(box_ahead_scan(), 2.6))   # a hit is a wall once seen twice
     msg = node.pubs['/lidar_map'].last
     data = np.array(msg.data).reshape(free_floor().shape)
     assert (msg.header.frame_id, msg.info.resolution) == ('world', RES)
-    assert (msg.header.stamp.sec, msg.header.stamp.nanosec) == (2, 500_000_000)   # the scan's time
+    assert (msg.header.stamp.sec, msg.header.stamp.nanosec) == (2, 600_000_000)   # the scan's time
     assert -1 in data and 0 <= data[data >= 0].min() and data.max() <= 100
     ahead = (int(START[1] / RES), int((START[0] + 1.2) / RES))
     behind = (ahead[0], int((START[0] + 2.0) / RES))
@@ -174,7 +193,8 @@ def test_scan_waits_for_bracketing_state_and_applies_laser_extrinsic(monkeypatch
     node.on_state(fake_ros.stamped(fake_ros.odometry(0.95, 0.85, 3 * np.pi / 4), 10.2))
     # At the capture time the axle was at (0.75, 0.70, pi/2), so the laser was at
     # (0.90, 0.80, 0) and its +x beam ended at (1.40, 0.80).
-    actual = np.argwhere(node.lidar.occupied())
+    # (One hit leaves the cell short of occupied: look for the cell the hit raised.)
+    actual = np.argwhere(node.lidar.logodds > 0)
     centre = np.array([node.grid.to_world(ix, iy) for iy, ix in actual])
     assert actual.shape == (1, 2) and np.linalg.norm(centre[0] - (1.4, 0.8)) <= RES
     assert node.pubs['/lidar_map'].last.header.stamp == scan.header.stamp
@@ -183,7 +203,31 @@ def test_scan_waits_for_bracketing_state_and_applies_laser_extrinsic(monkeypatch
     assert len(node.pubs['/lidar_map'].sent) == 1
 
 
-def test_a_click_in_a_box_publishes_no_route_and_preserves_goal(node):
+def box_near_goal():
+    """A 3 x 3 cell box beside the goal: the goal cell is free but inside its keep-out zone."""
+    data = free_floor()
+    gx, gy = int(GOAL[0] / RES) + 3, int(GOAL[1] / RES)
+    data[gy - 1:gy + 2, gx - 1:gx + 2] = 100
+    return data
+
+
+def test_a_goal_inside_a_keep_out_zone_gets_a_plan_that_ends_short(node):
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    node.on_grid(fake_ros.grid(box_near_goal(), RES))
+    node.on_goal(fake_ros.goal(*GOAL))
+    pts = plan_points(node.pubs['/plan'].last)
+    assert len(pts) > 1 and np.allclose(pts[0], START)
+    short = math.dist(pts[-1], GOAL)
+    assert 0.02 < short < 0.4                                 # as near as it can get
+    assert node.goal == GOAL
+    requested = node.pubs['/eye/plan_goal'].last
+    assert (requested.pose.position.x, requested.pose.position.y) == GOAL   # still the click
+    assert any(level == 'warn' and 'goal is blocked' in text and 'cm short' in text
+               for level, text in node.logger.lines)
+    assert not any('no route' in text for _, text in node.logger.lines)
+
+
+def test_a_click_in_a_box_ends_short_then_reaches_the_goal_when_the_box_goes(node):
     node.on_state(fake_ros.odometry(*START, 0.0))
     node.on_grid(fake_ros.grid(free_floor(), RES))
     data = free_floor()
@@ -191,10 +235,138 @@ def test_a_click_in_a_box_publishes_no_route_and_preserves_goal(node):
     data[gy, gx] = 100
     node.on_grid(fake_ros.grid(data, RES))
     node.on_goal(fake_ros.goal(*GOAL))
-    assert not node.pubs['/plan'].last.poses
+    assert node.pubs['/plan'].last.poses
+    assert tuple(plan_points(node.pubs['/plan'].last)[-1]) != GOAL
     assert node.goal == GOAL
+    node.upgrade_at = 0.0
     node.on_grid(fake_ros.grid(free_floor(), RES))
     assert tuple(plan_points(node.pubs['/plan'].last)[-1]) == GOAL
+
+
+def test_a_better_route_is_published_once_when_the_obstacle_goes_and_not_before(node):
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    node.on_goal(fake_ros.goal(*GOAL))
+    node.on_grid(fake_ros.grid(box_near_goal(), RES))
+    short = plan_points(node.pubs['/plan'].last)[-1]
+    assert not np.allclose(short, GOAL)
+    sent = len(node.pubs['/plan'].sent)
+
+    node.upgrade_at = 0.0
+    node.on_grid(fake_ros.grid(box_near_goal(), RES))         # nothing changed: nothing better
+    node.upgrade_at = 0.0
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    assert len(node.pubs['/plan'].sent) == sent
+
+    node.upgrade_at = float('inf')                            # the box goes, but too soon to look
+    node.on_grid(fake_ros.grid(free_floor(), RES))
+    assert len(node.pubs['/plan'].sent) == sent
+
+    node.upgrade_at = 0.0
+    node.on_grid(fake_ros.grid(free_floor(), RES))
+    assert len(node.pubs['/plan'].sent) == sent + 1
+    assert tuple(plan_points(node.pubs['/plan'].last)[-1]) == GOAL
+    assert node.pubs['/eye/plan_goal'].sent[-1].header.stamp == node.pubs['/plan'].last.header.stamp
+
+    node.upgrade_at = 0.0                                     # a route to the goal: no more looking
+    node.on_grid(fake_ros.grid(free_floor(), RES))
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    assert len(node.pubs['/plan'].sent) == sent + 1
+
+
+@pytest.fixture
+def coarse_node(monkeypatch):
+    """A node with a 10 cm margin. These tests use 5 cm cells, and there the keep-out zone grows in
+    whole cells: 7.5 cm and 5 cm both round to 3 cells, so only a wider normal margin (4 cells)
+    makes a gap that the normal zone closes and the tight one (3 cells) leaves open."""
+    mod = fake_ros.load('eye_planning.planner_node', monkeypatch, params={'margin': 0.10})
+    return mod.PlannerNode()
+
+
+def wall_with_gap(first=17, last=23):
+    """A wall across the arena with free cells `first`..`last` in it. Seven cells (35 cm) fit the
+    21 cm robot at the tight margin (3 cells each side) but not at the normal one (4 cells)."""
+    data = free_floor()
+    data[:, int(1.5 / RES)] = 100
+    data[first:last + 1, int(1.5 / RES)] = 0
+    return data
+
+
+def test_a_gap_only_passable_at_the_tight_margin_gets_a_plan_and_a_tight_costmap(coarse_node):
+    node = coarse_node
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    node.on_goal(fake_ros.goal(*GOAL))
+    node.on_grid(fake_ros.grid(wall_with_gap(), RES))
+    pts = plan_points(node.pubs['/plan'].last)
+    assert np.allclose(pts[-1], GOAL)                         # all the way to the goal
+    assert node.route.margin == node.tight_margin < node.margin
+    assert any(level == 'warn' and '5 cm clearance' in text for level, text in node.logger.lines)
+    cross = pts[np.argmin(np.abs(pts[:, 0] - 1.5))]
+    assert 0.9 < cross[1] < 1.1                               # through the gap
+
+    def costmap():
+        return np.array(node.pubs['/costmap'].last.data).reshape(free_floor().shape)
+
+    gap = (20, int(1.5 / RES))                                # (iy, ix) in the middle of the gap
+    assert costmap()[gap] != 100                              # the tight zone leaves it open
+    sent = len(node.pubs['/plan'].sent)
+    node.on_grid(fake_ros.grid(wall_with_gap(), RES))         # same picture again
+    assert costmap()[gap] != 100 and len(node.pubs['/plan'].sent) == sent
+    # The normal zone would have closed it: that is why the route is a tight one.
+    from eye_planning.costmap import build_cost
+    blocked, _ = build_cost(node.grid, node.robot_radius, node.margin)
+    assert blocked[gap]
+
+
+def test_a_gap_too_narrow_even_for_the_tight_margin_stops_short(coarse_node):
+    node = coarse_node
+    node.on_state(fake_ros.odometry(*START, 0.0))
+    node.on_goal(fake_ros.goal(*GOAL))
+    data = wall_with_gap(18, 20)                               # a 15 cm slot
+    node.on_grid(fake_ros.grid(data, RES))
+    pts = plan_points(node.pubs['/plan'].last)
+    assert pts[-1][0] < 1.5 and not np.allclose(pts[-1], GOAL)
+
+
+def test_a_mark_blocks_at_first_and_stops_blocking_after_the_lifetime(node):
+    clock = {'t': 100.0}
+    node.get_clock = lambda: fake_ros.Msg(now=lambda: fake_ros.Msg(
+        to_msg=lambda: fake_ros.Msg(sec=int(clock['t']), nanosec=0)))
+    start(node)
+    ix, iy = int(1.5 / RES), int(1.0 / RES)
+
+    def costmap():
+        return np.array(node.pubs['/costmap'].last.data).reshape(free_floor().shape)
+
+    across = [(1.5, y) for y in np.arange(0.0, 2.01, 0.05)]
+    node.subs['/replan_request'](fake_ros.pose_array(across))
+    assert node.blocked[iy, ix]
+    assert not np.allclose(plan_points(node.pubs['/plan'].last)[-1], GOAL)
+
+    clock['t'] += node.mark_lifetime - 1.0                    # still fresh
+    node.upgrade_at = 0.0
+    node.subs['/eye/obstacle_grid'](fake_ros.grid(free_floor(), RES))
+    assert costmap()[iy, ix] == 100
+    assert not np.allclose(plan_points(node.pubs['/plan'].last)[-1], GOAL)
+
+    clock['t'] += 2.0                                         # faded
+    node.upgrade_at = 0.0
+    node.subs['/eye/obstacle_grid'](fake_ros.grid(free_floor(), RES))
+    assert costmap()[iy, ix] != 100
+    assert np.allclose(plan_points(node.pubs['/plan'].last)[-1], GOAL)
+
+
+def test_marking_again_refreshes_the_lifetime(node):
+    clock = {'t': 0.0}
+    node.get_clock = lambda: fake_ros.Msg(now=lambda: fake_ros.Msg(
+        to_msg=lambda: fake_ros.Msg(sec=int(clock['t']), nanosec=0)))
+    start(node)
+    ix, iy = int(1.5 / RES), int(1.0 / RES)
+    node.subs['/replan_request'](fake_ros.pose_array(WALL))
+    clock['t'] = node.mark_lifetime - 1.0
+    node.subs['/replan_request'](fake_ros.pose_array(WALL))
+    clock['t'] = node.mark_lifetime + 5.0                     # the first marks have faded
+    node.subs['/eye/obstacle_grid'](fake_ros.grid(free_floor(), RES))
+    assert np.array(node.pubs['/costmap'].last.data).reshape(free_floor().shape)[iy, ix] == 100
 
 
 def test_frontier_replans_on_approach_after_space_opens(monkeypatch):
@@ -225,18 +397,20 @@ def plans_after_scans(node, *scans):
     return len(node.pubs['/plan'].sent) - before
 
 
-def test_a_box_far_ahead_seen_once_does_not_replan_but_seen_twice_does(node):
-    """replan_due() decides: 1.8 m ahead of the robot, further than the 1 m it looks at once."""
+def test_a_box_far_ahead_seen_once_does_not_replan_but_seen_again_and_again_does(node):
+    """replan_due() decides: 1.8 m ahead of the robot, further than the 1 m it looks at once.
+    A cell needs two scans in a row to be marked, then two strikes in replan_due()."""
     start(node)
     nothing = fake_ros.scan(np.full(360, np.inf))
     assert plans_after_scans(node, box_ahead_scan(2.0), nothing) == 0
     assert node.strikes == 0                                  # it was gone the next time
-    assert plans_after_scans(node, box_ahead_scan(2.0), box_ahead_scan(2.0)) == 1
+    assert plans_after_scans(node, *[box_ahead_scan(2.0)] * 3) == 1
     assert np.abs(plan_points(node.pubs['/plan'].last)[:, 1] - 1.0).max() > 0.2   # now goes round
 
 
-def test_a_box_within_a_metre_replans_on_the_first_scan(node):
+def test_a_box_within_a_metre_replans_once_it_is_marked(node):
     start(node)
+    assert plans_after_scans(node, box_ahead_scan(1.0)) == 0  # one hit does not mark the cell
     assert plans_after_scans(node, box_ahead_scan(1.0)) == 1
 
 
@@ -251,7 +425,7 @@ def test_the_simulators_stack_replans_on_exactly_the_same_scans_as_the_node(node
     import stack
     box = lambda distance: box_ahead_scan(distance).ranges
     nothing = np.full(360, np.inf)
-    scans = [box(2.0), nothing, box(2.0), box(2.0), nothing]
+    scans = [box(2.0), nothing, box(2.0), box(2.0), box(2.0), nothing]
     sim = stack.Stack(GOAL)
     sim.on_fix((*START, 0.0), np.eye(3) * 1e-4)
     sim.on_grid(free_floor(), RES)

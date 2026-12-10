@@ -57,6 +57,7 @@ click to send a new goal. "Publish Point" moves the nearest box to where you cli
 | `low_camera` | 3 × 2 m, 4 boxes | Camera 0.25 m up. Boxes hide the robot and the floor behind them. |
 | `stuck` | 3 × 2 m, 4 boxes | One box is invisible to the eye. The LiDAR stop halts the robot; recovery backs off and replans (E2). |
 | `hidden_box` | 3 × 2 m, 5 boxes | A taller near box hides a short box from the 0.75 m camera. LiDAR finds the obstacle while the camera continues tracking the robot. |
+| `crowded` | 3 × 2 m, 2 boxes | The only way to the goal is a 0.34 m gap, too narrow for the normal clearance (0.36 m) but open at the tight one (5 cm, 0.31 m). The planner squeezes through, then switches to a wider route. |
 
 Add a scenario in [scenarios.py](../src/eye_sim/eye_sim/scenarios.py). It is a plain dictionary.
 A box with `visible=False` is one perception misses (no tag, failed segmentation): the eye neither

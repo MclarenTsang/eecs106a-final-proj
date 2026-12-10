@@ -52,7 +52,7 @@ def test_astar_goes_through_the_gap_and_never_through_blocked_cells():
 def test_astar_returns_none_when_sealed():
     grid = wall_grid(gap=False)
     blocked, cost = build_cost(grid, robot_radius=0.05, margin=0.0)
-    assert plan(grid, blocked, cost, (0.5, 0.25), (1.5, 0.25)) == (None, None)
+    assert plan(grid, blocked, cost, (0.5, 0.25), (1.5, 0.25), nearest=False) == (None, None)
 
 
 def test_astar_prefers_known_free_cells_over_unknown():
@@ -64,11 +64,11 @@ def test_astar_prefers_known_free_cells_over_unknown():
 
 
 def test_marks_block_cells_that_the_eye_shows_free():
-    from eye_planning.costmap import Grid, build_cost, mark
+    from eye_planning.costmap import Grid, build_cost, mark, marked
     grid = Grid(np.zeros((40, 40), dtype=np.int8), 0.05)
-    marks = mark(None, grid, [(1.01, 1.01), (50.0, 50.0)])       # second one is off the grid
-    assert marks.sum() == 1 and marks[20, 20]
-    blocked, _ = build_cost(grid, extra=marks)
+    marks = mark(None, grid, [(1.01, 1.01), (50.0, 50.0)], stamp=5.0)   # second is off the grid
+    assert np.isfinite(marks).sum() == 1 and marks[20, 20] == 5.0
+    blocked, _ = build_cost(grid, extra=marked(marks, 5.0))
     assert blocked[20, 20] and blocked[20, 23] and not blocked[20, 30]
     plain, _ = build_cost(grid)
     assert not plain[20, 20]
@@ -269,11 +269,12 @@ def test_lidar_scan_marks_the_walls_and_clears_each_ray():
     lidar = LidarMap((80, 120), 0.025)
     ranges, c, s = room_scan(POSE)
     lidar.update(POSE, ranges, BEAMS, 0.12, 3.5)
+    assert not lidar.occupied().any()                             # one hit is not yet a wall
+    assert not lidar.free().any()                                 # nor is one pass "free"
+    lidar.update(POSE, ranges, BEAMS, 0.12, 3.5)
     walls = cell_of(POSE[0] + ranges * c, POSE[1] + ranges * s)
     assert lidar.occupied()[walls].all()                          # the cell each beam ended in
     assert lidar.occupied().sum() == len(set(zip(*walls)))        # and nothing else
-    assert not lidar.free().any()                                 # one pass is not yet "free"
-    lidar.update(POSE, ranges, BEAMS, 0.12, 3.5)
     for r in np.arange(0.2, 1.4, 0.1):
         short = r < ranges - 0.1                                  # points on the ray, off the wall
         assert lidar.free()[cell_of(POSE[0] + r * c[short], POSE[1] + r * s[short])].all()
@@ -375,7 +376,8 @@ def test_lidar_hits_block_cells_the_eye_calls_free_or_unknown():
     blocked, _ = build_cost(grid, lidar=lidar)
     assert blocked[20, 5]                                         # the LiDAR cannot unsee a box
     lidar = LidarMap(data.shape, 0.05)
-    lidar.update(pose, np.full(360, 0.3), BEAMS, 0.12, 3.5)       # a ring of hits 0.3 m out
+    for _ in range(2):                                            # a ring of hits 0.3 m out
+        lidar.update(pose, np.full(360, 0.3), BEAMS, 0.12, 3.5)
     blocked, _ = build_cost(grid, lidar=lidar)
     assert blocked[int(1.0 / 0.05), int(1.8 / 0.05)] and blocked[int(1.0 / 0.05), 36]
     assert data[20, 36] == UNKNOWN and data[20, 25] == FREE       # one cell unknown, one free
@@ -414,8 +416,9 @@ def test_lidar_forgets_a_hit_that_nothing_sees_again():
     lidar = LidarMap((80, 120), 0.025)
     pose = (1.5, 1.0, 0.0)
     near = np.full(360, np.inf)
-    near[:30] = 0.5                                               # a hit ahead
-    lidar.update(pose, near, BEAMS, 0.12, 3.5)
+    near[:30] = 0.5                                               # a hit ahead, seen twice
+    for _ in range(2):
+        lidar.update(pose, near, BEAMS, 0.12, 3.5)
     ahead = (int(1.0 / 0.025), int(2.0 / 0.025))
     assert lidar.occupied()[ahead]
     for _ in range(60):                                           # then no beam reaches that cell

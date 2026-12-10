@@ -38,10 +38,16 @@ def nearest_free(blocked, cell, max_steps=400):
     return None
 
 
-def astar(blocked, cost, start, goal):
-    """Cheapest path of cells (ix, iy) from start to goal, or None. Indices are [iy, ix]."""
+def astar(blocked, cost, start, goal, nearest=False):
+    """Cheapest path of cells (ix, iy) from start to goal, or None. Indices are [iy, ix].
+
+    With `nearest`, a goal that cannot be reached (it is blocked, or sealed off) gives the path
+    to the reachable cell closest to it instead (ties go to the cheaper path), or None when that
+    is no closer than where the search started. A goal outside the grid is still None."""
     ny, nx = blocked.shape
-    if not (0 <= goal[0] < nx and 0 <= goal[1] < ny) or blocked[goal[1], goal[0]]:
+    if not (0 <= goal[0] < nx and 0 <= goal[1] < ny):
+        return None
+    if blocked[goal[1], goal[0]] and not nearest:
         return None
     start = nearest_free(blocked, start)
     if start is None:
@@ -51,19 +57,27 @@ def astar(blocked, cost, start, goal):
         dx, dy = abs(c[0] - goal[0]), abs(c[1] - goal[1])
         return max(dx, dy) + (SQRT2 - 1.0) * min(dx, dy)
 
+    def gap(c):
+        return (c[0] - goal[0]) ** 2 + (c[1] - goal[1]) ** 2
+
+    def path_to(cell):
+        path = [cell]
+        while cell in parent:
+            cell = parent[cell]
+            path.append(cell)
+        return path[::-1]
+
     best = {start: 0.0}
     parent = {}
+    closest = (gap(start), 0.0, start)         # (squared distance to the goal, cost, cell)
     frontier = [(heuristic(start), 0.0, start)]
     while frontier:
         _, g, cell = heapq.heappop(frontier)
         if cell == goal:
-            path = [cell]
-            while cell in parent:
-                cell = parent[cell]
-                path.append(cell)
-            return path[::-1]
+            return path_to(cell)
         if g > best[cell]:
             continue
+        closest = min(closest, (gap(cell), g, cell))
         ix, iy = cell
         for dx, dy, step in NEIGHBOURS:
             jx, jy = ix + dx, iy + dy
@@ -76,6 +90,8 @@ def astar(blocked, cost, start, goal):
                 best[(jx, jy)] = new_g
                 parent[(jx, jy)] = cell
                 heapq.heappush(frontier, (new_g + heuristic((jx, jy)), new_g, (jx, jy)))
+    if nearest and closest[0] < gap(start):
+        return path_to(closest[2])
     return None
 
 
@@ -207,19 +223,24 @@ def resample(points, spacing):
     return out
 
 
-def plan(grid, blocked, cost, start_xy, goal_xy, *, unknown=None):
+def plan(grid, blocked, cost, start_xy, goal_xy, *, unknown=None, nearest=True):
     """World-coordinate wrapper. Returns (cells, points) or (None, None).
 
-    The exact start and goal are joined to the route where clear. An occupied goal yields no
-    route. An observed-space route may end at a frontier with the exact goal still ahead.
+    The exact start and goal are joined to the route where clear. With `nearest` (the default),
+    a goal that is occupied or sealed off gets a route to the closest cell the robot can reach,
+    unless that is no closer than the start; without it, such a goal yields no route. An
+    observed-space route (`unknown` given) never does this: an occupied goal yields no route
+    and it may end at a frontier with the exact goal still ahead.
     `cells` are all the cells the smoothed line touches. `points` are SPACING apart.
     """
     start = grid.to_cell(*start_xy)
     goal = grid.to_cell(*goal_xy)
-    if (not grid.inside(*start) or not grid.inside(*goal) or blocked[goal[1], goal[0]]):
+    if not grid.inside(*start) or not grid.inside(*goal):
+        return None, None
+    if unknown is not None and blocked[goal[1], goal[0]]:
         return None, None
     if unknown is None:
-        cells = astar(blocked, cost, start, goal)
+        cells = astar(blocked, cost, start, goal, nearest=nearest)
     else:
         if unknown[start[1], start[0]]:
             return None, None

@@ -84,6 +84,19 @@ SCENARIOS = {
         start=(0.3, 0.3, 0.0),
         goal=(2.7, 1.7),
     ),
+    # The only way to the goal is a 0.34 m gap between two boxes. The robot is 0.21 m wide, but
+    # the normal clearance wants 0.36 m: the planner has to squeeze through at the tight
+    # clearance (0.31 m) instead of reporting that there is no route.
+    'crowded': dict(
+        arena=(3.0, 2.0),
+        boxes=[
+            dict(name='wall_low', cx=1.5, cy=0.415, w=0.2, h=0.83),
+            dict(name='wall_high', cx=1.5, cy=1.585, w=0.2, h=0.83),
+        ],
+        start=(0.3, 0.3, 0.0),
+        goal=(2.7, 1.7),
+        eye=_DEMO_EYE,
+    ),
     # Reachy on the floor: camera 0.25 m up, cannot see over the 0.3 m boxes.
     'low_camera': dict(
         arena=(3.0, 2.0),

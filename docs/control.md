@@ -40,8 +40,9 @@ missed. On its own it would leave the robot parked in front of it. So:
 2. **Back away** 15 cm at 0.08 m/s. Stop early if the LiDAR sees something within 0.2 m behind,
    or after 4 s.
 3. **Ask for a new path** on `/replan_request`, carrying the LiDAR hits within 0.6 m in front of
-   the robot. The planner marks those cells blocked for the rest of the run and replans from where
-   the robot is. If no new path comes within 2 s, try the old one again.
+   the robot. The planner marks those cells blocked for `mark_lifetime` seconds (30 s by default)
+   and replans from where the robot is. The marks then fade, so a box that was moved or a bad
+   LiDAR reading does not block the way for good. If no new path comes within 2 s, try the old one again.
 
 The `stuck` scenario tests this: a box the eye cannot see sits on the planned route.
 
