@@ -1,6 +1,6 @@
 # Where we left off (handoff)
 
-Last updated 2026-12-07 (late evening), on `main`. If you are new, paste this whole file into an AI assistant along
+Last updated 2026-12-09, on `main`. If you are new, paste this whole file into an AI assistant along
 with your question, or read it yourself. Then read the root `README.md`, `docs/setup.md`,
 `docs/interfaces.md` and `how_to_connect_to_reachy_robot.md`.
 
@@ -49,7 +49,9 @@ settings for a Mac are in `how_to_connect_to_reachy_robot.md`, section "Mac: ROS
 |---|---|
 | Reachy camera into ROS | 9 to 13 images/s at 1280x720 on the Mac, no lag after Wi-Fi dropouts |
 | Head commands | Work: commanded and reported yaw agree within a few degrees. Neck to +-45 deg, the body turns for the rest, limit +-155 deg |
-| TurtleBot `/odom`, `/scan` over Zenoh | `/odom` about 20 Hz. `/cmd_vel` is NOT tried yet |
+| TurtleBot `/odom`, `/scan` over Zenoh | `/odom` about 20 Hz |
+| `/cmd_vel` from the base station over Zenoh (2026-12-09, Windows laptop) | **Works**: `tools/turtlebot/cmd_vel_test.py` drove 5.2 cm for 5 cm expected, then stopped. The first runs that day didn't move the robot until it was power-cycled ([turtlebot.md](turtlebot.md#drive-it-from-the-laptop-over-zenoh)) |
+| **Self-driving, Reachy guiding the robot** (2026-12-09, Windows laptop, Docker) | **Works**, with clock workarounds (Known problems 8). Goal 0.5 m away: reached in 6 s, 3 cm off. Goal 38 cm short of a bottle: reached. Loop around two bottles (`tools/turtlebot/drive_loop.py`): 4 of 8 waypoints, then stopped when the robot hid floor tag 0 from Reachy. See "2026-12-09 session" below |
 | Floor anchor -> camera pose -> robot fix | Works with tag 10 shown on an iPad lying flat (`tags_ipad.yaml`), about 10 fixes/s |
 | McLaren's head tracker following a carried robot | Works with `reachy_pivot` set: kept about 9 fixes/s while the iPad went in and out of view |
 | Tag-follow mode (`tag_follow:=true`) | Works: keeps the robot's tag centred in the image. A stand-in needing no anchors, off by default |
@@ -119,6 +121,48 @@ What happened, in order, so the next session doesn't repeat it:
    no motion; the daemon still said "running", motors "enabled"). Likely overheated or overloaded
    head motors. Turned off to cool.
 
+## 2026-12-09 session: first self-driving runs from the Windows laptop
+
+The whole chain ran on the real robots for the first time: Reachy's camera -> perception -> EKF ->
+planner -> controller -> Zenoh -> wheels. Setup, in the order it was done:
+
+1. **Robot:** container started with `drive.sh` (needs the password), its Zenoh bridge with
+   `ember_bridge.sh`. Checked the link with `tools/turtlebot/cmd_vel_test.py` (5.2 cm for 5).
+2. **Laptop:** ROS container `eye-drive` and the drive-enabled Zenoh bridge
+   ([turtlebot.md](turtlebot.md#drive-it-from-the-laptop-over-zenoh)). Clock workarounds from
+   Known problems 8.
+3. **Obstacles are untagged objects** (bottles), so perception needs YOLO: `pip install ultralytics`
+   (in the container: `apt-get install python3-pip`, CPU-only torch from
+   `https://download.pytorch.org/whl/cpu`, and `"numpy<2"` so `cv_bridge` still loads), then
+   launch with `yolo_model:=yolov8n.pt` (downloaded on first use). COCO has "bottle" but no "box",
+   so a cardboard box is not mapped. Two bottles in line from Reachy merge into one detection: put
+   them side by side as Reachy sees them. YOLO on the CPU takes about 7 cores.
+4. **Launch** (Reachy's camera must be free; only one client at a time):
+
+   ```bash
+   ros2 launch eye_bringup robot.launch.py reachy_host:=<reachy-ip> planner_lidar:=false \
+     yolo_model:=<path>/yolov8n.pt tags_file:=<repo>/src/eye_perception/config/tags_course.yaml \
+     camera_file:=<repo>/src/eye_perception/config/camera.yaml
+   ```
+
+5. **Goals:** `ros2 topic pub --once /goal geometry_msgs/msg/PoseStamped "{header: {frame_id:
+   world}, pose: {position: {x: 0.6, y: 0.5}, orientation: {w: 1.0}}}"`, or RViz's **2D Goal Pose**
+   (`rviz2 -d src/eye_bringup/rviz/eye.rviz` publishes it on `/goal`), or a loop around the
+   bottles with `tools/turtlebot/drive_loop.py` (`--dry` first; it draws the loop on `/eye/loop`).
+   A goal inside an obstacle's margin is refused: aim 30-40 cm short of an object.
+
+Results: a goal 0.5 m away was reached in 6 s, 3 cm off; a goal 38 cm short of a bottle was
+reached; the loop around two bottles reached 4 of 8 waypoints, then stopped where the robot hid
+floor tag 0 (Known problems 9). Fixes ran at 3-7 a second; the EKF still resets now and then by
+6-17 cm, mostly 1.5 m from Reachy.
+
+Lessons:
+- Stop the stack fully before relaunching. A `pkill -INT` of `ros2 launch` once left the old nodes
+  running, and two controllers were publishing `/cmd_vel`. Check `ros2 node list` shows each node once.
+- Run scripts through `docker exec -it`: without `-t`, Ctrl-C closes the terminal but the script
+  keeps running in the container, and Python buffers its output so it looks hung.
+- `ros2 topic pub` goals have stamp 0; the controller accepts them.
+
 ## Known problems
 
 1. **Camera not calibrated.** `camera.yaml` is a placeholder (f = 828 px, no distortion), so
@@ -152,15 +196,45 @@ What happened, in order, so the next session doesn't repeat it:
    Not explained yet; may be the head's roll (~11 deg) mixing into the yaw read from the pose.
 7. **Head motors can give out after a long session** (2026-12-07, see above). Rest Reachy between
    long runs.
+8. **The Windows laptop's clock is off, and Docker's is worse** (2026-12-09). Three separate faults:
+   - **Windows is 0.6 s slow:** its Windows Time service is stopped (`w32tm /resync` says "The
+     service has not been started"). The robot syncs to the router, and the router is right.
+     Fix, in an admin PowerShell: `Set-Service w32time -StartupType Automatic; Start-Service w32time; w32tm /resync /force`.
+   - **Docker Desktop's VM clock runs about 2.5 % slow** and is stepped back every 15-30 s, so it
+     is 0-1.8 s off the robot. Switching the VM's clock source to `hyperv_clocksource_tsc_page`
+     (`docker run --rm --privileged alpine sh -c 'echo hyperv_clocksource_tsc_page > /sys/devices/system/clocksource/clocksource0/current_clocksource'`)
+     and running chrony in a container did not stop the swings (still -0.45..+0.65 s against
+     Windows). Not solved.
+   - **What it breaks:** the EKF and controller reject sensor data stamped more than 0.05 s ahead
+     or 0.5 s behind, and `reachy_bridge_node` drops frames older than 1 s or newer than -0.1 s. With
+     the defaults the robot never moves, or pauses a few seconds before each goal.
+   - **Workaround used for the 2026-12-09 runs,** in the container's built copy only (not in the
+     repo): `future_stamp_tolerance` 2.0, `odom_timeout`/`scan_timeout`/`state_timeout` 1.5 in the
+     installed `params.yaml`, and the frame-age window in the installed `reachy_bridge_node.py`
+     widened to -2..3 s. Costs a few cm of position error at 0.08 m/s.
+   - **On a Mac or Linux machine running ROS natively** none of this should be needed. Check first:
+     compare the robot's `/odom` stamps with the local clock (`header.stamp` minus `time.time()`,
+     over 20 s). Within about +-0.05 s, keep the defaults.
+   - Restarting Docker Desktop crashed it ("initializing Inference manager ... remove ...
+     dockerInference" in `%LOCALAPPDATA%\Docker\log\host\com.docker.backend.exe.log`): stale
+     zero-byte socket files that Windows can't delete. Fix: quit Docker Desktop, delete
+     `Docker\run\dockerInference`, `Docker\run\userAnalyticsOtlpHttp.sock` and
+     `docker-secrets-engine\engine.sock` under `%LOCALAPPDATA%` from WSL
+     (`wsl -d Ubuntu -- rm /mnt/c/Users/<you>/AppData/Local/...`), start it again.
+9. **Floor tag 0 must stay in Reachy's view.** Without it there is no camera pose, so no robot
+   fixes, and the controller stops ("robot tags in view but no recent camera pose"). On 2026-12-09
+   the loop stopped when the robot drove between Reachy and the tag. Keep routes off the line from
+   Reachy to the tag, or add a second anchor.
 
 ## Next steps, in order
 
-1. **First self-driving run around box 20** ("First obstacle run" below). The EKF gap is fixed:
-   on 2026-12-07 a keyboard drive had a median 1.3 cm miss (90 % under 3.6 cm), and with the fix
-   noise raised (`pixel_noise` 3, `heading_noise_deg` 4 in `params.yaml`) a replay of it had no
-   resets.
+1. **Repeat the self-driving runs on a machine with a good clock** (a Mac or Linux running ROS
+   natively), with the default time limits. On 2026-12-09 they worked from the Windows laptop only
+   with the clock workarounds (Known problems 8). A full loop around the bottles needs floor tag 0
+   kept in view (Known problems 9), or a second anchor.
 2. **Calibrate the camera** (issue #7).
-3. **Run the path controller** at low speed with someone ready to stop it (issue #30).
+3. **Run the path controller** at low speed with someone ready to stop it (issue #30). First runs
+   done 2026-12-09 (above).
 4. **Print and measure the anchors** (issue #5), then switch from `tags_ipad.yaml` to `tags.yaml`.
 
 ## Next session: head tracker plus keyboard driving

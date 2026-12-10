@@ -32,7 +32,8 @@ There are two ways:
 - **From the base station**, through the Zenoh bridge: keyboard teleop in your ROS container, while
   the rest of the stack runs. See
   [setup.md](setup.md#turtlebot-link-its-ros-driver-to-the-base-station-zenoh) for the bridge and
-  [handoff.md](handoff.md) for the teleop command used in the driving sessions.
+  [handoff.md](handoff.md) for the teleop command used in the driving sessions. To check commands
+  get through, see [Drive it from the laptop](#drive-it-from-the-laptop-over-zenoh) below.
 
 [`tools/turtlebot/drive.sh`](../tools/turtlebot/drive.sh) runs the TurtleBot3 keyboard driver inside
 the container. If the container is stopped it starts it, then waits until the wheel driver is up
@@ -71,6 +72,83 @@ controller otherwise sends a stop every 0.05 s, even with no goal, and that figh
 | `Error response from daemon: container ... is not running` | An older `drive.sh` that doesn't start the container. Copy the current one across (above) |
 | `Could not start eecs106a-turtlebot3`, or log lines and no keys | The bringup failed. Read the log lines. The container expects the robot's control board at `/dev/ttyACM0`, so check `ls /dev/ttyACM*`, power-cycle and try again |
 | `sh: 0: Can't open drive.sh` | You're not in the home folder, or the script isn't on the robot yet |
+
+## Drive it from the laptop over Zenoh
+
+This is what the program (the planner and controller) needs: `/cmd_vel` from the base station to
+the robot. **Works**, tested on 2026-12-09 from the Windows laptop: the test below drove the robot
+5.2 cm for an expected 5 cm, peak 0.062 m/s, then stopped. Earlier runs that day didn't move it at
+all ([below](#if-the-robot-does-not-move)).
+
+**1. A ROS container on the base station** (Git Bash, from a checkout of `main`). The image needs ROS
+Humble plus the packages the stack uses; `eecs106a-audit-humble` on the team laptop has them. The
+workspace is built inside the container, so nothing is written into the checkout:
+
+```bash
+export MSYS_NO_PATHCONV=1
+docker run -d --name eye-drive --shm-size=1g -e ROS_DOMAIN_ID=106 -e ROS_LOCALHOST_ONLY=1 \
+  -v "$(pwd -W):/repo:ro" eecs106a-audit-humble bash -c '
+    source /opt/ros/humble/setup.bash && mkdir -p /tmp/ws/src && cp -r /repo/src/* /tmp/ws/src/ &&
+    cp -r /repo/reachy_bridge /tmp/ws/src/ && cd /tmp/ws && colcon build > /tmp/build.log 2>&1;
+    exec sleep infinity'
+```
+
+**2. The robot's bridge, then the base station's** with the normal config (it carries `/cmd_vel`;
+the `listen_only` config used for dashboards does not):
+
+```bash
+ssh ember@ember 'bash zenoh/ember_bridge.sh'      # not restarted after a power cycle
+bash tools/zenoh/base_station_bridge.sh <robot-ip> container:eye-drive
+```
+
+Other base stations may stay connected: the robot's bridge is a router, and each base station's
+bridge sits in its own container network. Only one of them should send `/cmd_vel`.
+
+**3. Check, without moving anything:**
+
+```bash
+docker exec -it eye-drive bash
+source /opt/ros/humble/setup.bash
+ros2 topic hz /odom                                 # about 20 Hz
+ros2 daemon stop; ros2 topic info /cmd_vel         # 1 subscription, 0 publishers
+python3 /repo/tools/turtlebot/cmd_vel_test.py --check
+```
+
+`ros2 topic info` asks a background daemon that keeps old entries: after a bridge restart it
+showed 9 subscriptions, and 1 once the daemon was stopped. The test script counts live ones.
+
+If the robot's bridge restarts, run `base_station_bridge.sh` again too: the old link otherwise
+leaves extra `/cmd_vel` subscriptions behind.
+
+**4. The drive test**, with someone at the robot ready to lift it. It drives 0.05 m/s for 1 s (about
+5 cm), sends a second of stops, and prints how far odometry and the wheel encoders say it went:
+
+```bash
+python3 /repo/tools/turtlebot/cmd_vel_test.py
+```
+
+### If the robot does not move
+
+On 2026-12-09 the first two runs didn't move the robot. `/cmd_vel` had a subscriber and the robot's
+bridge logged the base station's publisher, but `/odom` and `/joint_states` stayed at exactly 0, as
+they had since the robot booted an hour earlier. After the robot was power-cycled, its container
+started with `drive.sh` (the keyboard drove it) and its bridge started again, the same test worked
+first time. What was wrong before is not known; the wheels never having turned since boot points at
+the robot, not the link. If it happens again, in order:
+
+1. **Do the commands reach the robot's bridge?** Restart it with a line logged per command (no sudo):
+   `ssh ember@ember 'cd ~/zenoh && RUST_LOG=info,zenoh_plugin_ros2dds::route_subscriber=trace bash ember_bridge.sh'`,
+   run the test, then `ssh ember@ember 'grep -c "routing message" ~/zenoh/bridge.log'` (the working
+   test logged 111). If none, the link is at fault: restart `base_station_bridge.sh`, then Docker
+   Desktop (its clock, [handoff.md](handoff.md#known-problems) item 8). Restart the bridge without
+   `RUST_LOG` afterwards: with the controller sending 20 commands a second the log grows fast.
+2. **Does the driver get them?** On the robot, while the test runs:
+   `sudo docker exec -it eecs106a-turtlebot3 bash -c '. /opt/ros/humble/setup.bash; ros2 topic echo /cmd_vel'`.
+   Messages here but no motion: the driver or the motors. Try `drive.sh`; if the keyboard doesn't
+   move it either, power-cycle the robot.
+
+The whole link was also checked on the laptop with a stand-in robot (a second container running the
+robot's bridge config and `ros2 topic echo /cmd_vel`): all 33 test commands arrived.
 
 ## Look at the robot's topics
 
