@@ -89,11 +89,12 @@ def object_points(size):
     return np.array([[-h, h, 0.0], [h, h, 0.0], [h, -h, 0.0], [-h, -h, 0.0]])
 
 
-def tag_poses(corners, size, K, dist=None, solver='opencv'):
+def tag_poses(corners, size, K, dist=None, solver='numpy'):
     """Every plausible T_cam_tag for one tag, best first, as a list of (T, reprojection_error_px).
 
-    solver='numpy' uses planar_pnp instead: the same contract, built from the homography and
-    Gauss-Newton with no OpenCV, and the same answers on every OpenCV version.
+    solver='numpy' (the default) uses planar_pnp: the same contract, built from the homography
+    and Levenberg-Marquardt with no OpenCV, and the same answers on every OpenCV version.
+    solver='opencv' uses cv2.solvePnP as described below.
 
     A square tag has two poses that project to almost the same corners (the planar PnP
     ambiguity). Both IPPE solutions come back, plus SOLVEPNP_ITERATIVE as a backstop,
@@ -145,7 +146,7 @@ def tag_poses(corners, size, K, dist=None, solver='opencv'):
     return out
 
 
-def tag_pose(corners, size, K, dist=None, solver='opencv'):
+def tag_pose(corners, size, K, dist=None, solver='numpy'):
     """The best T_cam_tag (4x4) for one tag, or None if every solve failed."""
     poses = tag_poses(corners, size, K, dist, solver)
     return poses[0][0] if poses else None

@@ -91,7 +91,7 @@ class FrameLocalizer:
         use_arena_bounds: bool = False,
         arena: Tuple[float, float] = (3.0, 2.0),
         origin_tag: Optional[int] = 0,
-        pnp: str = 'opencv',
+        pnp: str = 'numpy',
     ):
         cam = load_camera_yaml(camera_yaml)
         self.K = cam['K']
@@ -474,8 +474,8 @@ def main(argv: Optional[Sequence[str]] = None):
     ap.add_argument('--arena', type=float, nargs=2, default=(3.0, 2.0), metavar=('W', 'H'))
     ap.add_argument('--origin-tag', type=int, default=0,
                     help='anchor tag whose centre is printed as (0, 0) (default: 0; -1 = raw world frame)')
-    ap.add_argument('--pnp', choices=('opencv', 'numpy'), default='opencv',
-                    help='tag pose solver: OpenCV solvePnP or the numpy planar_pnp (default: opencv)')
+    ap.add_argument('--pnp', choices=('opencv', 'numpy'), default='numpy',
+                    help='tag pose solver: the numpy planar_pnp (default) or OpenCV solvePnP')
     ap.add_argument('--annotate', help='folder to write annotated output images')
     ap.add_argument('--csv', help='write per-obstacle coordinates & distances to CSV')
     args = ap.parse_args(argv)

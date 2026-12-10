@@ -127,9 +127,9 @@ class TagPipeline:
     def __init__(self, cfg, robot_tags, anchor_tags, camera_pose_max_age=1.0,
                  max_tilt=math.radians(20.0), pixel_noise=1.5, heading_noise=math.radians(2.0),
                  max_camera_roll=math.radians(45.0), moving_camera=False, pan_pivot=None,
-                 solver='opencv'):
+                 solver='numpy'):
         self.cfg = cfg
-        self.solver = solver            # tag pose solver: 'opencv' or 'numpy' (planar_pnp)
+        self.solver = solver            # tag pose solver: 'numpy' (planar_pnp, default) or 'opencv'
         self.robot_tags = robot_tags
         self.anchor_tags = anchor_tags
         self.robot_size = float(cfg['robot_tag_size'])
