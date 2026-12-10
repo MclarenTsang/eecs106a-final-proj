@@ -353,9 +353,10 @@ def test_operator_target_is_ignored_while_a_mission_runs_and_malformed_ones_are_
     assert not rig.node.resolver.busy and rig.node.mission.name == 'blue shoe'
 
 
-def test_camera_source_keeps_the_voice_wiring_and_still_needs_a_model_dir(monkeypatch, tmp_path):
-    with pytest.raises(ValueError, match='open_model_dir'):
-        fake_ros.load('eye_mission.rehearsal_node', monkeypatch).RehearsalNode()
+def test_camera_source_keeps_the_voice_wiring_and_runs_on_memory_without_a_model(monkeypatch, tmp_path):
+    memory_only = fake_ros.load('eye_mission.rehearsal_node', monkeypatch).RehearsalNode()
+    assert memory_only.vision is None and '/eye/voice_transcript' in memory_only.subs
+    assert any('already seen' in text for _, text in memory_only.logger.lines)
     mod = fake_ros.load('eye_mission.rehearsal_node', monkeypatch,
                         {'open_model_dir': str(tmp_path)})
     monkeypatch.setattr(mod, 'VisionWorker', lambda infer, prepare=None: 'worker')

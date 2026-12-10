@@ -196,3 +196,44 @@ def test_second_mission_forgets_the_first_target():
     at(mission, 9.1)
     at(mission, 10.0, command='door')
     assert mission.state is State.SCAN and mission.target is None
+
+
+# Remembered objects, the approach chooser and camera confirmation ------------------------------
+
+def test_remembered_target_skips_the_turn_and_scan_and_drives():
+    mission = Mission()
+    out = at(mission, 0.0, command='red box', sound_pan=0.4, remembered=TARGET)
+    assert mission.state is State.DRIVE
+    assert mission.target == TARGET
+    assert out.goal == pytest.approx(APPROACH) and out.pan is None
+
+
+def test_chooser_sets_the_approach_for_remembered_and_scanned_targets():
+    calls = []
+
+    def choose(target, pose):
+        calls.append((target, pose))
+        return (2.0, 1.4)
+
+    mission = Mission(choose=choose)
+    assert at(mission, 0.0, command='red box', remembered=TARGET).goal == (2.0, 1.4)
+    assert calls == [(TARGET, (*START, 0.0))]
+
+    mission = Mission(choose=choose)
+    at(mission, 0.0, command='white shoe')
+    assert at(mission, 1.0, target=TARGET).goal == (2.0, 1.4)
+    assert mission.state is State.DRIVE
+
+
+def test_no_reachable_spot_reports_no_route_once():
+    mission = Mission(choose=lambda target, pose: None)
+    out = at(mission, 0.0, command='red box', remembered=TARGET)
+    assert mission.state is State.REPORT
+    assert out.say == 'I found the red box, but there is no route to it.' and out.goal is None
+    assert at(mission, 0.1).say is None and mission.state is State.IDLE
+
+
+def test_camera_confirmation_passes_without_a_lidar_range():
+    mission = mission_in(State.CONFIRM)
+    out = at(mission, m.TURN_TIME + 2.1, pose=(*APPROACH, 0.0), target_confirmed=True)
+    assert mission.state is State.REPORT and out.say == 'I am at the red box.'

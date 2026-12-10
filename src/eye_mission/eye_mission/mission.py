@@ -3,6 +3,14 @@
 Run `step(Inputs) -> Outputs` once per tick. The rehearsal node publishes the
 goal, pan and report on isolated voice topics. Pass `command` only on the tick
 it arrives so the mission does not restart when it returns to IDLE.
+
+An object Reachy has already seen (object_memory) comes with the command as `remembered`:
+the mission skips the turn and the scan and drives to it straight away.
+
+Mission(choose=...) picks where to stop next to the target. It is called with (target, pose)
+and returns an (x, y), or None when no spot beside the target can be reached. The node passes
+eye_planning.approach.choose_approach on the planner's costmap; without one the mission uses
+approach_point, APPROACH metres from the target on the line toward the robot.
 """
 import math
 from dataclasses import dataclass
@@ -39,6 +47,8 @@ class Inputs:
     lidar_range: float = None      # m, LiDAR range toward the target
     path_empty: bool = False       # the planner's path for the current goal has no points
     target_ambiguous: bool = False  # the camera saw multiple credible matches
+    remembered: tuple = None       # (x, y) in W of a named object already seen, with `command`
+    target_confirmed: bool = False  # the camera still sees a tagged target where it was
 
 
 @dataclass
@@ -50,7 +60,8 @@ class Outputs:
 
 class Mission:
 
-    def __init__(self):
+    def __init__(self, choose=None):
+        self.choose = choose or (lambda target, pose: approach_point(target, pose))
         self.state = State.IDLE
         self.since = 0.0           # time the current state began
         self.name = self.sound = self.target = self.approach = None
@@ -76,16 +87,17 @@ class Mission:
         s = self.state
         if s is State.IDLE and i.command is not None:
             self.name, self.sound, self.target = i.command, i.sound_pan, None
-            self._go(State.TURN_TO_SPEAKER if i.sound_pan is not None else State.SCAN, i.t)
+            if i.remembered is not None:
+                self._drive_to(i.remembered, i)
+            else:
+                self._go(State.TURN_TO_SPEAKER if i.sound_pan is not None else State.SCAN, i.t)
         elif s is State.TURN_TO_SPEAKER and age >= TURN_TIME:
             self._go(State.SCAN, i.t)
         elif s is State.SCAN:
             if i.target_ambiguous:
                 self._go(State.NOT_FOUND, i.t, f'I saw more than one match for the {self.name}.')
             elif i.target is not None:
-                self.target = i.target
-                self.approach = approach_point(i.target, i.pose)
-                self._go(State.DRIVE, i.t)
+                self._drive_to(i.target, i)
             elif age >= SCAN_TIMEOUT:
                 self._go(State.NOT_FOUND, i.t, f'I could not find the {self.name}.')
         elif s is State.DRIVE:
@@ -95,12 +107,22 @@ class Mission:
                 self._go(State.REPORT, i.t, f'I found the {self.name}, but there is no route to it.')
         elif s is State.CONFIRM:
             expected = math.dist(i.pose[:2], self.target)
-            if i.lidar_range is not None and abs(i.lidar_range - expected) <= RANGE_TOL:
+            if i.target_confirmed or (i.lidar_range is not None and
+                                      abs(i.lidar_range - expected) <= RANGE_TOL):
                 self._go(State.REPORT, i.t, f'I am at the {self.name}.')
             elif age >= CONFIRM_TIMEOUT:
                 self._go(State.REPORT, i.t, f'I went to the {self.name}, but could not confirm it.')
         elif s in (State.REPORT, State.NOT_FOUND):
             self._go(State.IDLE, i.t)
+
+    def _drive_to(self, target, i):
+        self.target = tuple(target)
+        self.approach = self.choose(self.target, i.pose)
+        if self.approach is None:
+            self._go(State.REPORT, i.t, f'I found the {self.name}, but there is no route to it.')
+        else:
+            self.approach = tuple(self.approach)
+            self._go(State.DRIVE, i.t)
 
 
 def approach_point(target, robot_xy):
