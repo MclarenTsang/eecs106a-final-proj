@@ -86,13 +86,13 @@ first camera fix arrives.
 
 **`/eye/last_absolute_fix`** carries the accepted camera capture in `time_ref` and the first odometry state incorporating it in `header.stamp`. Repeated status and LiDAR corrections cannot renew the camera capture time. The controller checks both camera age and planar state covariance.
 
-**`/plan`** carries points in `world`. An empty path stops the controller. Each nonempty path has a companion `/eye/plan_goal` with the same header and the original requested position. A frontier endpoint can differ from this position. Publish clicked goals in `world`. Legacy empty frame IDs use world coordinates.
+**`/plan`** carries points in `world`. An empty path means no route and stops the controller. Each nonempty path has a companion `/eye/plan_goal` with the same header and the original requested position. A frontier endpoint can differ from this position, and so can the end of a path to a blocked goal (inside a keep-out zone or walled off): the planner then routes to the nearest reachable point, the controller drives it and waits there, and the planner publishes a new path, with a new stamp, when a better one opens (it looks every 0.5 s). The planner tries the normal `margin` (7.5 cm) first, then `tight_margin` (5 cm) for gaps the normal one closes. The tight margin is for gaps only: a goal inside the normal keep-out zone gets the short route, never a squeeze toward it. Both are `planner_node` parameters. Publish clicked goals in `world`. Legacy empty frame IDs use world coordinates.
 
 **Laser placement.** The hardware launch takes `laser_x`, `laser_y` (metres) and `laser_yaw` (radians) relative to the axle. Use the measured base-to-laser transform for mapping, ICP, control and replay. The planner interpolates the axle pose at the scan header time and clears only observed bearings. One pose represents the whole scan.
 
 **`/replan_request`** Sent by the controller after it was stuck behind the LiDAR stop and backed
 away. The poses (only positions are used) are the LiDAR hits in front of the robot, in `world`.
-The planner marks those cells blocked for the rest of the run and plans a new path. An empty array
+The planner marks those cells blocked for `mark_lifetime` seconds (a `planner_node` parameter, default 30) and plans a new path. An empty array
 just asks for a replan. Stand-in until the costmap's LiDAR layer (D1) is proven on hardware.
 
 **`/lidar_map`** The planner's LiDAR layer in `world`, on the same cells as `/eye/obstacle_grid`:

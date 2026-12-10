@@ -1,11 +1,13 @@
 """The whole stack against the simulator. A few seconds per run."""
+import functools
+
 import numpy as np
 import pytest
 
 import run_sim
 import stack
 
-NAVIGABLE_SCENARIOS = ['floor', 'hidden_box', 'realistic', 'replan', 'occlusion', 'stuck']
+NAVIGABLE_SCENARIOS = ['floor', 'hidden_box', 'realistic', 'replan', 'occlusion', 'stuck', 'crowded']
 
 
 def inside(truth, box):
@@ -71,6 +73,25 @@ def test_replan_delay_is_the_time_from_the_dropped_box_to_the_next_path():
     assert run_sim.run('floor', seed=0)['replan_delay'] == []
     assert run_sim.replan_delays([dict(t=2.0, move_box=('b', 1, 1))], [1.0, 2.5, 4.0]) == [0.5]
     assert run_sim.replan_delays([dict(t=5.0, move_box=('b', 1, 1))], [1.0, 2.5, 4.0]) == []
+
+
+def test_crowded_route_squeezes_through_the_tight_gap(monkeypatch):
+    """The 0.34 m gap is too narrow for the normal clearance (0.36 m), so the route through it is
+    a tight one; once the robot is past the gap a wider route takes over."""
+    margins = []
+    adopt = stack.Stack._adopt
+    monkeypatch.setattr(stack.Stack, '_adopt',
+                        lambda self, route: (margins.append(route.margin), adopt(self, route))[1])
+    result = run_sim.run('crowded', seed=0)
+    assert result['success'] and result['min_clearance'] > 0.0, brief(result)
+    assert 0.05 in margins and margins[-1] == 0.075, margins
+
+
+def test_crowded_has_no_way_through_without_the_tight_clearance(monkeypatch):
+    monkeypatch.setattr(run_sim, 'Stack', functools.partial(stack.Stack, tight_margin=0.075))
+    result = run_sim.run('crowded', seed=0, timeout=40.0)
+    assert not result['success'] and not result['collided'], brief(result)
+    assert not result['stack'].route.reaches_goal
 
 
 @pytest.fixture
@@ -182,3 +203,92 @@ def test_scan_matching_holds_the_estimate_through_a_blackout():
     with_matching = np.mean([blackout_error(True, s) for s in seeds])
     without = np.mean([blackout_error(False, s) for s in seeds])
     assert with_matching < without
+
+
+def ready_stack(data, goal=(1.5, 0.75), **kwargs):
+    """A Stack that has a pose at (0.45, 0.75) and has seen `data`, a 30 x 40 grid of 0.05 m cells."""
+    nav = stack.Stack(goal, use_lidar=False, scan_matching=False, **kwargs)
+    nav.on_grid(data, 0.05)
+    pose = (0.45, 0.75, 0.0)
+    nav.on_fix(pose, np.eye(3) * 1e-4, 0.0)
+    nav.on_odom(pose, 0.05)
+    return nav
+
+
+def wall_at(x, free=False):
+    """Occupied from x (m) to the far edge of the grid, over its full height, unless `free`."""
+    data = np.zeros((30, 40), dtype=np.int8)
+    if not free:
+        data[:, int(round(x / 0.05)):] = 100
+    return data
+
+
+def test_obstacle_near_the_goal_ends_the_route_short_and_a_full_route_follows_when_it_goes():
+    """0.15 m is inside the normal clearance (0.18 m). The tight tier is for gaps only, so the
+    route is the short one at the normal margin, never a squeeze toward the obstacle."""
+    goal = (1.52, 0.75)
+    nav = ready_stack(wall_at(1.65), goal=goal)
+    assert nav.route.margin == 0.075 and not nav.route.reaches_goal, nav.route.margin
+    assert tuple(nav.points[-1]) != goal
+    assert nav.ctrl.path is not None                         # it drives as near as it can get
+    replans = nav.replans
+
+    nav.on_odom((0.45, 0.75, 0.0), 0.2)                      # too soon to look again
+    nav.on_grid(wall_at(1.65, free=True), 0.05)
+    assert not nav.route.reaches_goal and nav.replans == replans
+
+    nav.on_odom((0.45, 0.75, 0.0), 0.7)                      # the odometry alone finds it
+    assert nav.route.reaches_goal and nav.route.margin == 0.075
+    assert tuple(nav.points[-1]) == goal
+    assert nav.replans == replans + 1
+
+
+def test_obstacle_close_to_the_goal_stops_the_route_short_until_it_goes():
+    nav = ready_stack(wall_at(1.6))                          # 0.10 m from the goal
+    assert nav.route is not None and nav.route.points is not None
+    assert not nav.route.reaches_goal and nav.route.shortfall > 0.05
+    assert nav.route.margin == 0.075
+    assert tuple(nav.points[-1]) != (1.5, 0.75)
+
+    nav.on_grid(wall_at(1.6, free=True), 0.05)               # too soon to look again
+    assert not nav.route.reaches_goal
+    nav.on_odom((0.45, 0.75, 0.0), 0.7)
+    assert nav.route.reaches_goal and nav.route.margin == 0.075
+    assert tuple(nav.points[-1]) == (1.5, 0.75)
+
+
+def wall_with_gap_at_the_goal_row(first, last):
+    """A wall across the arena at x = 1.0 m with free cells `first`..`last` (rows) in it."""
+    data = wall_at(0.0, free=True)
+    data[:, 20] = 100
+    data[first:last + 1, 20] = 0
+    return data
+
+
+def test_a_gap_taken_at_the_tight_margin_is_widened_when_the_odometry_ticks_on():
+    """Same look-for-a-better-route as planner_node's on_state, with no new grid or scan."""
+    nav = ready_stack(wall_with_gap_at_the_goal_row(12, 18), margin=0.10)   # 5 cm cells: see test_planner_node
+    assert nav.route.reaches_goal and nav.route.margin == 0.05, nav.route.margin
+    replans = nav.replans
+    nav.on_grid(wall_with_gap_at_the_goal_row(9, 21), 0.05)         # now 0.65 m, but too soon
+    assert nav.route.margin == 0.05 and nav.replans == replans
+    nav.on_odom((0.45, 0.75, 0.0), 0.7)
+    assert nav.route.reaches_goal and nav.route.margin == nav.margin == 0.10
+    assert nav.replans == replans + 1
+
+
+def test_recovery_mark_blocks_the_route_until_it_has_faded():
+    nav = ready_stack(wall_at(0.0, free=True), mark_lifetime=30.0)
+    wall = np.column_stack([np.full(60, 1.0), np.linspace(0.0, 1.5, 60)])   # across the whole arena
+    nav.on_replan_request(wall)
+    ix, iy = nav.grid.to_cell(1.0, 0.75)
+    assert nav.blocked[iy, ix] and not nav.route.reaches_goal
+
+    nav.on_odom((0.45, 0.75, 0.0), 29.0)                     # 29 s of stack time later
+    nav.on_grid(wall_at(0.0, free=True), 0.05)
+    assert nav.blocked[iy, ix] and not nav.route.reaches_goal
+
+    nav.on_odom((0.45, 0.75, 0.0), 31.0)
+    nav.on_grid(wall_at(0.0, free=True), 0.05)
+    assert not nav.blocked[iy, ix]
+    assert nav.route.reaches_goal and nav.route.margin == 0.075

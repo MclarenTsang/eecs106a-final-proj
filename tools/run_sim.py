@@ -21,6 +21,7 @@ from stack import CONTROL_PERIOD, ROOT, SCAN_MATCHING, Stack  # noqa: E402  (als
 from recording import Recording  # noqa: E402
 from eye_control.controllers import CONTROLLERS  # noqa: E402
 from eye_estimation.head_tracker import HeadTracker, load_anchors  # noqa: E402
+from eye_planning.costmap import marked  # noqa: E402
 from eye_sim.scenarios import SCENARIOS  # noqa: E402
 from eye_sim.simulator import SimConfig, Simulator  # noqa: E402
 
@@ -335,10 +336,11 @@ def main():
 
 
 def marked_points(stack):
-    """Centres of the cells the recovery marked as blocked, for plots."""
-    if stack.marks is None or not stack.marks.any():
+    """Centres of the cells the recovery has marked as blocked and that still count, for plots."""
+    marks = marked(stack.marks, stack.now, stack.mark_lifetime)
+    if marks is None or not marks.any():
         return None
-    iy, ix = np.nonzero(stack.marks)
+    iy, ix = np.nonzero(marks)
     return np.array([stack.grid.to_world(i, j) for i, j in zip(ix, iy)])
 
 

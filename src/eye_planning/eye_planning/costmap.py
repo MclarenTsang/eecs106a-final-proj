@@ -15,9 +15,12 @@ import numpy as np
 FREE, OCCUPIED, UNKNOWN = 0, 100, -1
 
 # Log-odds steps for one scan, the clamp, and the probability thresholds (SPEC 6.8).
-# One hit marks a cell occupied; two passes clear it. A cell seen free for a long time still
-# takes a few hits to flip, which keeps range noise from flickering the wall.
-HIT, MISS, CLAMP = 1.0, 0.45, 3.0
+# One hit is not enough: from unknown it adds 0.6, under the 0.85 threshold, so a stray return or
+# one smeared by pose error stays harmless. Two scans in a row mark the cell (0.6 * 0.97 + 0.6 =
+# 1.18). A cell seen free for a long time (clamped at -3) takes 7 hits in a row to flip: 6 reach
+# 0.84, just short. A saturated cell (+3) stops being occupied after 5 passes that see through it,
+# and reads free after 8. Hits that are not repeated fade by themselves (DECAY, below).
+HIT, MISS, CLAMP = 0.6, 0.45, 3.0
 OCCUPIED_ABOVE = math.log(0.7 / 0.3)
 FREE_BELOW = math.log(0.3 / 0.7)
 # A LiDAR hit this close (m) to a box the eye marks, or to the arena edge, is not added: it is
@@ -25,8 +28,9 @@ FREE_BELOW = math.log(0.3 / 0.7)
 # at 2 m is 14 cm, but hits are seen mostly within 1 m: about 7 cm, plus a few cm of position
 # error).
 EYE_COVERS = 0.125
-# Every scan, everything is forgotten a little: a hit nobody sees again (a box that was moved
-# out of sight) fades in about 8 s at 5 Hz, and the planner stops routing around a ghost.
+# Every scan, everything is forgotten a little: a cell marked by two hits that nobody sees again
+# (a box that was moved out of sight) is no longer occupied after 11 scans, about 2 s at 5 Hz, and
+# the planner stops routing around a ghost.
 DECAY = 0.97
 
 
@@ -184,21 +188,30 @@ def inflate(mask, radius_cells, border=True):
     return out
 
 
-def mark(marks, grid, points):
-    """Set the cells under `points` (N x 2, in W) in the boolean mask `marks`.
+def mark(marks, grid, points, stamp=0.0):
+    """Record the time `stamp` for the cells under `points` (N x 2, in W) in `marks`.
 
     Used when the controller gets stuck and sends the LiDAR hits it stopped in
-    front of (eye_control/recovery.py). The marks stay for the rest of the run.
-    Pass marks=None to start a new mask. Points outside the grid are ignored.
+    front of (eye_control/recovery.py). `marks` is a float array [ny, nx]: the time each cell was
+    last marked, -inf where never. Marking a cell again refreshes it. Nothing expires here: the
+    caller picks how long a mark counts, with marked(). Pass marks=None to start a new array.
+    Points outside the grid are ignored.
     """
     if marks is None or marks.shape != grid.data.shape:
-        marks = np.zeros(grid.data.shape, dtype=bool)
+        marks = np.full(grid.data.shape, -np.inf)
     ny, nx = grid.data.shape
     for x, y in np.atleast_2d(np.asarray(points, dtype=float)).reshape(-1, 2):
         ix, iy = grid.to_cell(x, y)
         if 0 <= ix < nx and 0 <= iy < ny:
-            marks[iy, ix] = True
+            marks[iy, ix] = stamp
     return marks
+
+
+def marked(marks, now, lifetime=math.inf):
+    """Boolean mask of the cells marked within the last `lifetime` seconds, None without marks."""
+    if marks is None:
+        return None
+    return (marks > -math.inf) & (now - marks <= lifetime)
 
 
 def unknown_cells(grid, lidar=None):
@@ -216,7 +229,7 @@ def build_cost(grid, robot_radius=0.105, margin=0.075, k=3.0, lam=0.08, unknown_
     the robot's size. k * lam = 0.24 m is what the old flat ring added (2 over 0.12 m). Unknown
     cells cost `unknown_cost` times more.
 
-    `extra` is an optional boolean mask of more occupied cells, e.g. from mark().
+    `extra` is an optional boolean mask of more occupied cells, e.g. marked(marks, now, lifetime).
     `lidar` is an optional LidarMap. Its hits count as occupied. Unknown cells stay passable.
     """
     occupied = grid.data == OCCUPIED

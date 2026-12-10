@@ -30,12 +30,14 @@ from eye_control.safety import (CommandLimiter, lidar_points, localization_scale
                                 scan_clearances, speed_scale)
 from eye_estimation.ekf import PoseEKF, odom_delta  # noqa: E402
 from eye_estimation.scan_match import match, occupied_points  # noqa: E402
-from eye_planning.astar import plan, replan_due  # noqa: E402
+from eye_planning.astar import replan_due  # noqa: E402
 from eye_planning.costmap import (Grid, LidarMap, PoseHistory, build_cost, laser_pose,  # noqa: E402
-                                  mark, remember, unknown_cells)
+                                  mark, marked, remember, unknown_cells)
+from eye_planning.route import better, plan_route  # noqa: E402
 
 CONTROL_PERIOD = 0.05              # 20 Hz, same as controller_node
 SCAN_MATCHING = True              # default of Stack, run_sim and replay (ekf_node: params.yaml)
+BETTER_ROUTE_PERIOD = 0.5          # s of stack time between looks for a better route (planner_node too)
 
 
 class Stack:
@@ -44,10 +46,11 @@ class Stack:
                  use_lidar=True, recovery=True, limits=None, v_cruise=0.18,
                  stop_distance=0.20, slow_distance=0.50, scan_matching=SCAN_MATCHING,
                  ekf_inputs='full', laser=(0., 0., 0.), map_observer=None,
-                 require_lidar_clearance=False):
+                 require_lidar_clearance=False, tight_margin=0.05, mark_lifetime=30.0):
         self.goal = None if goal is None else np.asarray(goal, dtype=float)   # None: no planning
         self.lim = limits or Limits()
         self.robot_radius, self.margin = robot_radius, margin
+        self.tight_margin, self.mark_lifetime = tight_margin, mark_lifetime
         self.use_lidar = use_lidar
         self.require_lidar_clearance = require_lidar_clearance
         self.ekf_inputs = ekf_inputs               # 'full', 'odom' or 'camera': the ablation (C5)
@@ -70,8 +73,10 @@ class Stack:
 
         self.prev_odom = None
         self.memory = self.grid = self.marks = self.blocked = self.cost = None
-        self.cells = self.points = None
+        self.cells = self.points = self.route = None
         self.unknown = None
+        self.now = 0.0                             # latest odometry or control time, for mark fading
+        self.route_checked = -math.inf             # stack time of the last look for a better route
         self.frontier_changed = False
         self.strikes = 0                           # updates in a row with the path blocked
         self.lidar = None                          # LidarMap, made with the first grid
@@ -98,6 +103,8 @@ class Stack:
             self.ekf.predict(odom_delta(self.prev_odom, pose), stamp)
         self.prev_odom = np.array(pose, dtype=float)
         self.odom_stamp = stamp
+        if stamp is not None:
+            self.now = max(self.now, stamp)
         if self.ekf.ready:
             self.pose, self.cov = self.ekf.x.copy(), self.ekf.P.copy()
             self.state_stamp, self.state_arrival = stamp, now
@@ -108,6 +115,8 @@ class Stack:
                 self._process_pending_scans()
             if self._frontier_ready():
                 self.replan()
+            else:
+                self._look_for_better_route()      # planner_node does this on every /state
         return True
 
     def on_fix(self, pose, cov, stamp=None, *, arrival=None):
@@ -175,6 +184,8 @@ class Stack:
         due, self.strikes = replan_due(self.grid, blocked, self.points, self.ekf.x[:2], self.strikes)
         if self._frontier_ready() or due:
             self.replan()
+        else:
+            self._look_for_better_route()
 
     def _frontier_ready(self):
         return (self.frontier_changed and self.points is not None and self.goal is not None and
@@ -182,8 +193,12 @@ class Stack:
                 math.dist(self.points[-1], self.goal) > 1e-9)
 
     def _build_cost(self):
-        self.blocked, self.cost = build_cost(self.grid, self.robot_radius, self.margin,
-                                             extra=self.marks, lidar=self.lidar)
+        """The keep-out zone at the margin of the route being driven, so that replan_due checks the
+        path against the zone it was planned on."""
+        margin = self.margin if self.route is None or self.route.points is None else self.route.margin
+        self.blocked, self.cost = build_cost(self.grid, self.robot_radius, margin,
+                                             extra=marked(self.marks, self.now, self.mark_lifetime),
+                                             lidar=self.lidar)
         unknown = unknown_cells(self.grid, self.lidar) if self.require_lidar_clearance else None
         self.frontier_changed |= self.require_lidar_clearance and not np.array_equal(self.unknown, unknown)
         self.unknown = unknown
@@ -191,20 +206,44 @@ class Stack:
     def replan(self):
         if self.goal is None or self.grid is None or not self.ekf.ready:
             return
-        self.cells, self.points = plan(self.grid, self.blocked, self.cost, self.ekf.x[:2], self.goal,
-                                       unknown=self.unknown)
+        self._adopt(self._plan_route())
+
+    def _plan_route(self):
+        return plan_route(self.grid, self.ekf.x[:2], self.goal, robot_radius=self.robot_radius,
+                          margin=self.margin, tight_margin=self.tight_margin,
+                          extra=marked(self.marks, self.now, self.mark_lifetime),
+                          lidar=self.lidar, unknown=self.unknown)
+
+    def _adopt(self, route):
+        self.route = route
+        self.cells, self.points = route.cells, route.points
+        self._build_cost()                         # the zone at the margin this route was planned on
         self.strikes, self.frontier_changed = 0, False
+        self.route_checked = self.now
         self.ctrl.set_path(self.points)
         if self.recovery is not None:
             self.recovery.new_path()
         self.replans += 1
+
+    def _look_for_better_route(self):
+        """While the route is degraded (stops short of the goal or squeezes by at the tight margin),
+        look again every BETTER_ROUTE_PERIOD s and switch when a better one has opened."""
+        route = self.route
+        if (route is None or route.points is None or self.goal is None or self.unknown is not None
+                or (route.reaches_goal and route.margin >= self.margin)
+                or self.now - self.route_checked < BETTER_ROUTE_PERIOD):
+            return
+        self.route_checked = self.now
+        candidate = self._plan_route()
+        if better(candidate, route):
+            self._adopt(candidate)
 
     def on_replan_request(self, points):
         """controller_node's /replan_request: keep out of these LiDAR hits, then replan."""
         if self.grid is None or not self.ekf.ready:
             return
         if len(points):
-            self.marks = mark(self.marks, self.grid, points)
+            self.marks = mark(self.marks, self.grid, points, self.now)
             self._build_cost()
         self.replan()
 
@@ -288,6 +327,7 @@ class Stack:
         """One controller tick. Returns (v, w), or None before the first pose."""
         if not self.ekf.ready:
             return None
+        self.now = max(self.now, t)
         loc_scale = localization_scale(self.cov) if self.cov is not None else 0.0
         state_fresh = (self.source_fresh(self.state_stamp, t, 0.5) and
                        self.state_arrival is not None and -1e-9 <= t - self.state_arrival < 0.5)

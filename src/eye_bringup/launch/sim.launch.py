@@ -27,7 +27,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('scenario', default_value='realistic',
                               description='floor | realistic | replan | occlusion | low_camera '
-                                          '| stuck | hidden_box | search'),
+                                          '| stuck | hidden_box | crowded | search'),
         DeclareLaunchArgument('controller', default_value='pure_pursuit',
                               description='pure_pursuit | feedback_lin'),
         DeclareLaunchArgument('seed', default_value='0'),
