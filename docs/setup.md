@@ -63,6 +63,9 @@ not the code.
 Hardware lives at Sam's place. Login details and addresses are shared in the team chat, **never in
 this repo**.
 
+**Quick demo, no ROS:** Reachy can follow the TurtleBot by its tags on its own. See
+[Follow the TurtleBot's tags](../reachy_bridge/README.md#follow-the-turtlebots-tags).
+
 ### Bring-up and evaluation plan
 
 1. **Identify and connect the TurtleBot.** The supplied Pi is documented as Ubuntu 20.04 with a staff

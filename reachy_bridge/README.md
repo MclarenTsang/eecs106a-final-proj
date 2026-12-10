@@ -34,6 +34,7 @@ Reachy Mini SDK  <->  bridge.py (Python 3.11+)  <== TCP 8106 ==>  ROS node (Pyth
 | `bridge.py` | SDK side: connects to Reachy and runs `pipeline.py` with the real camera and OpenCV. Obeys head commands. With `--mode`, runs `head_control.py` as well. |
 | `head_control.py` | The shared camera, the head controller (follow, scan, manual) and the operator port, for `bridge.py --mode`. No SDK in it. Tested with fakes. |
 | `view_camera.py` | Laptop side, for testing: shows the frames, and prints frame rate, clock offset and frame age. Takes the robot's IP. |
+| `follow_tags.py` | Runs on the robot: turns Reachy's head and body to keep the TurtleBot's ArUco tags centred. No ROS needed. See [Follow the TurtleBot's tags](#follow-the-turtlebots-tags). Tested in `tests/test_follow_tags.py` and on the robot. |
 | `requirements.txt` | For the bridge's own virtual environment. |
 
 ## Run
@@ -47,6 +48,74 @@ scp -r reachy_bridge pollen@<robot-ip>:~/eye-deploy/
 ssh -t pollen@<robot-ip> 'cd ~/eye-deploy/reachy_bridge && /venvs/apps_venv/bin/python bridge.py'
 python reachy_bridge/view_camera.py <robot-ip>          # on your laptop, to check frames arrive
 ```
+
+## Follow the TurtleBot's tags
+
+`follow_tags.py` makes Reachy track the TurtleBot by its ArUco tags (DICT_5X5_250, 80 mm, ids 0
+front, 1 left, 2 back, 3 right). It runs on the robot, so no video crosses the Wi-Fi, and it needs
+no map, anchors or ROS. Tested on the robot on 2026-12-03 with the TurtleBot driving around: about
+28 updates a second, the tag on average 1.4° from the image centre, and it switched tags by itself
+as the TurtleBot turned.
+
+**Copy it to the robot** (once, and again after any change). It imports `bridge.py`, which needs
+`pipeline.py`, `protocol.py` and the `reachy_bridge/` package beside it:
+
+```bash
+ssh pollen@<robot-ip> 'mkdir -p ~/follow'
+scp -r reachy_bridge/bridge.py reachy_bridge/pipeline.py reachy_bridge/protocol.py \
+       reachy_bridge/follow_tags.py reachy_bridge/reachy_bridge pollen@<robot-ip>:follow/
+```
+
+**Run it** from the laptop. Ctrl-C stops it, sends the head back to where it started and turns the
+motors off:
+
+```bash
+ssh -t pollen@<robot-ip> "cd ~/follow && /venvs/apps_venv/bin/python -u follow_tags.py --ids 0 1 2 3"
+```
+
+Use the robot's Wi-Fi address. SSH over Tailscale (`pollen@reachy-mini`) hung on 2026-12-03.
+Only one program can drive the head, so stop `bridge.py` first and never run two copies.
+
+| Option | What it does |
+|---|---|
+| `--dry-run` | Watch only: prints what it sees and would do, sends no motor commands. Use it to check the tags are visible. |
+| `--duration 60` | Stop by itself after 60 s. |
+| `--no-body` | Keep the body still and turn only the head. It reaches much less far (see below). |
+| `--max-yaw-speed 80` | Gentler turns. Defaults: head 150°/s, pitch 100°/s, body 90°/s (`--max-body-speed`). |
+| `--pan-limit 90` | How far the body may turn from where it started, either way (degrees). |
+
+Every half second it prints a status line:
+
+    fps 30.8 det 11ms roi ids 3 err 0.6 deg | meas 33.1 10.9 goal 36.1 2.6 cmd 36.1 2.6 body 36.1 bias 1.8 -8.7 | tracking
+
+`fps` is frames processed per second (the camera's limit is 30), `det` the detection time, `roi` or
+`full` where it searched, `ids` the tags seen, `err` how far the tags sit from the image centre.
+Yaw values are relative to the body's starting direction; pitch is absolute, positive looking down.
+The state is `tracking`, `holding` (lost for under `--hold` s) or `searching` (a slow sweep).
+
+**If it fails with `Auto connection: both localhost and network attempts failed`**, Reachy's
+daemon has hung: it accepts connections but never answers. This happened once on 2026-12-03.
+Restart it (the user `pollen` has passwordless sudo), then run the follower again:
+
+```bash
+ssh pollen@<robot-ip> "sudo systemctl restart reachy-mini-daemon; sleep 15; curl -s -X POST 'localhost:8000/api/daemon/start?wake_up=false'"
+```
+
+Power-cycling Reachy also works.
+
+**Why it works the way it does** (all measured on the robot):
+- **Detection speed.** The camera gives 30 fps, but finding tags in a full 1280×720 frame takes
+  200 ms on the robot's computer. So once it has the tag it searches only a small full-resolution
+  patch around the last sighting (8–17 ms), and falls back to the whole frame at half size (about
+  30 ms). Other programs left running on the robot slow this down noticeably.
+- **The body has to turn.** The head's reach to the side shrinks as it tilts down: looking 35° down
+  at a floor robot, it turned only 15° of the 38° it was told. So the body turns toward the
+  TurtleBot and the head stays within ±25° of it.
+- **The head lands short.** The real head pose differs from the command by several degrees (up to
+  about 13° in pitch). The follower aims from the head pose the robot measured when each frame was
+  taken (about 0.1 s earlier, `--latency`), plus where the tag sits in the image. A slow correction
+  (`bias` in the status line) absorbs the steady difference. Aiming from the command instead made
+  the head overshoot and swing back and forth.
 
 ## Following and searching with `--mode`
 
