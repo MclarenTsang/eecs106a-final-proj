@@ -218,3 +218,13 @@ def test_recovery_gives_up_waiting_and_tracks_the_old_path_again():
     t += rec.p.wait_timeout
     assert rec.step(t, [0, 0, 0], 0.0, 0.0) == (None, False)
     assert rec.state == TRACKING
+
+
+def test_the_lidar_stop_shrinks_only_near_the_goal_the_route_ends_at():
+    from eye_control.safety import stop_distance_for
+    goal, end = (1.0, 1.0), np.array([1.0, 1.0])
+    assert stop_distance_for((0.2, 1.0), goal, end) == 0.20          # 0.8 m out
+    assert stop_distance_for((0.7, 1.0), goal, end) == 0.12          # 0.3 m out
+    assert stop_distance_for((0.7, 1.0), goal, np.array([0.8, 1.0])) == 0.20   # route stops short
+    assert stop_distance_for(None, goal, end) == 0.20
+    assert stop_distance_for((0.7, 1.0), None, None) == 0.20

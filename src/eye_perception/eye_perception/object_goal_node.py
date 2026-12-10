@@ -12,11 +12,13 @@ Publishes    /goal (PoseStamped in `world`)     the drive-to point; frame `cance
 With the planner and controller running, a search makes the robot drive.
 
 Parameters   goal_object     class to look for at start ('' for none)
-             standoff        m of clear floor between the goal and the object's edge (0.30)
-             min_confidence  detections below this are ignored (0.4)
+             standoff        m between the robot's front and the object's edge at the goal (0.05)
+             robot_radius    m from the robot's centre to its front (0.105, TurtleBot3 Burger)
+             min_confidence  detections below this are ignored (0.3, the same as perception's yolo_conf)
              stable_count    detections that must agree before the object counts as found (3)
              stable_radius   m; how closely they must agree (0.15)
-             window          s; detections older than this are dropped (2.0)
+             window          s; detections older than this are dropped (5.0; YOLO runs once a
+                             second, so 3 sightings need more than 2 s)
              move_threshold  m; the object must move this far to send a new goal (0.25)
              seen_window     s; labels detected this recently are listed as seen (5.0)
 """
@@ -59,11 +61,12 @@ class ObjectGoalNode(Node):
     def __init__(self):
         super().__init__('object_goal_node')
         self.picker = GoalPicker(
-            standoff=float(self.declare_parameter('standoff', 0.30).value),
-            min_confidence=float(self.declare_parameter('min_confidence', 0.4).value),
+            standoff=float(self.declare_parameter('standoff', 0.05).value),
+            robot_radius=float(self.declare_parameter('robot_radius', 0.105).value),
+            min_confidence=float(self.declare_parameter('min_confidence', 0.3).value),
             stable_count=int(self.declare_parameter('stable_count', 3).value),
             stable_radius=float(self.declare_parameter('stable_radius', 0.15).value),
-            window=float(self.declare_parameter('window', 2.0).value),
+            window=float(self.declare_parameter('window', 5.0).value),
             move_threshold=float(self.declare_parameter('move_threshold', 0.25).value),
             seen_window=float(self.declare_parameter('seen_window', 5.0).value))
         self.robot_xy = None

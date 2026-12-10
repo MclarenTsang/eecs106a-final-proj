@@ -33,6 +33,10 @@ Parameters
   grid_period          s; publish the grid at most this often, by image capture time (0.5)
   box_hold             s; keep a box's last pose this long after its tag was last seen, so one
                        missed detection does not erase it (2.0). A box not seen for longer is gone.
+  yolo_period          s between YOLO runs; 0 runs it on every frame
+  yolo_forget_misses   a YOLO object is kept until Reachy has looked at its spot this many YOLO
+                       runs in a row, in view and not hidden, and found nothing there (5)
+  yolo_confirm_window  s; an object seen only once is dropped if not seen again within this (5.0)
 """
 import math
 
@@ -49,6 +53,7 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 
 from eye_perception.obstacle_detector import OCCUPIED, detect_obstacles, floor_model, tagged_box_grid
+from eye_perception.obstacle_memory import ObstacleMemory, in_clear_view
 from eye_perception.tag_localizer import camera_body
 from eye_perception.tag_pipeline import TagPipeline, load_tags, quaternion
 from eye_perception.yolo_obstacles import (YoloDetector, camera_from_mount,
@@ -91,7 +96,7 @@ class PerceptionNode(Node):
                 raise ValueError(f'cannot read floor reference: {reference}')
             self.floor = floor_model(image)
         yolo_model = self.declare_parameter('yolo_model', '').value
-        yolo_conf = float(self.declare_parameter('yolo_conf', 0.35).value)
+        yolo_conf = float(self.declare_parameter('yolo_conf', 0.30).value)
         yolo_classes = self.declare_parameter('yolo_classes', '').value
         yolo_ignore = self.declare_parameter('yolo_ignore_classes', '').value
         self.yolo = (YoloDetector(yolo_model, conf_threshold=yolo_conf,
@@ -107,7 +112,10 @@ class PerceptionNode(Node):
         self.mount_cam = camera_from_mount(cam_h, cam_pitch) if cam_h > 0.0 else None
         self.state_pose = None              # latest (x, y, yaw) from /state
         self.box_last = {}                  # {id: (stamp last seen, T_world_box)}
-        self.yolo_last = []                 # [(stamp, Obstacle3D)] held for box_hold seconds
+        # YOLO objects stay on the map until Reachy sees their spot empty (obstacle_memory.py).
+        self.yolo_memory = ObstacleMemory(
+            forget_misses=int(self.declare_parameter('yolo_forget_misses', 5).value),
+            confirm_window=float(self.declare_parameter('yolo_confirm_window', 5.0).value))
         self.grid_stamp = None              # capture time of the last grid published
         self.bridge = CvBridge()
         self.K = None
@@ -181,20 +189,17 @@ class PerceptionNode(Node):
                 robot_pose=robot_pose, arena=self.arena,
                 ignore_tags=list(result.corners.values()),
             )
-            self._update_yolo_memory(stamp, fresh)
+            robot_xy = robot_pose[:2] if robot_pose is not None else None
+            size = (image.shape[1], image.shape[0])
+            self.yolo_memory.update(
+                stamp, fresh,
+                lambda obs, others: in_clear_view(obs, others, cam, self.K, size, robot_xy),
+                robot_xy=robot_xy)
             self.publish_obstacles(msg.header.stamp, fresh)
             self.publish_objects(stamp, fresh)
-        else:
-            self.yolo_last = [(t, o) for t, o in self.yolo_last if stamp - t <= self.box_hold]
         if cam is not None and (self.grid_stamp is None or stamp - self.grid_stamp >= self.grid_period):
             self.grid_stamp = stamp
             self.publish_grid(msg.header.stamp, image, cam, result)
-
-    def _update_yolo_memory(self, stamp, fresh):
-        kept = [(t, o) for t, o in self.yolo_last
-                if stamp - t <= self.box_hold and
-                all(math.hypot(o.xyz[0] - f.xyz[0], o.xyz[1] - f.xyz[1]) > 0.15 for f in fresh)]
-        self.yolo_last = kept + [(stamp, f) for f in fresh]
 
     def publish_obstacles(self, stamp, obstacles):
         msg = PoseArray()
@@ -214,8 +219,9 @@ class PerceptionNode(Node):
     def publish_grid(self, stamp, image, cam, result):
         poses = {i: T for i, (_, T) in self.box_last.items()}
         tagged = tagged_box_grid(poses, self.box_tags, self.arena, self.resolution)
-        if self.yolo_last:
-            yolo_grid = yolo_obstacle_grid([o for _, o in self.yolo_last], self.arena, self.resolution)
+        remembered = self.yolo_memory.obstacles()
+        if remembered:
+            yolo_grid = yolo_obstacle_grid(remembered, self.arena, self.resolution)
             tagged = np.where((tagged == OCCUPIED) | (yolo_grid == OCCUPIED), OCCUPIED, tagged)
         robot_xy = (result.fix.pose[:2] if result.fix is not None
                     else (self.state_pose[:2] if self.state_pose is not None else None))

@@ -43,6 +43,17 @@ def speed_scale(clearance, stop=0.20, slow=0.50):
     return float(np.clip((clearance - stop) / (slow - stop), 0.0, 1.0))
 
 
+def stop_distance_for(pose_xy, goal, endpoint, stop=0.20, goal_stop=0.12, slow=0.50):
+    """The LiDAR stop distance to use now: `goal_stop` once the robot is within `slow` metres of
+    the goal and the route ends at the goal, else `stop`. object_goal_node sends goals with the
+    robot's front 5 cm from the object (centre 0.155 m), and the normal 0.20 m stop would hold
+    the robot short of that in front of anything the LiDAR sees, like a bottle."""
+    if (pose_xy is None or goal is None or endpoint is None
+            or math.dist(endpoint, goal) > 1e-6 or math.dist(pose_xy, goal) >= slow):
+        return stop
+    return goal_stop
+
+
 def _scan_geometry(ranges, range_min, range_max, angle_min, angle_increment, laser):
     ranges = np.asarray(ranges, dtype=float)
     if (not len(ranges) or not math.isfinite(angle_min) or

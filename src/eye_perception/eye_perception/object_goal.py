@@ -2,7 +2,8 @@
 
 The operator names a class ("bottle"). GoalPicker watches the detections on /eye/objects, waits
 until the object's position holds steady over a few frames, then gives a goal on the line from
-the object to the robot, `standoff` metres of clear floor short of the object's edge.
+the object to the robot, where the robot's front is `standoff` metres short of the object's edge
+(the robot's centre is `robot_radius` further back).
 object_goal_node.py does the topics.
 """
 import math
@@ -11,9 +12,10 @@ from statistics import median
 
 class GoalPicker:
 
-    def __init__(self, standoff=0.30, min_confidence=0.4, stable_count=3, stable_radius=0.15,
-                 window=2.0, move_threshold=0.25, seen_window=5.0):
+    def __init__(self, standoff=0.05, min_confidence=0.3, stable_count=3, stable_radius=0.15,
+                 window=5.0, move_threshold=0.25, seen_window=5.0, robot_radius=0.105):
         self.standoff = standoff
+        self.robot_radius = robot_radius
         self.min_confidence = min_confidence
         self.stable_count = stable_count
         self.stable_radius = stable_radius
@@ -71,7 +73,7 @@ class GoalPicker:
             return None
         self.no_robot = False
         self.reference = (x, y)
-        reach = radius + self.standoff
+        reach = radius + self.robot_radius + self.standoff
         dx, dy = robot_xy[0] - x, robot_xy[1] - y
         dist = math.hypot(dx, dy)
         if dist <= reach:
@@ -102,7 +104,7 @@ class GoalPicker:
             if self.goal is not None:
                 state = 'found'
                 message = (f'Found {name} at ({self.lock[0]:.2f}, {self.lock[1]:.2f}). '
-                           f'Goal set {self.lock[2] + self.standoff:.2f} m short of it.')
+                           f'Goal set {self.standoff:.2f} m short of it.')
             elif self.arrived:
                 state, message = 'found', f'Already next to the {name}.'
             elif self.no_robot:

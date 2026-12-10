@@ -7,7 +7,9 @@ Subscribes   /plan (Path)        path in `world` from the planner. Empty = stop.
              /goal (PoseStamped) requested goal in `world`
              /state (Odometry)   pose in `world` from the EKF, stamped at odometry time
              /eye/last_absolute_fix (TimeReference) camera capture time accepted by the EKF
-             /scan (LaserScan)   for the slow-down / stop in front of obstacles
+             /scan (LaserScan)   for the slow-down / stop in front of obstacles. The stop is
+                                 `stop_distance`, or `goal_stop_distance` within
+                                 `slow_distance` of the goal (safety.stop_distance_for)
 Publishes    /cmd_vel (Twist)    rate-limited tracking commands, immediate zero on loss of authority
              /replan_request (PoseArray in `world`)
                                  sent after a recovery: the LiDAR hits the robot was stuck
@@ -34,7 +36,7 @@ from sensor_msgs.msg import LaserScan, TimeReference
 from eye_control.controllers import CONTROLLERS, Limits
 from eye_control.recovery import Recovery, RecoveryParams
 from eye_control.safety import (CommandLimiter, lidar_points, localization_scale, scan_clearances,
-                                speed_scale)
+                                speed_scale, stop_distance_for)
 
 CONTROL_PERIOD = 0.05              # s
 PLANAR = (0, 1, 5)
@@ -53,6 +55,7 @@ class ControllerNode(Node):
         self.use_lidar = self.declare_parameter('use_lidar', True).value
         self.stop_dist = self.declare_parameter('stop_distance', 0.20).value
         self.slow_dist = self.declare_parameter('slow_distance', 0.50).value
+        self.goal_stop_dist = self.declare_parameter('goal_stop_distance', 0.12).value
         self.laser = tuple(self.declare_parameter(p, 0.0).value
                            for p in ('laser_x', 'laser_y', 'laser_yaw'))
         self.pose_timeout = self.declare_parameter('state_timeout', 0.5).value
@@ -73,7 +76,8 @@ class ControllerNode(Node):
         if (not all(0.0 < timeout < math.inf for timeout in
                     (self.pose_timeout, self.scan_timeout, self.fix_timeout)) or
                 not 0.0 <= self.future_tolerance < math.inf or
-                not 0.0 < self.stop_dist < self.slow_dist < math.inf):
+                not 0.0 < self.stop_dist < self.slow_dist < math.inf or
+                not 0.0 < self.goal_stop_dist <= self.stop_dist):
             raise ValueError('Invalid freshness or LiDAR distance thresholds')
         default = Limits()
         lim = Limits(**{k: float(self.declare_parameter(k, getattr(default, k)).value)
@@ -226,7 +230,10 @@ class ControllerNode(Node):
             return
         self.scan = msg
         self.scan_time = time.monotonic()
-        self.scale = speed_scale(front, self.stop_dist, self.slow_dist)
+        stop = stop_distance_for(None if self.pose is None else self.pose[:2], self.goal,
+                                 self.endpoint, self.stop_dist, self.goal_stop_dist,
+                                 self.slow_dist)
+        self.scale = speed_scale(front, stop, self.slow_dist)
         self.rear = rear if rear is not None else 0.0
 
     def tick(self):

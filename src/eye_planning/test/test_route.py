@@ -62,20 +62,29 @@ def test_a_gap_that_only_the_tight_margin_passes_works_while_the_goal_is_free_at
     assert route.reaches_goal and route.margin == 0.05
 
 
-def test_a_goal_blocked_at_the_normal_margin_gets_no_tight_route(monkeypatch):
-    """The tight tier is for gaps. A goal 8 cm from a box is inside the normal keep-out zone, and
-    the controller's LiDAR stop would hold the robot short of it anyway: the short route at the
-    normal margin is what is wanted."""
-    margins = count_builds(monkeypatch)
+def test_a_goal_too_close_even_for_the_tight_margin_keeps_the_normal_short_route():
+    """A goal 15 cm from a box face is inside both keep-out zones (0.18 and 0.155 m): the short
+    route at the normal margin is what is wanted."""
     box = (1.5, 0.75)
-    goal = (1.5 + 0.025 + 0.15, 0.75)          # in front of the box face, inside its keep-out zone
+    goal = (1.5 + 0.025 + 0.15, 0.75)
     grid = room(box=box)
     route = plan_route(grid, START, goal)
     gx, gy = grid.to_cell(*goal)
     assert route.blocked[gy, gx]
-    assert margins == [0.075]
     assert route.margin == 0.075 and not route.reaches_goal and route.points is not None
     assert 0.0 < route.shortfall < 0.25
+
+
+def test_a_goal_5_cm_from_the_robot_front_is_reached_at_the_tight_margin():
+    """object_goal_node's goal: robot radius 0.105 + 0.05 from the box face, so 0.155 m plus a
+    cell. Inside the normal keep-out zone, outside the tight one."""
+    box = (1.5, 0.75)
+    goal = (1.5 - 0.025 - 0.175, 0.75)         # on the start side of the box
+    grid = room(box=box)
+    route = plan_route(grid, START, goal)
+    normal = plan_route(grid, START, goal, tight_margin=0.075)
+    assert not normal.reaches_goal
+    assert route.reaches_goal and route.margin == 0.05
 
 
 def test_a_goal_off_the_grid_gets_the_normal_result_without_a_tight_attempt(monkeypatch):

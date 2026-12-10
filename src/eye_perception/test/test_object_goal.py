@@ -22,20 +22,21 @@ def test_not_located_before_stable_count():
     assert p.status()['message'] == 'Looking for bottle. Seen it, waiting for a steady position.'
 
 
-def test_goal_is_radius_plus_standoff_from_the_object_on_the_robot_line():
+def test_goal_puts_the_robot_front_standoff_short_of_the_object_edge():
     p = GoalPicker()
     p.set_target('bottle')
     goals = locate(p, robot=(0.0, 0.0), x=1.2, y=0.8, radius=0.06)
     assert goals[:2] == [None, None]
     gx, gy = goals[2]
-    assert math.isclose(math.hypot(gx - 1.2, gy - 0.8), 0.36, abs_tol=1e-9)
+    # object radius 0.06 + robot radius 0.105 + 0.05 between the robot's front and the object
+    assert math.isclose(math.hypot(gx - 1.2, gy - 0.8), 0.215, abs_tol=1e-9)
     # On the segment from the object to the robot: same bearing from the object.
     assert math.isclose(math.atan2(gy - 0.8, gx - 1.2), math.atan2(-0.8, -1.2), abs_tol=1e-9)
     status = p.status()
     assert status['state'] == 'found'
     assert status['object'] == [1.2, 0.8]
     assert status['goal'] == [round(gx, 3), round(gy, 3)]
-    assert status['message'] == 'Found bottle at (1.20, 0.80). Goal set 0.36 m short of it.'
+    assert status['message'] == 'Found bottle at (1.20, 0.80). Goal set 0.05 m short of it.'
 
 
 def test_scattered_sightings_do_not_lock():
@@ -58,7 +59,7 @@ def test_the_median_not_one_outlier_decides_the_position():
 def test_low_confidence_is_ignored():
     p = GoalPicker()
     p.set_target('bottle')
-    assert locate(p, confidence=0.3) == [None] * 3
+    assert locate(p, confidence=0.25) == [None] * 3
     assert p.status()['message'] == 'Looking for bottle. Not seen yet.'
 
 
@@ -88,7 +89,7 @@ def test_a_small_move_sends_nothing_a_big_one_sends_a_new_goal():
     # 0.40 m away from where the goal was computed.
     goals = locate(p, start=20.0, x=1.60)
     assert goals[2] is not None
-    assert math.isclose(math.hypot(goals[2][0] - 1.6, goals[2][1] - 0.8), 0.36, abs_tol=1e-9)
+    assert math.isclose(math.hypot(goals[2][0] - 1.6, goals[2][1] - 0.8), 0.215, abs_tol=1e-9)
 
 
 def test_old_sightings_expire():
@@ -96,8 +97,8 @@ def test_old_sightings_expire():
     p.set_target('bottle')
     p.update(0.0, [bottle()], (0.0, 0.0))
     p.update(0.1, [bottle()], (0.0, 0.0))
-    # The third arrives after the first two are older than the 2 s window.
-    assert p.update(5.0, [bottle()], (0.0, 0.0)) is None
+    # The third arrives after the first two are older than the 5 s window.
+    assert p.update(5.2, [bottle()], (0.0, 0.0)) is None
     assert p.status()['state'] == 'searching'
 
 
@@ -143,7 +144,7 @@ def test_no_robot_pose_sends_nothing_until_there_is_one():
 def test_robot_already_close_sends_no_goal():
     p = GoalPicker()
     p.set_target('bottle')
-    goals = locate(p, robot=(1.2, 0.5))             # 0.30 m away, inside 0.06 + 0.30
+    goals = locate(p, robot=(1.2, 0.6))             # 0.20 m away, inside 0.06 + 0.105 + 0.05
     assert goals == [None] * 3
     status = p.status()
     assert status['state'] == 'found'

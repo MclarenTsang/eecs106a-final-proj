@@ -18,8 +18,8 @@ Publishes    /plan (Path)        a new path whenever the goal changes or the old
                                  (inside a keep-out zone or walled off): it runs to the nearest
                                  reachable point, and a better path is published once one opens.
                                  Routes are tried at the normal `margin` first, then at
-                                 `tight_margin` (5 cm) for gaps the normal one closes; never for
-                                 a goal that is itself inside the normal keep-out zone.
+                                 `tight_margin` (5 cm) for gaps the normal one closes, and for a
+                                 goal inside the normal keep-out zone only if that reaches it.
              /costmap            what the planner is planning on, for RViz
              /lidar_map          the LiDAR layer as occupancy probability, after each scan is added
                                  (ekf_node matches the next scan against it)

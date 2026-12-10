@@ -73,7 +73,7 @@ def generate_launch_description():
                               description='Empty-arena colour reference image for tag-free mapping'),
         DeclareLaunchArgument('yolo_model', default_value='',
                               description='YOLO .pt or .onnx weights for untagged obstacle localization'),
-        DeclareLaunchArgument('yolo_conf', default_value='0.35',
+        DeclareLaunchArgument('yolo_conf', default_value='0.30',
                               description='Minimum YOLO confidence threshold'),
         DeclareLaunchArgument('yolo_classes', default_value='',
                               description='Optional comma-separated YOLO class names/ids to keep'),
