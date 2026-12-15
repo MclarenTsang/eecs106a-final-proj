@@ -55,3 +55,39 @@ def test_flush_drops_what_was_being_heard():
     feed_in_chunks(seg, np.concatenate([noise(1.0), voice(0.8)]))
     seg.flush()                                        # Reachy started talking
     assert feed_in_chunks(seg, noise(1.0, seed=4)) == []
+
+
+
+def early_and_final(audio, after=1.0):
+    """(seconds of quiet before the early clip or None, final Utterances) for `audio`."""
+    seg = Segmenter(RATE)
+    feed_in_chunks(seg, np.concatenate([noise(1.0), audio]))
+    quiet, n, early, finals = noise(after, seed=5), int(0.02 * RATE), None, []
+    for i in range(0, len(quiet), n):
+        for u in seg.events(quiet[i:i + n]):
+            if u.early and early is None:
+                early = (i + n) / RATE
+            elif not u.early:
+                finals.append(u)
+    return early, finals
+
+
+def test_a_short_stop_gets_an_early_look():
+    early, finals = early_and_final(voice(0.4))                     # "stop"
+    assert early is not None and early <= 0.5
+    assert len(finals) == 1 and not finals[0].extended               # nothing after it
+
+
+def test_a_pause_after_the_name_does_not_split_the_sentence():
+    seg = Segmenter(RATE)
+    audio = np.concatenate([noise(1.0), voice(0.5), noise(0.5, seed=1), voice(1.2),   # Reachy, ...
+                            noise(1.0, seed=2)])
+    events = [u for i in range(0, len(audio), 320) for u in seg.events(audio[i:i + 320])]
+    assert [u.early for u in events] == [True, False]                # one look early, one sentence
+    assert events[1].extended and len(events[1].audio) >= 2.1 * RATE
+    assert len(seg.feed(np.zeros(0, np.float32))) == 0
+
+
+def test_a_long_sentence_gets_no_early_look():
+    early, finals = early_and_final(voice(1.5))
+    assert early is None and len(finals) == 1 and finals[0].extended

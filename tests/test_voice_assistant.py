@@ -52,7 +52,7 @@ def test_go_drives_to_the_matching_label_and_reports_progress():
     page.data['goal_status'] = {'target': 'bottle', 'state': 'searching', 'message': 'Looking'}
     assert bot.tick() is None
     page.data['goal_status'] = {'target': 'bottle', 'state': 'found', 'message': 'Found bottle'}
-    assert bot.tick() == 'Found the bottle. On my way.'
+    assert bot.tick() == 'On my way.'                               # short: mics are off meanwhile
     assert bot.tick() is None                                        # said once
     page.data['goal_status'] = {'target': 'bottle', 'state': 'arrived',
                                 'message': 'Success! The robot made it to the bottle, 3 cm from it.'}
@@ -116,6 +116,29 @@ class Broken:
 def test_a_missing_page_is_said_not_raised():
     assert "can't reach the field map" in Assistant(Broken()).handle('Reachy, what do you see')
     assert Assistant(Broken()).tick() is None
+
+
+def test_driving_off_is_said_short_and_printed_in_full():
+    class Off(Page):
+        def drive(self, label):
+            raise DashboardError('driving is off on the field map: launch with field_map_drive:=true')
+    lines = []
+    bot = Assistant(Off(OBJECTS), log=lines.append)
+    assert bot.handle('Reachy, go to the cup') == 'Driving is turned off on the field map.'
+    assert 'field_map_drive:=true' in lines[0]
+
+
+def test_the_wake_word_alone_waits_for_the_command():
+    page, clock = Page(OBJECTS), Clock()
+    bot = Assistant(page, clock=clock, log=lambda *a: None)
+    assert bot.handle('Reachy.') is None                             # silent: you are still talking
+    clock.t = 2.0
+    assert bot.handle('go to the bottle') == 'Going to the bottle.'
+    assert bot.handle('go to the cup') is None                       # woken for one sentence only
+    bot.handle('Reachy')
+    clock.t = 20.0
+    assert bot.handle('go to the cup') is None                       # too late
+    assert page.driven == ['bottle']
 
 
 @pytest.fixture

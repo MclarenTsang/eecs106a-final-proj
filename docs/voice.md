@@ -3,13 +3,15 @@
 Say "Reachy, what do you see?" and Reachy answers through its own speaker: "I see two cups, an
 apple and a bottle." Say "Reachy, go to the bottle" and the TurtleBot drives there, the same as
 typing `bottle` on the field map and pressing **Drive to it**. Reachy says when it has found the
-bottle and when the robot has arrived. "Stop" stops it at any time.
+bottle and when the robot has arrived. "Stop" stops it, and so does pressing Enter in the voice
+tool's window.
 
 **Status (2026-12-15):** tested on a laptop with no robot. That covers the parser, the speech
 detector, the audio link against a stand-in for the SDK, the field map client against a fake page,
-and the whole chain from a synthesized voice through Whisper (7 of 7 sentences understood, about
-0.8 s each on the Windows laptop's CPU). **Not tried on Reachy yet:** its microphones, its
-speaker, and a real drive.
+and the whole chain from a synthesized voice through Whisper and the listening loop (7 of 7
+sentences understood, about 0.7 s each on the Windows laptop's CPU). **Not tried on Reachy yet:**
+its microphones, its speaker, and a real drive. Follow [the first run](#first-run-with-reachy) in
+order.
 
 ## How it fits together
 
@@ -33,19 +35,33 @@ Reachy's speaker <- bridge.py <== TCP 8107 == OS text-to-speech <- reply
 - **It acts through the field map page**, the same `/state.json` and `/drive` the page's own
   buttons use. So no new ROS topic, and the page shows what the voice asked for.
 
+## Stopping the robot
+
+The voice "stop" is the slowest stop. It takes about a second (the end of the word, then Whisper).
+Reachy also ignores its mics while it talks, so a "stop" said over "On my way." is not heard.
+Use these instead when it matters:
+
+- **Enter** in the voice tool's window (or `s` and Enter) sends the stop at once and cuts Reachy off.
+  `q` and Enter quits.
+- The field map's **Stop** button.
+- A person next to the robot, every time it drives.
+
 ## Run it
 
-1. **Reachy:** copy the bridge over again (it has a new file, `audio_link.py`) and start it as
+1. **Reachy:** copy the bridge over again (new files: `audio_link.py`, `audio_check.py`). The first
+   time, check the audio first (see [the first run](#first-run-with-reachy)). Then start the bridge as
    usual (see [reachy_bridge/README.md](../reachy_bridge/README.md)). It prints
    `audio: waiting for the voice client on port 8107`. `--audio-port 0` turns the audio off.
 2. **The stack**, with the page and driving on:
 
    ```bash
-   ros2 launch eye_bringup robot.launch.py ... field_map:=true field_map_drive:=true field_map_host:=0.0.0.0
+   ros2 launch eye_bringup robot.launch.py ... field_map:=true field_map_drive:=true
    ```
 
-   In Docker, publish the page's port (`-p 127.0.0.1:8770:8770`, see
-   [handoff.md](handoff.md#field-map-a-live-page-of-what-the-robots-know)).
+   Outside Docker, leave `field_map_host` at its default `127.0.0.1`. The page has no password, and
+   with driving on, anyone who can open it can drive the robot. Only inside Docker, add
+   `field_map_host:=0.0.0.0` and publish the port to this computer only (`-p 127.0.0.1:8770:8770`), as
+   in [handoff.md](handoff.md#field-map-a-live-page-of-what-the-robots-know).
 3. **The laptop**, outside Docker, once:
 
    ```bash
@@ -58,7 +74,8 @@ Reachy's speaker <- bridge.py <== TCP 8107 == OS text-to-speech <- reply
    python tools/voice_command.py --reachy-host reachy-mini
    ```
 
-   Reachy says "Hello. I am listening." What it hears and answers is printed too.
+   Reachy says "Hello. I am listening." What it hears and answers is printed too. Press Enter to
+   stop the robot.
 
 To try it without talking, `python tools/voice_command.py --text` reads typed sentences and still
 answers through Reachy. With `--no-reachy` as well, it needs only the field map page.
@@ -71,11 +88,14 @@ doesn't send it anywhere. "Stop" never needs it.
 | Say | What happens |
 |---|---|
 | Reachy, what do you see? / list the objects | "I see two cups, an apple and a bottle." (what is on the map now) |
-| Reachy, go to / drive to / find the bottle | Sends the goal. Says "Found the bottle. On my way." and the field map's "Success! ..." on arrival |
+| Reachy, go to / drive to / find the bottle | Sends the goal: "Going to the bottle." Then "On my way." once the robot sees it, and the field map's "Success! ..." on arrival |
 | Reachy, where is the cup? | "The cup is 1.2 metres from the robot." |
 | Reachy, status / are we there yet? | What `object_goal_node` is doing |
 | Stop / cancel / halt | Stops the robot (sends an empty drive) |
 | Reachy, help | Lists these |
+
+Saying only "Reachy" and pausing is fine. Reachy says "Yes?" and takes the next sentence, within 6 s,
+without the wake word.
 
 Names are matched to the 80 classes YOLO knows: "mug" means cup, "water bottle" bottle, "phone"
 cell phone, plurals and small mishearings are fine. Something YOLO can't detect ("spaceship") is
@@ -92,23 +112,42 @@ will keep looking; after 20 s it says it still can't see it.
 | `--no-wake-word` | off | act on every sentence |
 | `--text`, `--no-reachy` | off | type instead of talk; without Reachy at all |
 
-## Things to check on the first run with Reachy
+On the bridge, `--speaking-tail` (default 0.4 s) is how long after playback the mics still count as
+hearing the speaker.
 
-- The bridge prints the audio line. If it says "this SDK session has no audio device", the SDK
-  opened no audio on this robot; check that `bridge.py` runs on Reachy itself, not on a laptop.
-- Reachy hears you: the voice tool prints `heard: ...` after each sentence. If nothing is heard,
-  the room may be louder than expected or the mics quieter. The detector's thresholds are in
-  `tools/reachy_voice/listener.py` (`floor`, `ratio`).
-- Reachy doesn't answer itself: while it speaks (and 0.4 s after) the microphones are ignored.
-- The camera still runs at its usual rate with the voice tool connected.
-- The robot really drives. Someone should be next to it with "stop" ready, and the field map's
-  **Stop** button too.
+## First run with Reachy
+
+Do these in order, and don't move on until each step works. Steps 1 to 4 never drive the robot.
+
+1. **The laptop's voice.** Run `python tools/voice_command.py --text --no-reachy` and type
+   "Reachy, what do you see?". The reply should be printed and no "text-to-speech failed" line
+   should appear. On a Mac this is the first test of `say`.
+2. **Reachy's mics and speaker.** On Reachy, with the bridge stopped, run
+   `python audio_check.py` and talk while it records. It should print `microphones OK`, and you
+   should hear the beep. Run it again with `bridge.py` running. If it fails only then, the camera
+   session is holding the audio device. Try `python audio_check.py --media-backend gstreamer_no_video`
+   beside the bridge. If that works, the audio has to move into its own process (not done yet).
+   `audio_check.wav` holds what it recorded; copy it to the laptop and listen to it.
+3. **Voice without driving.** Start the stack with `autonomy:=false` (and the page), the bridge,
+   and `python tools/voice_command.py`. Try "what do you see", "where is the ...", "status" and
+   "stop". Also check:
+   - every sentence prints a `heard: ...` line. If nothing is heard, the thresholds are `floor`
+     and `ratio` in `tools/reachy_voice/listener.py`.
+   - no `heard:` line ever shows Reachy's own words. If one does, restart the bridge with a longer
+     `--speaking-tail` (try 0.8).
+   - the camera rate stays the same with the voice tool connected. Compare the bridge's stats line
+     and `reachy_bridge_node`'s frame rate with and without it. If it drops by more than 10 %, set
+     `AUDIO_CHUNK` to 0.2 s in `protocol.py`, or the audio has to move into its own process.
+4. **Keyboard stop.** Press Enter: the page should show the goal cleared.
+5. **A real drive**, only now, with a person next to the robot: "Reachy, go to the bottle". Stop
+   it once with Enter and once with the page's **Stop** button.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `reachy_bridge/audio_link.py` | Robot side: mics to 16 kHz mono 16-bit chunks, say messages to the speaker |
+| `reachy_bridge/audio_check.py` | On Reachy: records a few seconds, reports the level, plays a beep |
 | `reachy_bridge/reachy_bridge/protocol.py` | Adds `AUDIO_PORT` and the audio, say, played and hush messages |
 | `tools/voice_command.py` | The program you run |
 | `tools/reachy_voice/listener.py` | Cuts the mic stream into sentences by loudness |

@@ -5,9 +5,11 @@
     pcm, rate = synthesize('I see a cup.')         # 16-bit mono WAV data from the OS voice
     reachy = ReachyAudio('reachy-mini')            # the bridge's audio port (audio_link.py)
     reachy.say(pcm, rate)                          # plays on Reachy's speaker, waits until done
+    reachy.hush()                                  # cuts it short; say() returns at once
 
 Text to speech uses what the operating system already has: `say` on macOS, System.Speech on
-Windows, espeak-ng (or espeak) on Linux. Nothing to install there.
+Windows, espeak-ng (or espeak) on Linux. Nothing to install there. synthesize() returns None when
+there is none, and raises SpeechError when it is there but fails.
 """
 import os
 import platform
@@ -30,6 +32,10 @@ import protocol  # noqa: E402  (reachy_bridge/protocol.py: standard library only
 # Words Whisper is likely to get wrong without a hint, for the names in this room.
 PROMPT = ('Reachy, Eve, what do you see, go to the bottle, the cup, the mug, the laptop, the apple, '
           'the orange, the banana, the umbrella, the phone, the ball, the chair, the backpack, stop.')
+
+
+class SpeechError(RuntimeError):
+    """The text-to-speech program ran but gave no usable audio."""
 
 
 class Transcriber:
@@ -57,7 +63,8 @@ class Transcriber:
 def _tts_command(text, path):
     system = platform.system()
     if system == 'Darwin':
-        return ['say', '-o', path, '--data-format=LEI16@16000', text]
+        # Without --file-format, `say` may write AIFF data whatever the file is called.
+        return ['say', '-o', path, '--file-format=WAVE', '--data-format=LEI16@16000', text]
     if system == 'Windows':
         quoted = text.replace("'", "''")
         script = ('Add-Type -AssemblyName System.Speech; '
@@ -84,17 +91,26 @@ def read_wav(path):
 
 
 def synthesize(text):
-    """(mono 16-bit PCM bytes, rate) saying `text`, or None if this computer has no voice."""
+    """(mono 16-bit PCM bytes, rate) saying `text`, or None if this computer has no voice.
+    Raises SpeechError, with the reason, if the voice program fails or writes something unreadable."""
     fd, path = tempfile.mkstemp(suffix='.wav')
     os.close(fd)
     try:
         cmd = _tts_command(text, path)
         if cmd is None:
             return None
-        subprocess.run(cmd, check=True, capture_output=True, timeout=30)
-        return read_wav(path)
-    except (OSError, subprocess.SubprocessError, wave.Error, ValueError):
-        return None
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=30)
+        except subprocess.CalledProcessError as err:
+            detail = (err.stderr or b'').decode(errors='replace').strip().splitlines()
+            raise SpeechError(f'{cmd[0]} failed (exit {err.returncode})'
+                              + (f': {detail[-1]}' if detail else '')) from err
+        except (OSError, subprocess.SubprocessError) as err:
+            raise SpeechError(f'{cmd[0]} did not run: {err}') from err
+        try:
+            return read_wav(path)
+        except (OSError, EOFError, wave.Error, ValueError) as err:
+            raise SpeechError(f'{cmd[0]} wrote audio this tool cannot read ({err})') from err
     finally:
         try:
             os.unlink(path)

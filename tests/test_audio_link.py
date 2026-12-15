@@ -31,6 +31,9 @@ class Media:
     def start_recording(self):
         self.calls.append('start_recording')
 
+    def stop_recording(self):
+        self.calls.append('stop_recording')
+
     def get_audio_sample(self):
         time.sleep(0.02)                       # the GStreamer backend blocks up to 20 ms
         return self.chunk
@@ -105,6 +108,43 @@ def test_hush_restarts_the_output(link):
     assert not al.speaking(time.monotonic() + audio_link.SPEAKING_TAIL + 0.01)
 
 
+def test_hush_reports_queued_sound_as_played_at_once(link):
+    _, al, client = link
+    client.sendall(protocol.say_request(audio_link.to_pcm16(np.zeros(5 * 16000, np.float32)), id=3))
+    time.sleep(0.1)
+    t0 = time.monotonic()
+    client.sendall(protocol.pack({'type': 'hush'}))
+    while True:
+        header, _ = protocol.receive(client)
+        if header['type'] == 'played':
+            break
+    assert header['id'] == 3 and time.monotonic() - t0 < 0.5      # not after the 5 s of sound
+
+
+def test_speaking_tail_is_an_option():
+    al = audio_link.AudioLink(Media(), clock=lambda: 10.0, log=lambda *a: None, speaking_tail=1.5)
+    al.busy_until = 9.0
+    assert al.speaking(10.4) and not al.speaking(10.6)
+
+
+def test_recording_stops_when_the_client_leaves_and_restarts_for_the_next():
+    media = Media()
+    al = audio_link.AudioLink(media, log=lambda *a: None)
+    for _ in range(2):
+        server, client = socket.socketpair()
+        thread = threading.Thread(target=al.serve, args=(server,), daemon=True)
+        thread.start()
+        protocol.receive(client)                                   # streaming
+        client.sendall(protocol.say_request(audio_link.to_pcm16(np.zeros(160, np.float32)), id=1))
+        time.sleep(0.05)
+        client.close()
+        thread.join(timeout=2)
+        server.close()
+        assert not thread.is_alive() and not al.recording and not al.playing
+    assert media.calls.count('start_recording') == 2 and media.calls.count('stop_recording') == 2
+    assert media.calls.count('stop_playing') == 2
+
+
 def test_laptop_end_reads_mic_and_waits_for_playback(monkeypatch):
     media = Media()
     server = socket.create_server(('127.0.0.1', 0))
@@ -151,3 +191,21 @@ def test_bridge_starts_the_audio_thread_only_with_an_audio_device(monkeypatch):
     mini = types.SimpleNamespace(media=types.SimpleNamespace(audio=object()))
     bridge.start_audio(mini, 8107).join(timeout=1)
     assert started and started[0][1] == 8107
+
+
+def test_audio_check_records_reports_and_beeps(tmp_path):
+    import audio_check
+    media = Media()
+    audio, rate, channels = audio_check.record(media, 0.3)
+    assert rate == 16000 and channels == 2 and len(audio) >= 0.2 * rate
+    assert media.calls == ['start_recording', 'stop_recording']
+    assert audio_check.report(audio, rate, channels)[-1].startswith(('microphones OK', 'no clear'))
+    assert 'silent' in audio_check.report(np.zeros(16000, np.float32), rate)[-1]
+    assert 'did not open' in audio_check.report(np.zeros(0, np.float32), rate)[0]
+    speech_like = np.concatenate([np.zeros(8000, np.float32), audio[:8000] * 4])
+    assert 'microphones OK' in audio_check.report(speech_like, rate)[-1]
+    path = str(tmp_path / 'a.wav')
+    audio_check.save_wav(path, audio, rate)
+    assert speech.read_wav(path)[1] == rate
+    audio_check.beep(media, seconds=0.05)
+    assert media.calls[-2:] == ['start_playing', 'stop_playing'] and len(media.pushed[-1]) == 800

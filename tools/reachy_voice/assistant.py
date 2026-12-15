@@ -2,10 +2,14 @@
 
     bot = Assistant(page)                    # page: Dashboard, or anything with state() / drive()
     bot.handle('Reachy, go to the bottle')   # -> "Going to the bottle." (and sends the goal)
-    bot.tick(now)                            # -> "Found the bottle. On my way." or None
+    bot.tick(now)                            # -> "On my way." or None
 
 While a goal is active, tick() turns object_goal_node's status (/eye/goal_status, on the page as
-goal_status) into short spoken updates: found, arrived, lost.
+goal_status) into short spoken updates: found, arrived, lost. They are kept short because the
+voice tool ignores the microphones while Reachy talks.
+
+The wake word said on its own ("Reachy." ... "go to the bottle") wakes it for WAKE_WINDOW s, so a
+pause after the name doesn't lose the command. It says nothing back then (it would talk over you).
 """
 import math
 import time
@@ -14,12 +18,23 @@ from reachy_voice import commands
 from reachy_voice.dashboard import DashboardError
 
 NOT_SEEN_AFTER = 20.0    # s searching before saying it still can't see the object
+WAKE_WINDOW = 6.0        # s after a lone wake word that the next sentence needs none
+
+
+def spoken_error(err):
+    """A short line to say for a field map error; the full one is printed."""
+    text = str(err)
+    if text.startswith('driving is off'):
+        return 'Driving is turned off on the field map.'
+    return "I can't reach the field map."
 
 
 class Assistant:
 
-    def __init__(self, page, require_wake=True, clock=time.monotonic):
+    def __init__(self, page, require_wake=True, clock=time.monotonic, log=print):
         self.page = page
+        self.log = log
+        self.woken_until = None
         self.require_wake = require_wake
         self.clock = clock
         self.target = None              # label being driven to
@@ -38,10 +53,20 @@ class Assistant:
 
     def handle(self, text):
         """The reply to one transcribed sentence, or None when it wasn't meant for us."""
-        cmd = commands.parse(text, self.require_wake)
+        now = self.clock()
+        woken = self.woken_until is not None and now <= self.woken_until
+        self.woken_until = None
+        cmd = commands.parse(text, self.require_wake and not woken)
         try:
             if cmd.kind == 'none':
                 return None
+            if cmd.kind == 'help' and not cmd.text and self.require_wake:
+                # Just the name: take the next sentence without it. No spoken reply, since
+                # the person is probably still talking and Reachy would not hear them.
+                self.woken_until = now + WAKE_WINDOW
+                self.log('heard the name only: listening for the command')
+                return None
+
             if cmd.kind == 'stop':
                 return self.stop()
             if cmd.kind == 'help':
@@ -55,7 +80,8 @@ class Assistant:
             if cmd.kind == 'go':
                 return self.go(cmd.target)
         except DashboardError as err:
-            return f"I can't reach the field map. {err}"
+            self.log(f'field map: {err}')
+            return spoken_error(err)
         return "Sorry, I didn't get that. " + commands.HELP_REPLY
 
     def go(self, spoken):
@@ -123,7 +149,7 @@ class Assistant:
             return None
         self.last_state = state
         if state == 'found':
-            return f'Found the {self.target}. On my way.'
+            return 'On my way.'
         if state == 'arrived':
             self.target = None
             return goal.get('message') or 'I made it.'

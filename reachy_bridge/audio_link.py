@@ -7,8 +7,8 @@ the camera.
     mic      mini.media.get_audio_sample() -> mono 16-bit PCM -> "audio" messages
     speaker  "say" messages -> mini.media.push_audio_sample() -> "played" when done
 
-Audio messages carry a "speaking" flag while the speaker plays and for SPEAKING_TAIL s after,
-so the client can ignore Reachy hearing itself. No speech recognition happens here: the robot's
+Audio messages carry a "speaking" flag while the speaker plays and for `speaking_tail` s after
+(bridge.py --speaking-tail), so the client can ignore Reachy hearing itself. No speech recognition happens here: the robot's
 CPU is busy encoding camera frames, and Whisper runs much faster on the laptop.
 """
 import socket
@@ -18,7 +18,7 @@ import time
 import numpy as np
 import protocol
 
-SPEAKING_TAIL = 0.4      # s after playback ends that the mics may still hear it (room echo)
+SPEAKING_TAIL = 0.4      # s after playback ends that the mics may still hear it (echo, latency)
 
 
 def to_mono(samples):
@@ -53,8 +53,9 @@ def resample(samples, rate_in, rate_out):
 class AudioLink:
     """Serves one client at a time over `conn`. `media` is mini.media (or a stand-in in tests)."""
 
-    def __init__(self, media, clock=time.monotonic, log=print):
+    def __init__(self, media, clock=time.monotonic, log=print, speaking_tail=SPEAKING_TAIL):
         self.media = media
+        self.speaking_tail = float(speaking_tail)
         self.clock = clock
         self.log = log
         self.lock = threading.Lock()
@@ -67,7 +68,7 @@ class AudioLink:
     def speaking(self, now=None):
         now = self.clock() if now is None else now
         with self.lock:
-            return now < self.busy_until + SPEAKING_TAIL
+            return now < self.busy_until + self.speaking_tail
 
     def play(self, pcm, rate, id=0):
         """Queue mono 16-bit PCM for the speaker. Returns the clock time it should be done."""
@@ -84,12 +85,15 @@ class AudioLink:
             return self.busy_until
 
     def hush(self):
-        """Stop what is playing: restart the output, which drops its queue."""
+        """Stop what is playing: restart the output, which drops its queue. Everything queued
+        counts as played now, so the client stops waiting for it."""
         if self.playing:
             self.media.stop_playing()
             self.media.start_playing()
         with self.lock:
-            self.busy_until = self.clock()
+            now = self.clock()
+            self.busy_until = now
+            self.pending = [(min(t, now), id) for t, id in self.pending]
 
     def finished(self, now=None):
         """ids of say messages whose sound has played by now."""
@@ -152,12 +156,26 @@ class AudioLink:
             except OSError:
                 pass
             listener.join(timeout=1.0)
+            self._release()
+
+    def _release(self):
+        """The client is gone: stop the mic and speaker until the next one connects."""
+        for name, flag in (('stop_recording', 'recording'), ('stop_playing', 'playing')):
+            if getattr(self, flag):
+                try:
+                    getattr(self.media, name)()
+                except Exception as err:            # noqa: BLE001  the next client restarts it
+                    self.log(f'audio: {name} failed: {err!r}')
+                setattr(self, flag, False)
+        with self.lock:
+            self.pending = []
+            self.busy_until = 0.0
 
 
-def run_server(media, port=protocol.AUDIO_PORT, log=print):
+def run_server(media, port=protocol.AUDIO_PORT, log=print, speaking_tail=SPEAKING_TAIL):
     """Accept audio clients on `port` forever, one at a time. Meant for a daemon thread."""
     server = socket.create_server(('0.0.0.0', port))
-    link = AudioLink(media, log=log)
+    link = AudioLink(media, log=log, speaking_tail=speaking_tail)
     log(f'audio: waiting for the voice client on port {port}')
     while True:
         conn, addr = server.accept()

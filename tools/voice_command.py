@@ -20,14 +20,19 @@ Commands move the robot, so they need the wake word first ("Reachy, ..." or "Eve
     where is the <object>                 -> how far it is from the robot
     status / are you there yet            -> what the goal driver is doing
     stop / cancel                         -> stops the robot
+
+Press Enter (or type s and Enter) in this window to stop the robot at once, without speech.
+That, and the field map's Stop button, are the reliable stops: a spoken "stop" takes about a
+second to recognise, and is not heard while Reachy itself is talking. Keep a person by the robot.
 """
+import _thread
 import argparse
 import os
 import sys
 import threading
 import time
 
-from reachy_voice import speech
+from reachy_voice import commands, speech
 from reachy_voice.assistant import Assistant
 from reachy_voice.dashboard import Dashboard
 from reachy_voice.listener import Segmenter
@@ -36,29 +41,110 @@ TICK = 0.5            # s between looks at the goal's progress
 
 
 class Voice:
-    """Says things through Reachy's speaker when connected, and always prints them."""
+    """Says things through Reachy's speaker when connected, and always prints them.
 
-    def __init__(self, reachy=None):
+    Speaking runs on its own thread, so the microphones keep being read meanwhile. A reply
+    (interrupt=True) cuts off whatever is still being said; an update waits its turn.
+    """
+
+    def __init__(self, reachy=None, log=print):
         self.reachy = reachy
-        self.lock = threading.Lock()
+        self.log = log
+        self.cond = threading.Condition()
+        self.queue = []
+        self.generation = 0             # bumped by every interrupt; older sentences are dropped
+        self.busy = False
+        self.closed = False
+        self.warned = False
+        if reachy is not None:
+            threading.Thread(target=self._run, daemon=True, name='voice').start()
 
-    def __call__(self, text):
+    def __call__(self, text, interrupt=False):
         if not text:
             return
-        print(f'Reachy: {text}', flush=True)
-        with self.lock:
-            if self.reachy is not None:
-                sound = speech.synthesize(text)
+        self.log(f'Reachy: {text}')
+        if self.reachy is None:
+            return
+        with self.cond:
+            if interrupt:
+                self.generation += 1
+                self.queue.clear()
+                busy = self.busy
+            else:
+                busy = False
+            self.queue.append((self.generation, text))
+            self.cond.notify_all()
+        if busy:
+            self.hush()
+
+    def hush(self):
+        """Stop what Reachy is saying now."""
+        if self.reachy is None:
+            return
+        try:
+            self.reachy.hush()
+        except OSError:
+            pass
+
+    def idle(self):
+        with self.cond:
+            return not self.queue and not self.busy
+
+    def close(self):
+        with self.cond:
+            self.closed = True
+            self.cond.notify_all()
+
+    def _run(self):
+        while True:
+            with self.cond:
+                while not self.queue and not self.closed:
+                    self.cond.wait()
+                if self.closed:
+                    return
+                generation, text = self.queue.pop(0)
+                self.busy = True
+            try:
+                try:
+                    sound = speech.synthesize(text)
+                except speech.SpeechError as err:
+                    sound = None
+                    self.log(f'  (text-to-speech failed: {err}. Printed only.)')
                 if sound is None:
-                    print('  (no text-to-speech on this computer: printed only)', flush=True)
-                else:
+                    if not self.warned:
+                        self.warned = True
+                        self.log('  (no text-to-speech on this computer: printed only)')
+                    continue
+                with self.cond:
+                    stale = generation != self.generation
+                if not stale:
                     self.reachy.say(*sound)
+            except OSError:
+                return
+            finally:
+                with self.cond:
+                    self.busy = False
 
 
-def listen_loop(reachy, stt, bot, say, log=print):
+def keyboard_stop(bot, say, lines=None, log=print):
+    """Enter (or s) on its own line stops the robot at once. q quits. Runs until stdin closes."""
+    lines = sys.stdin if lines is None else lines
+    for line in lines:
+        key = line.strip().lower()
+        if key in ('', 's', 'stop'):
+            say.hush()
+            log('(keyboard stop)')
+            say(bot.stop(), interrupt=True)
+        elif key in ('q', 'quit'):
+            _thread.interrupt_main()
+            return
+
+
+def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic):
     seg = Segmenter(rate=speech.protocol.AUDIO_RATE)
-    next_tick = time.monotonic()
-    log('Listening. Say: "Reachy, what do you see?" (Ctrl-C to quit)')
+    stopped_early = False      # an early clip was a stop: its sentence is already handled
+    next_tick = clock()
+    log('Listening. Say: "Reachy, what do you see?"  Enter = stop the robot, q = quit.')
     while True:
         samples, speaking = reachy.read(timeout=0.1)
         if samples is None:
@@ -66,15 +152,28 @@ def listen_loop(reachy, stt, bot, say, log=print):
             return 1
         if speaking:
             seg.flush()                          # Reachy hearing itself
+            stopped_early = False
         else:
-            for utterance in seg.feed(samples):
-                text = stt(utterance)
+            for u in seg.events(samples):
+                if u.early:
+                    # A short start of a sentence: act on it only if it is already a stop.
+                    text = stt(u.audio)
+                    if text and commands.parse(text, require_wake=False).kind == 'stop':
+                        log(f'heard: {text}')
+                        say(bot.handle(text), interrupt=True)
+                        stopped_early = True
+                    continue
+                if stopped_early and not u.extended:
+                    stopped_early = False        # that "stop" was the whole sentence
+                    continue
+                stopped_early = False
+                text = stt(u.audio)
                 if not text:
                     continue
                 log(f'heard: {text}')
-                say(bot.handle(text))
-        if time.monotonic() >= next_tick:
-            next_tick = time.monotonic() + TICK
+                say(bot.handle(text), interrupt=True)
+        if clock() >= next_tick:
+            next_tick = clock() + TICK
             say(bot.tick())
 
 
@@ -91,9 +190,12 @@ def text_loop(bot, say):
         for line in sys.stdin:
             if not line.strip():
                 break
-            say(bot.handle(line))
+            say(bot.handle(line), interrupt=True)
     finally:
         stop.set()
+    deadline = time.monotonic() + 10.0          # let Reachy finish the last reply
+    while not say.idle() and time.monotonic() < deadline:
+        time.sleep(0.05)
     return 0
 
 
@@ -114,7 +216,8 @@ def main(argv=None):
                         help='with --text: do not connect to Reachy, print the replies only')
     args = parser.parse_args(argv)
 
-    bot = Assistant(Dashboard(args.dashboard), require_wake=not args.no_wake_word)
+    bot = Assistant(Dashboard(args.dashboard), require_wake=not args.no_wake_word,
+                    log=lambda line: print(f'  ({line})', flush=True))
     reachy = None
     if not args.no_reachy:
         try:
@@ -124,16 +227,19 @@ def main(argv=None):
                   'Is bridge.py running on Reachy?', file=sys.stderr)
             if not args.text:
                 return 1
-    say = Voice(reachy)
+    say = Voice(reachy, log=lambda line: print(line, flush=True))
     try:
         if args.text:
             return text_loop(bot, say)
         stt = speech.Transcriber(args.model)
+        threading.Thread(target=keyboard_stop, args=(bot, say), daemon=True,
+                         name='keyboard-stop').start()
         say('Hello. I am listening.')
         return listen_loop(reachy, stt, bot, say)
     except KeyboardInterrupt:
         return 0
     finally:
+        say.close()
         if reachy is not None:
             reachy.close()
 

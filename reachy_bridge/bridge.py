@@ -122,7 +122,7 @@ class Robot:
                               body_yaw=pan - neck_yaw, duration=0.3)
 
 
-def start_audio(mini, port, log=print):
+def start_audio(mini, port, log=print, speaking_tail=audio_link.SPEAKING_TAIL):
     """Serve the mics and speaker on `port` in a daemon thread. Returns the thread, or None."""
     if not port:
         return None
@@ -130,7 +130,7 @@ def start_audio(mini, port, log=print):
     if media is None or getattr(media, 'audio', None) is None:
         log('audio: this SDK session has no audio device; voice commands are off')
         return None
-    thread = threading.Thread(target=audio_link.run_server, args=(media, port, log),
+    thread = threading.Thread(target=audio_link.run_server, args=(media, port, log, speaking_tail),
                               daemon=True, name='audio')
     thread.start()
     return thread
@@ -164,6 +164,10 @@ def main():
     parser.add_argument('--audio-port', type=int, default=protocol.AUDIO_PORT,
                         help=f'port for the microphone and speaker link, 0 for none '
                              f'(default: {protocol.AUDIO_PORT})')
+    parser.add_argument('--speaking-tail', type=float, default=audio_link.SPEAKING_TAIL,
+                        help='seconds after playback that the mics still count as hearing the '
+                             'speaker; raise it if the voice tool hears Reachy\'s own words '
+                             f'(default: {audio_link.SPEAKING_TAIL})')
     args = parser.parse_args()
 
     server = socket.create_server(('0.0.0.0', protocol.PORT))
@@ -171,7 +175,7 @@ def main():
     encode = jpeg_encoder(args.quality, args.scale)
     with connect(args.reachy_ip, automatic_body_yaw=False) as mini:
         robot = Robot(mini)
-        start_audio(mini, args.audio_port)
+        start_audio(mini, args.audio_port, speaking_tail=args.speaking_tail)
         print(f'waiting for the ROS side on port {protocol.PORT}')
         while True:
             conn, addr = server.accept()

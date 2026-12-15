@@ -34,6 +34,7 @@ Reachy Mini SDK  <->  bridge.py (Python 3.11+)  <== TCP 8106 ==>  ROS node (Pyth
 | `pipeline.py` | The bridge's frame loop: grab, encode and send in separate threads, with timing stats. No SDK or OpenCV in it. Tested with fakes. |
 | `bridge.py` | SDK side: connects to Reachy and runs `pipeline.py` with the real camera and OpenCV. Obeys head commands. Also serves the microphones and speaker on port 8107 (`--audio-port 0` for none). |
 | `audio_link.py` | The microphone and speaker link, for the voice commands ([docs/voice.md](../docs/voice.md)). numpy only. Tested with fakes. |
+| `audio_check.py` | Run on Reachy before the first voice test: records a few seconds, reports the mic level, plays a beep. Doesn't move the robot. |
 | `view_camera.py` | Laptop side, for testing: shows the frames, and prints frame rate, clock offset and frame age. Takes the robot's IP. |
 | `requirements.txt` | For the bridge's own virtual environment. |
 
