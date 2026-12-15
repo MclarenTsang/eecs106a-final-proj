@@ -1,0 +1,76 @@
+"""Voice commands: sentences to commands, spoken names to YOLO labels (tools/reachy_voice)."""
+import pytest
+from reachy_voice import commands
+from reachy_voice.commands import Command, list_reply, match_label, parse
+
+
+@pytest.mark.parametrize('text, kind, target', [
+    ('Reachy, go to the bottle.', 'go', 'bottle'),
+    ('Hey Reachy, can you drive over to the red water bottle please', 'go', 'red water bottle'),
+    ('Eve, find the umbrella', 'go', 'umbrella'),
+    ('Reachy take me to a cup', 'go', 'cup'),
+    ('Reachy, what do you see?', 'list', ''),
+    ('Reachy, what objects are there', 'list', ''),
+    ('Reachy list all the objects', 'list', ''),
+    ('Reachy, where is the laptop?', 'where', 'laptop'),
+    ("Reachy, are we there yet", 'status', ''),
+    ('Reachy, help', 'help', ''),
+    ('Reachy', 'help', ''),
+    ('Reachy, sing a song', 'unknown', ''),
+])
+def test_sentences_with_the_wake_word(text, kind, target):
+    cmd = parse(text)
+    assert (cmd.kind, cmd.target) == (kind, target)
+
+
+def test_without_the_wake_word_only_stop_counts():
+    assert parse('go to the bottle').kind == 'none'
+    assert parse('what do you see').kind == 'none'
+    assert parse('Stop!').kind == 'stop'
+    assert parse('cancel that').kind == 'stop'
+    assert parse('go to the bottle', require_wake=False) == Command('go', 'bottle', 'go to the bottle')
+
+
+def test_stop_sign_is_an_object_not_a_stop():
+    assert parse('Reachy, go to the stop sign') == Command('go', 'stop sign', 'go to the stop sign')
+    assert parse('Reachy stop, go back').kind == 'stop'
+
+
+def test_empty_and_noise():
+    assert parse('').kind == 'none'
+    assert parse('  ...  ').kind == 'none'
+
+
+@pytest.mark.parametrize('spoken, labels, label', [
+    ('bottle', ['bottle', 'cup'], 'bottle'),
+    ('the bottles', ['bottle'], 'bottle'),
+    ('mug', ['cup', 'bottle'], 'cup'),
+    ('red water bottle', [], 'bottle'),
+    ('my phone', [], 'cell phone'),
+    ('cell phones', [], 'cell phone'),
+    ('laptap', ['laptop'], 'laptop'),          # Whisper mishearing
+    ('green apple', ['apple', 'orange'], 'apple'),
+    ('umbrella', [], 'umbrella'),             # not on the map, but YOLO knows it
+    ('spaceship', ['cup'], None),
+    ('', ['cup'], None),
+])
+def test_match_label(spoken, labels, label):
+    assert match_label(spoken, labels) == label
+
+
+def test_match_prefers_what_is_on_the_map():
+    # 'wine glass' and 'cup' are both COCO; 'glass' means cup unless only a wine glass is there
+    assert match_label('glass', ['cup']) == 'cup'
+    assert match_label('wine glass', ['wine glass', 'cup']) == 'wine glass'
+
+
+def test_list_reply_counts_and_orders():
+    assert list_reply([]) == "I don't see any objects right now."
+    assert list_reply(['bottle']) == 'I see a bottle.'
+    assert list_reply(['cup', 'bottle', 'cup', 'apple']) == 'I see two cups, an apple and a bottle.'
+    assert list_reply(['person', 'person']) == 'I see two people.'
+
+
+def test_every_coco_class_matches_itself():
+    for name in commands.COCO:
+        assert match_label(name) == name, name

@@ -13,6 +13,10 @@ separate threads, and a stats line every few seconds shows where the time goes.
 
     python bridge.py --encoders 3 --stats 2       # more encode threads, report every 2 s
     python bridge.py --scale 0.5                  # 640x360: faster, but tags get smaller
+    python bridge.py --audio-port 0               # no microphone / speaker link
+
+Reachy's microphones and speaker are served on a second port (protocol.AUDIO_PORT, 8107) for
+the voice commands, from the same SDK session (audio_link.py, tools/voice_command.py).
 
 The SDK version must match the robot's daemon version (see requirements.txt).
 Read the robot's version from http://<robot-ip>:8000/api/daemon/status.
@@ -29,6 +33,9 @@ import math
 import os
 import socket
 
+import threading
+
+import audio_link
 import cv2
 import numpy as np
 import pipeline
@@ -115,6 +122,20 @@ class Robot:
                               body_yaw=pan - neck_yaw, duration=0.3)
 
 
+def start_audio(mini, port, log=print):
+    """Serve the mics and speaker on `port` in a daemon thread. Returns the thread, or None."""
+    if not port:
+        return None
+    media = getattr(mini, 'media', None)
+    if media is None or getattr(media, 'audio', None) is None:
+        log('audio: this SDK session has no audio device; voice commands are off')
+        return None
+    thread = threading.Thread(target=audio_link.run_server, args=(media, port, log),
+                              daemon=True, name='audio')
+    thread.start()
+    return thread
+
+
 def jpeg_encoder(quality=JPEG_QUALITY, scale=1.0):
     """encode(image) -> JPEG bytes, or None if OpenCV refuses the image."""
     params = [cv2.IMWRITE_JPEG_QUALITY, int(quality)]
@@ -140,6 +161,9 @@ def main():
                         help='shrink frames before encoding, e.g. 0.5 (default: 1, full size)')
     parser.add_argument('--stats', type=float, default=5.0,
                         help='seconds between timing reports, 0 for none (default: 5)')
+    parser.add_argument('--audio-port', type=int, default=protocol.AUDIO_PORT,
+                        help=f'port for the microphone and speaker link, 0 for none '
+                             f'(default: {protocol.AUDIO_PORT})')
     args = parser.parse_args()
 
     server = socket.create_server(('0.0.0.0', protocol.PORT))
@@ -147,6 +171,7 @@ def main():
     encode = jpeg_encoder(args.quality, args.scale)
     with connect(args.reachy_ip, automatic_body_yaw=False) as mini:
         robot = Robot(mini)
+        start_audio(mini, args.audio_port)
         print(f'waiting for the ROS side on port {protocol.PORT}')
         while True:
             conn, addr = server.accept()

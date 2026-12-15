@@ -1,0 +1,168 @@
+"""What the voice assistant does and answers (tools/reachy_voice/assistant.py), against a fake
+field map page, and the command line in --text mode."""
+import io
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from reachy_voice.assistant import NOT_SEEN_AFTER, Assistant
+from reachy_voice.dashboard import Dashboard, DashboardError
+
+
+class Page:
+    """Stands in for Dashboard: a state dict, and the labels sent to /drive."""
+
+    def __init__(self, objects=(), robot=(0.0, 0.0)):
+        self.data = {'objects': [{'label': l, 'x': x, 'y': y} for l, x, y in objects],
+                     'robot': None if robot is None else {'x': robot[0], 'y': robot[1], 'yaw': 0.0},
+                     'goal_status': None}
+        self.driven = []
+
+    def state(self):
+        return self.data
+
+    def drive(self, label):
+        self.driven.append(label)
+
+
+class Clock:
+    t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+OBJECTS = [('bottle', 1.0, 0.0), ('cup', 0.0, 2.0), ('cup', 3.0, 4.0), ('apple', 1.2, 1.5)]
+
+
+def test_lists_what_is_on_the_map():
+    bot = Assistant(Page(OBJECTS))
+    assert bot.handle('Reachy, what do you see?') == 'I see two cups, an apple and a bottle.'
+    assert bot.handle('what do you see?') is None                    # no wake word: not for us
+    assert Assistant(Page()).handle('Reachy, list the objects') == "I don't see any objects right now."
+
+
+def test_go_drives_to_the_matching_label_and_reports_progress():
+    page, clock = Page(OBJECTS), Clock()
+    bot = Assistant(page, clock=clock)
+    assert bot.handle('Reachy, go to the water bottle') == 'Going to the bottle.'
+    assert page.driven == ['bottle']
+    assert bot.tick() is None                                        # no status yet
+    page.data['goal_status'] = {'target': 'bottle', 'state': 'searching', 'message': 'Looking'}
+    assert bot.tick() is None
+    page.data['goal_status'] = {'target': 'bottle', 'state': 'found', 'message': 'Found bottle'}
+    assert bot.tick() == 'Found the bottle. On my way.'
+    assert bot.tick() is None                                        # said once
+    page.data['goal_status'] = {'target': 'bottle', 'state': 'arrived',
+                                'message': 'Success! The robot made it to the bottle, 3 cm from it.'}
+    assert bot.tick().startswith('Success!')
+    assert bot.target is None and bot.tick() is None
+
+
+def test_go_to_something_not_in_view_keeps_looking_and_says_so_once():
+    page, clock = Page(OBJECTS), Clock()
+    bot = Assistant(page, clock=clock)
+    assert "don't see an umbrella" in bot.handle('Reachy, find the umbrella')
+    assert page.driven == ['umbrella']
+    page.data['goal_status'] = {'target': 'umbrella', 'state': 'searching', 'message': '...'}
+    bot.tick()
+    clock.t = NOT_SEEN_AFTER + 1
+    assert "still can't see the umbrella" in bot.tick()
+    assert bot.tick() is None
+
+
+def test_unknown_things_are_not_sent():
+    page = Page(OBJECTS)
+    assert "don't know what a spaceship is" in Assistant(page).handle('Reachy go to the spaceship')
+    assert page.driven == []
+
+
+def test_stop_needs_no_wake_word_and_cancels():
+    page = Page(OBJECTS)
+    bot = Assistant(page)
+    bot.handle('Reachy, go to the cup')
+    assert bot.handle('stop') == 'Stopping. I will not go to the cup.'
+    assert page.driven == ['cup', '']
+
+
+def test_where_gives_the_distance_to_the_nearest():
+    bot = Assistant(Page(OBJECTS, robot=(0.0, 0.0)))
+    assert bot.handle('Reachy, where is the bottle') == 'The bottle is 1.0 metres from the robot.'
+    assert 'There are 2 of them' in bot.handle('Reachy, where are the cups')
+    assert "don't see a laptop" in bot.handle('Reachy, where is the laptop')
+    no_robot = Assistant(Page(OBJECTS, robot=None))
+    assert no_robot.handle('Reachy where is the apple') == 'The apple is at x 1.2, y 1.5 metres.'
+
+
+def test_status_and_help():
+    page = Page(OBJECTS)
+    bot = Assistant(page)
+    assert "not going anywhere" in bot.handle('Reachy, status')
+    page.data['goal_status'] = {'target': 'cup', 'state': 'searching', 'message': 'Looking for cup.'}
+    assert bot.handle('Reachy, how is it going') == 'Looking for cup.'
+    assert 'You can say' in bot.handle('Reachy, help')
+    assert "didn't get that" in bot.handle('Reachy, do a dance')
+
+
+class Broken:
+    def state(self):
+        raise DashboardError('no page')
+
+    def drive(self, label):
+        raise DashboardError('no page')
+
+
+def test_a_missing_page_is_said_not_raised():
+    assert "can't reach the field map" in Assistant(Broken()).handle('Reachy, what do you see')
+    assert Assistant(Broken()).tick() is None
+
+
+@pytest.fixture
+def fake_page():
+    """A tiny HTTP server with the field map's /state.json and /drive."""
+    driven = []
+    state = {'objects': [{'label': 'cup', 'x': 1.0, 'y': 1.0}], 'robot': None, 'goal_status': None}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            body = json.dumps(state).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            driven.append(json.loads(self.rfile.read(int(self.headers['Content-Length'])))['label'])
+            self.send_response(200)
+            self.send_header('Content-Length', '12')
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f'http://127.0.0.1:{server.server_address[1]}', driven
+    server.shutdown()
+
+
+def test_dashboard_client_and_text_mode(fake_page, monkeypatch, capsys):
+    url, driven = fake_page
+    page = Dashboard(url)
+    assert page.state()['objects'][0]['label'] == 'cup'
+    page.drive('cup')
+    assert driven == ['cup']
+
+    import voice_command
+    monkeypatch.setattr('sys.stdin', io.StringIO('Reachy, what do you see?\nReachy, go to the mug\n\n'))
+    assert voice_command.main(['--text', '--no-reachy', '--dashboard', url]) == 0
+    out = capsys.readouterr().out
+    assert 'Reachy: I see a cup.' in out and 'Reachy: Going to the cup.' in out
+    assert driven == ['cup', 'cup']
+
+
+def test_dashboard_errors_are_explained():
+    with pytest.raises(DashboardError, match='cannot reach'):
+        Dashboard('http://127.0.0.1:9', timeout=0.5).state()

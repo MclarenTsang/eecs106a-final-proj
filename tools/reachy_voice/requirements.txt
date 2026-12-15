@@ -1,0 +1,6 @@
+# Voice commands on the laptop (tools/voice_command.py). Not needed on Reachy or in ROS.
+# The Whisper model (base.en, about 150 MB) downloads on first use, then works offline.
+faster-whisper==1.2.1
+# PyAV 19 rejects faster-whisper's metadata_errors argument.
+av==16.1.0
+numpy
