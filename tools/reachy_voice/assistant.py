@@ -16,6 +16,7 @@ import math
 import time
 
 from reachy_voice import commands
+from reachy_voice.conversation import Conversation, WINDOW
 from reachy_voice.dashboard import DashboardError
 
 NOT_SEEN_AFTER = 20.0    # s searching before saying it still can't see the object
@@ -57,6 +58,7 @@ class Assistant:
 
     def __init__(self, page, require_wake=True, clock=time.monotonic, log=print, gesture=None):
         self.page = page
+        self.conversation = Conversation()
         self.log = log
         self.gesture = gesture
         self.woken_until = None
@@ -129,6 +131,7 @@ class Assistant:
                 self.log(f'gesture skipped: {err}')
 
     def acknowledge(self, state, obj):
+        self.conversation.focus(state, obj)
         cam = state.get('camera')
         if (position(cam) and position(obj) and cam.get('yaw') is not None
                 and cam.get('age', 0) <= 2 and math.isfinite(cam['yaw'])):
@@ -150,7 +153,7 @@ class Assistant:
                 return commands.HELP_REPLY
             if commands.NO.search(answer):
                 return 'Okay.'
-        cmd = commands.parse(text, self.require_wake and not woken)
+        cmd = self.conversation.parse(text, self.require_wake and not woken, now)
         try:
             if cmd.kind == 'none':
                 return None
@@ -163,6 +166,11 @@ class Assistant:
 
             if cmd.kind == 'stop':
                 return self.stop()
+            self.conversation.until = now + WINDOW
+            if cmd.kind in ('choose', 'refer'):
+                return self.follow_up(cmd)
+            if cmd.kind not in ('status', 'thanks'):
+                self.conversation.forget()
             if cmd.kind in ('intro', 'thanks', 'help', 'list', 'list_all', 'status', 'count'):
                 self.express('nod')
             if cmd.kind == 'intro':
@@ -196,16 +204,36 @@ class Assistant:
             if cmd.kind == 'status':
                 return self.status()
             if cmd.kind == 'where':
-                return self.where(cmd.target)
+                return self.where(cmd.target, plural='where are ' in cmd.text)
             if cmd.kind == 'go':
                 return self.go(cmd.target)
         except DashboardError as err:
             self.log(f'field map: {err}')
             return spoken_error(err)
         # Misheard or not a command: offer the list, don't read it out every time.
+        self.conversation.clear()
         self.express('shake')
         self.offered_until = now + OFFER_WINDOW
         return commands.OFFER_HELP
+
+    def follow_up(self, cmd):
+        memory = self.conversation
+        if memory.label is None:
+            return 'Which object do you mean?'
+        state = self._state()
+        label = memory.label
+        objects = objects_in(state, label)
+        robot = robot_position(state)
+        action, obj = memory.resolve(cmd, state, objects, robot)
+        memory.forget()
+        if obj is None:
+            self.express('shake')
+            return f"I can't identify that {label} anymore. Please name the object again."
+        if action == 'go':
+            if robot is None:
+                return "I don't know where the robot is yet."
+            return self.drive_selected(label, state, obj)
+        return self.describe(label, state, [obj])
 
     def missing(self, label, labels):
         thing = f'{commands.article(label)} {label}' if label else 'that'
@@ -255,6 +283,11 @@ class Assistant:
             obj = min(choices, key=lambda o: math.dist(position(o), robot))
             self.drive_selected(label, state, obj)
             return f'Going to the closest {label}.'
+        if len(choices) > 1:
+            if self.target:
+                self.stop()
+                self.conversation.until = self.clock() + WINDOW
+            return self.conversation.clarify(state, label, choices, 'go')
         self.page.drive(label)
         self.acknowledge(state, choices[0] if len(choices) == 1 else None)
         self._begin(label, state)
@@ -269,6 +302,7 @@ class Assistant:
         self.previous_goal = state.get('goal_status')
 
     def stop(self):
+        self.conversation.clear()
         self.woken_until = self.offered_until = None
         self.page.drive('')
         was = self.target
@@ -277,13 +311,18 @@ class Assistant:
             return 'Stopping. Return cancelled.'
         return f'Stopping. I will not go to the {was}.' if was else 'Stopping.'
 
-    def where(self, spoken):
+    def where(self, spoken, plural=False):
         state = self._state()
         labels = self._labels(state)
         label = commands.match_label(spoken, labels)
         objects = objects_in(state, label)
         if label is None or not objects:
             return self.missing(label, labels)
+        if len(objects) > 1 and not plural:
+            return self.conversation.clarify(state, label, objects, 'where')
+        return self.describe(label, state, objects)
+
+    def describe(self, label, state, objects):
         robot = robot_position(state)
         if robot is None:
             o = objects[0]

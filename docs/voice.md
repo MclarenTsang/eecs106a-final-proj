@@ -192,3 +192,16 @@ Do these in order, and don't move on until each step works. Steps 1 to 4 never d
 | `tools/reachy_voice/assistant.py` | What to do and say for each command, and the updates while driving |
 | `tools/reachy_voice/speech.py` | Whisper, the OS voice, and the laptop end of the audio link |
 | `tools/reachy_voice/dashboard.py` | The field map page as an API |
+
+## Short follow-ups on the conversational memory branch
+
+After a recognized command, ask another question within 12 seconds without saying Eve again.
+A new named drive or a return home still needs the wake word. After "Eve, where's the bottle?"
+say "Go to it" to drive to that same bottle. Eve checks for a single matching object still
+within 15 cm of its previous location, then the map checks for stable detections again.
+
+When more than one object matches, Eve asks for a choice. "Left" and "right" use the camera's
+view at question time, or the field map when the camera pose is unavailable. "Closest" uses
+the TurtleBot's position. An answer to a location question gives a distance only. An answer
+to a drive request can move the robot. Stop or "never mind" clears the choice and cancels the
+drive. The reference is temporary and is never read back from the transcript.
