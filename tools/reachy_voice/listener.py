@@ -15,7 +15,7 @@ Shorter than `shortest` s is a cough or a click and is dropped.
 
 events() also gives an early look at a short start: after `quick_len` s or less of speech and
 `quick_silence` s of quiet, the clip so far comes out with early=True, but the sentence goes on.
-So a lone "stop" can be acted on 0.3 s sooner, while "Reachy, ... go to the bottle" still arrives
+So a lone "stop" can be acted on 0.3 s sooner, while "Eve, ... go to the bottle" still arrives
 whole. The final sentence then says whether anything was said after the early clip (extended). Robots driving and people talking
 nearby raise the noise estimate, so a sentence has to be louder than the room, not just loud.
 """
@@ -59,7 +59,7 @@ class Segmenter:
         return max(self.floor, self.ratio * noise)
 
     def flush(self):
-        """Forget what is being heard (e.g. Reachy is talking). Keeps the noise estimate."""
+        """Forget what is being heard (e.g. Eve is talking). Keeps the noise estimate."""
         self.pre.clear()
         self.buffer = np.zeros(0, dtype=np.float32)
         self._reset()

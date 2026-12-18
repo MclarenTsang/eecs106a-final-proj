@@ -5,18 +5,18 @@ from reachy_voice.commands import Command, list_reply, match_label, parse
 
 
 @pytest.mark.parametrize('text, kind, target', [
-    ('Reachy, go to the bottle.', 'go', 'bottle'),
-    ('Hey Reachy, can you drive over to the red water bottle please', 'go', 'red water bottle'),
+    ('Eve, go to the bottle.', 'go', 'bottle'),
+    ('Hey Eve, can you drive over to the red water bottle please', 'go', 'red water bottle'),
     ('Eve, find the umbrella', 'go', 'umbrella'),
-    ('Reachy take me to a cup', 'go', 'cup'),
-    ('Reachy, what do you see?', 'list', ''),
-    ('Reachy, what objects are there', 'list', ''),
-    ('Reachy list all the objects', 'list', ''),
-    ('Reachy, where is the laptop?', 'where', 'laptop'),
-    ("Reachy, are we there yet", 'status', ''),
-    ('Reachy, help', 'help', ''),
-    ('Reachy', 'help', ''),
-    ('Reachy, sing a song', 'unknown', ''),
+    ('Eve take me to a cup', 'go', 'cup'),
+    ('Eve, what do you see?', 'list', ''),
+    ('Eve, what objects are there', 'list', ''),
+    ('Eve list all the objects', 'list', ''),
+    ('Eve, where is the laptop?', 'where', 'laptop'),
+    ("Eve, are we there yet", 'status', ''),
+    ('Eve, help', 'help', ''),
+    ('Eve', 'help', ''),
+    ('Eve, sing a song', 'unknown', ''),
 ])
 def test_sentences_with_the_wake_word(text, kind, target):
     cmd = parse(text)
@@ -32,8 +32,8 @@ def test_without_the_wake_word_only_stop_counts():
 
 
 def test_stop_sign_is_an_object_not_a_stop():
-    assert parse('Reachy, go to the stop sign') == Command('go', 'stop sign', 'go to the stop sign')
-    assert parse('Reachy stop, go back').kind == 'stop'
+    assert parse('Eve, go to the stop sign') == Command('go', 'stop sign', 'go to the stop sign')
+    assert parse('Eve stop, go back').kind == 'stop'
 
 
 def test_empty_and_noise():
@@ -76,15 +76,15 @@ def test_every_coco_class_matches_itself():
         assert match_label(name) == name, name
 
 
-@pytest.mark.parametrize('text', ['Reachy, list all', 'Reachy, list off', 'Reachy list everything',
-                                  'Reachy, how sure are you?', 'Reachy, list all by confidence'])
+@pytest.mark.parametrize('text', ['Eve, list all', 'Eve, list off', 'Eve list everything',
+                                  'Eve, how sure are you?', 'Eve, list all by confidence'])
 def test_list_all_by_confidence(text):
     assert parse(text).kind == 'list_all'
 
 
 def test_what_do_you_see_and_list_all_objects_keep_the_grouped_list():
-    assert parse('Reachy, what do you see?').kind == 'list'
-    assert parse('Reachy, list all objects').kind == 'list'
+    assert parse('Eve, what do you see?').kind == 'list'
+    assert parse('Eve, list all objects').kind == 'list'
 
 
 def test_list_all_reply_goes_from_most_to_least_sure():
@@ -96,3 +96,10 @@ def test_list_all_reply_goes_from_most_to_least_sure():
     assert commands.list_all_reply([]) == "I don't see any objects right now."
     many = [{'label': 'cup', 'confidence': 0.9 - i / 100} for i in range(10)]
     assert commands.list_all_reply(many).endswith('And 2 more.')
+
+
+def test_eve_wake_word_and_spoken_help():
+    assert parse('Okay EVE, go to the bottle').kind == 'go'
+    assert parse('Reachy, go to the bottle').kind == 'none'
+    assert 'Eve, ' in commands.HELP_REPLY
+    assert 'Reachy' not in commands.HELP_REPLY

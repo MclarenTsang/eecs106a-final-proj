@@ -40,10 +40,10 @@ def test_served_to_any_page_and_cleared_by_post():
     server = serve(log, 0)
     url = f'http://127.0.0.1:{server.server_address[1]}'
     try:
-        log.add('you', 'Reachy, list all')
+        log.add('you', 'Eve, list all')
         with urllib.request.urlopen(f'{url}/transcript.json?since=0') as r:
             assert r.headers['Access-Control-Allow-Origin'] == '*'
-            assert json.load(r)['lines'][0]['text'] == 'Reachy, list all'
+            assert json.load(r)['lines'][0]['text'] == 'Eve, list all'
         urllib.request.urlopen(urllib.request.Request(f'{url}/clear', method='POST')).close()
         assert log.snapshot()['lines'] == []
     finally:

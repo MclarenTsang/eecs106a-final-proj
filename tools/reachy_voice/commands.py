@@ -1,10 +1,10 @@
 """What a sentence asks for, and which YOLO label a spoken name means. Pure Python.
 
-    parse("Reachy, go to the water bottle")  -> Command('go', 'water bottle')
+    parse("Eve, go to the water bottle")  -> Command('go', 'water bottle')
     parse("what do you see?")                -> Command('list')       (with require_wake=False)
     match_label('mug', ['cup', 'bottle'])    -> 'cup'
 
-Commands that move the robot need the wake word ("Reachy" or "Eve", see WAKE_WORDS) unless it is
+Commands that move the robot need the wake word ("Eve", see WAKE_WORDS) unless it is
 turned off, so talk in the room doesn't send it anywhere. "Stop" never needs it.
 """
 import difflib
@@ -41,8 +41,7 @@ SYNONYMS = {
     'kid': 'person', 'controller': 'remote', 'tv remote': 'remote', 'wineglass': 'wine glass',
 }
 
-WAKE_WORDS = ('hey reachy', 'ok reachy', 'okay reachy', 'reachy', 'reachie', 'reach', 'richie',
-              'hey eve', 'eve', 'eva')
+WAKE_WORDS = ('hey eve', 'ok eve', 'okay eve', 'eve', 'eva')
 
 FILLER = re.compile(r"\b(please|can you|could you|would you|will you|now|for me|thanks|thank you|"
                     r"right away|okay|ok|um+|uh+|so)\b")
@@ -229,5 +228,5 @@ def list_all_reply(objects, most=8):
 
 
 OFFER_HELP = "Sorry, I didn't catch that. Do you want to hear what I can do?"
-HELP_REPLY = ('You can say: Reachy, what do you see? Reachy, list all. Reachy, go to the bottle. '
-              'Reachy, where is the cup? Or just: stop.')
+HELP_REPLY = ('You can say: Eve, what do you see? Eve, list all. Eve, go to the bottle. '
+              'Eve, where is the cup? Or just: stop.')

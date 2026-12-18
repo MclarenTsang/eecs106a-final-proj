@@ -2,9 +2,9 @@
 
     log = Transcript()
     serve(log, port=8772)              # GET /transcript.json, POST /clear (laptop only)
-    log.add('you', 'Reachy, list all')
+    log.add('you', 'Eve, list all')
     log.add('reachy', 'Most sure first: a bottle, 80 percent.')
-    log.starting(5)                    # the page shows "Reachy starts talking in 5 s"
+    log.starting(5)                    # the page shows "Eve starts talking in 5 s"
     log.listening()
 
 The page asks for /transcript.json?since=<last id> about once a second. If this isn't running,
@@ -28,7 +28,7 @@ class Transcript:
         self.next_id = 1
         self.clock = clock
         self.status = 'off'             # 'starting', 'listening' or 'off'
-        self.starts_at = None           # clock time Reachy starts talking, while 'starting'
+        self.starts_at = None           # clock time Eve starts talking, while 'starting'
 
     def add(self, who, text):
         if not text:

@@ -1,14 +1,14 @@
 """What to do and what to answer for each sentence. No audio and no network here.
 
     bot = Assistant(page)                    # page: Dashboard, or anything with state() / drive()
-    bot.handle('Reachy, go to the bottle')   # -> "Going to the bottle." (and sends the goal)
+    bot.handle('Eve, go to the bottle')   # -> "Going to the bottle." (and sends the goal)
     bot.tick(now)                            # -> "On my way." or None
 
 While a goal is active, tick() turns object_goal_node's status (/eye/goal_status, on the page as
 goal_status) into short spoken updates: found, arrived, lost. They are kept short because the
-voice tool ignores the microphones while Reachy talks.
+voice tool ignores the microphones while Eve talks.
 
-The wake word said on its own ("Reachy." ... "go to the bottle") wakes it for WAKE_WINDOW s, so a
+The wake word said on its own ("Eve." ... "go to the bottle") wakes it for WAKE_WINDOW s, so a
 pause after the name doesn't lose the command. It says nothing back then (it would talk over you).
 """
 import collections
@@ -113,7 +113,7 @@ class Assistant:
                 return None
             if cmd.kind == 'help' and not cmd.text and self.require_wake:
                 # Just the name: take the next sentence without it. No spoken reply, since
-                # the person is probably still talking and Reachy would not hear them.
+                # the person is probably still talking and Eve would not hear them.
                 self.woken_until = now + WAKE_WINDOW
                 self.log('heard the name only: listening for the command')
                 return None
@@ -180,7 +180,7 @@ class Assistant:
             return goal.get('message') or f"I'm looking for the {goal['target']}."
         if self.target:
             return f"I'm on my way to the {self.target}."
-        return "I'm not going anywhere. Say: Reachy, go to the bottle."
+        return "I'm not going anywhere. Say: Eve, go to the bottle."
 
     # updates while driving ---------------------------------------------------------------------
 

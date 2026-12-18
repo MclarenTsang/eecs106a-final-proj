@@ -100,7 +100,7 @@ dd { margin: 0; }
     <span id="live" class="status stale"><span class="dot" aria-hidden="true"></span><span id="liveText" role="status">Stale</span></span>
     <span id="liveDetail" class="muted"></span>
     <span id="sim" class="badge" hidden>simulated detections</span>
-    <button type="button" id="vtToggle" aria-pressed="true" hidden title="Show or hide what Reachy heard and said">Transcript: on</button>
+    <button type="button" id="vtToggle" aria-pressed="true" hidden title="Show or hide what EVE heard and said">Transcript: on</button>
   </header>
 
   <div class="grid">
@@ -126,7 +126,7 @@ dd { margin: 0; }
 
       <section>
         <div class="mapwrap">
-          <img id="map" alt="Map of the arena: LiDAR map, what Reachy sees, the robot, its plan and the detected objects" hidden>
+          <img id="map" alt="Map of the arena: LiDAR map, what EVE sees, the robot, its plan and the detected objects" hidden>
           <div id="mapWait" class="muted">Waiting for the map…</div>
           <canvas id="mapCanvas"></canvas>
           <div id="tip" hidden></div>
@@ -137,9 +137,9 @@ dd { margin: 0; }
 
     <div>
       <section>
-        <h2>Reachy camera</h2>
+        <h2>EVE camera</h2>
         <div class="cam" id="camWrap">
-          <img id="cam" alt="Reachy camera preview" hidden>
+          <img id="cam" alt="EVE camera preview" hidden>
           <div id="camEmpty"><span>No camera image</span><span id="camAge"></span></div>
         </div>
         <p id="camCaption"></p>
@@ -251,7 +251,7 @@ async function drive(text) {
 
 async function resetRun() {
   if (!confirm('Start a clean run? This clears the map, the trails, the fixes and the objects, ' +
-               'restarts the clock, and the robot has no position until Reachy sees it again.')) return;
+               'restarts the clock, and the robot has no position until EVE sees it again.')) return;
   sendError = '';
   notice = '';
   try {
@@ -413,7 +413,7 @@ function renderStatus() {
   const s = state, r = s.robot, c = s.camera, ci = s.camera_image;
   const rows = [
     ['Robot', r ? 'x ' + num(r.x) + ', y ' + num(r.y) + ', yaw ' + num(r.yaw * 180 / Math.PI, 0) + '°' : 'not seen'],
-    ['Reachy sees from', c ? 'x ' + num(c.x) + ', y ' + num(c.y)
+    ['EVE sees from', c ? 'x ' + num(c.x) + ', y ' + num(c.y)
       + (finite(c.yaw) ? ', yaw ' + num(c.yaw * 180 / Math.PI, 0) + '°' : '') + ', ' + num(c.age, 1) + ' s ago' : 'not seen'],
     ['Camera image', ci ? ci.width + '×' + ci.height + ' px, ' + num(ci.age, 1) + ' s old' : 'none'],
     ['Goal', s.goal ? '(' + num(s.goal[0]) + ', ' + num(s.goal[1]) + ')' : 'none'],
@@ -632,7 +632,7 @@ every(200, async () => {
     li.className = line.who;
     const who = document.createElement('span'), txt = document.createElement('span');
     who.className = 'who'; txt.className = 'txt';
-    who.textContent = line.who === 'you' ? 'You' : 'Reachy';
+    who.textContent = line.who === 'you' ? 'You' : 'EVE';
     txt.textContent = line.text;
     li.title = new Date(line.t * 1000).toLocaleTimeString();
     li.append(who, txt);
@@ -650,7 +650,7 @@ every(200, async () => {
       for (const line of d.lines) { addLine(line); last = line.id; lastLineAt = Date.now(); }
       start.hidden = d.status !== 'starting';
       if (d.status === 'starting') {
-        start.textContent = `Reachy starts talking in ${Math.ceil(d.starts_in)} s — start your recording now.`;
+        start.textContent = `EVE starts talking in ${Math.ceil(d.starts_in)} s — start your recording now.`;
         lastLineAt = Date.now();
       }
       state.textContent = d.status === 'listening' ? '· listening' : d.status === 'starting' ? '· starting' : '';

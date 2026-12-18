@@ -38,15 +38,15 @@ OBJECTS = [('bottle', 1.0, 0.0), ('cup', 0.0, 2.0), ('cup', 3.0, 4.0), ('apple',
 
 def test_lists_what_is_on_the_map():
     bot = Assistant(Page(OBJECTS))
-    assert bot.handle('Reachy, what do you see?') == 'I see two cups, an apple and a bottle.'
+    assert bot.handle('Eve, what do you see?') == 'I see two cups, an apple and a bottle.'
     assert bot.handle('what do you see?') is None                    # no wake word: not for us
-    assert Assistant(Page()).handle('Reachy, list the objects') == "I don't see any objects right now."
+    assert Assistant(Page()).handle('Eve, list the objects') == "I don't see any objects right now."
 
 
 def test_go_drives_to_the_matching_label_and_reports_progress():
     page, clock = Page(OBJECTS), Clock()
     bot = Assistant(page, clock=clock)
-    assert bot.handle('Reachy, go to the water bottle') == 'Going to the bottle.'
+    assert bot.handle('Eve, go to the water bottle') == 'Going to the bottle.'
     assert page.driven == ['bottle']
     assert bot.tick() is None                                        # no status yet
     page.data['goal_status'] = {'target': 'bottle', 'state': 'searching', 'message': 'Looking'}
@@ -63,7 +63,7 @@ def test_go_drives_to_the_matching_label_and_reports_progress():
 def test_go_to_something_not_in_view_keeps_looking_and_says_so_once():
     page, clock = Page(OBJECTS), Clock()
     bot = Assistant(page, clock=clock)
-    assert "don't see an umbrella" in bot.handle('Reachy, find the umbrella')
+    assert "don't see an umbrella" in bot.handle('Eve, find the umbrella')
     assert page.driven == ['umbrella']
     page.data['goal_status'] = {'target': 'umbrella', 'state': 'searching', 'message': '...'}
     bot.tick()
@@ -74,47 +74,47 @@ def test_go_to_something_not_in_view_keeps_looking_and_says_so_once():
 
 def test_unknown_things_are_not_sent():
     page = Page(OBJECTS)
-    assert "don't know what a spaceship is" in Assistant(page).handle('Reachy go to the spaceship')
+    assert "don't know what a spaceship is" in Assistant(page).handle('Eve go to the spaceship')
     assert page.driven == []
 
 
 def test_stop_needs_no_wake_word_and_cancels():
     page = Page(OBJECTS)
     bot = Assistant(page)
-    bot.handle('Reachy, go to the cup')
+    bot.handle('Eve, go to the cup')
     assert bot.handle('stop') == 'Stopping. I will not go to the cup.'
     assert page.driven == ['cup', '']
 
 
 def test_where_gives_the_distance_to_the_nearest():
     bot = Assistant(Page(OBJECTS, robot=(0.0, 0.0)))
-    assert bot.handle('Reachy, where is the bottle') == 'The bottle is 1.0 metres from the robot.'
-    assert 'There are 2 of them' in bot.handle('Reachy, where are the cups')
-    assert "don't see a laptop" in bot.handle('Reachy, where is the laptop')
+    assert bot.handle('Eve, where is the bottle') == 'The bottle is 1.0 metres from the robot.'
+    assert 'There are 2 of them' in bot.handle('Eve, where are the cups')
+    assert "don't see a laptop" in bot.handle('Eve, where is the laptop')
     no_robot = Assistant(Page(OBJECTS, robot=None))
-    assert no_robot.handle('Reachy where is the apple') == 'The apple is at x 1.2, y 1.5 metres.'
+    assert no_robot.handle('Eve where is the apple') == 'The apple is at x 1.2, y 1.5 metres.'
 
 
 def test_status_and_help():
     page = Page(OBJECTS)
     bot = Assistant(page)
-    assert "not going anywhere" in bot.handle('Reachy, status')
+    assert "not going anywhere" in bot.handle('Eve, status')
     page.data['goal_status'] = {'target': 'cup', 'state': 'searching', 'message': 'Looking for cup.'}
-    assert bot.handle('Reachy, how is it going') == 'Looking for cup.'
-    assert 'You can say' in bot.handle('Reachy, help')
-    assert bot.handle('Reachy, do a dance') == "Sorry, I didn't catch that. Do you want to hear what I can do?"
-    assert 'You can say' in bot.handle('Reachy, give me all the commands')
+    assert bot.handle('Eve, how is it going') == 'Looking for cup.'
+    assert 'You can say' in bot.handle('Eve, help')
+    assert bot.handle('Eve, do a dance') == "Sorry, I didn't catch that. Do you want to hear what I can do?"
+    assert 'You can say' in bot.handle('Eve, give me all the commands')
 
 
 def test_a_misheard_command_offers_help_and_yes_reads_it():
     clock = Clock()
     bot = Assistant(Page(OBJECTS), clock=clock)
-    assert 'Do you want to hear' in bot.handle('Reachy, do a dance')
+    assert 'Do you want to hear' in bot.handle('Eve, do a dance')
     assert 'You can say' in bot.handle('Yes.')                       # no wake word needed now
     assert bot.handle('Yes.') is None                                # but only once
-    bot.handle('Reachy, blah')
+    bot.handle('Eve, blah')
     assert bot.handle('No thanks') == 'Okay.'
-    bot.handle('Reachy, blah')
+    bot.handle('Eve, blah')
     clock.t = 20.0
     assert bot.handle('yes') is None                                 # too late: ignored
 
@@ -128,7 +128,7 @@ class Broken:
 
 
 def test_a_missing_page_is_said_not_raised():
-    assert "can't reach the field map" in Assistant(Broken()).handle('Reachy, what do you see')
+    assert "can't reach the field map" in Assistant(Broken()).handle('Eve, what do you see')
     assert Assistant(Broken()).tick() is None
 
 
@@ -138,18 +138,18 @@ def test_driving_off_is_said_short_and_printed_in_full():
             raise DashboardError('driving is off on the field map: launch with field_map_drive:=true')
     lines = []
     bot = Assistant(Off(OBJECTS), log=lines.append)
-    assert bot.handle('Reachy, go to the cup') == 'Driving is turned off on the field map.'
+    assert bot.handle('Eve, go to the cup') == 'Driving is turned off on the field map.'
     assert 'field_map_drive:=true' in lines[0]
 
 
 def test_the_wake_word_alone_waits_for_the_command():
     page, clock = Page(OBJECTS), Clock()
     bot = Assistant(page, clock=clock, log=lambda *a: None)
-    assert bot.handle('Reachy.') is None                             # silent: you are still talking
+    assert bot.handle('Eve.') is None                             # silent: you are still talking
     clock.t = 2.0
     assert bot.handle('go to the bottle') == 'Going to the bottle.'
     assert bot.handle('go to the cup') is None                       # woken for one sentence only
-    bot.handle('Reachy')
+    bot.handle('Eve')
     clock.t = 20.0
     assert bot.handle('go to the cup') is None                       # too late
     assert page.driven == ['bottle']
@@ -193,10 +193,10 @@ def test_dashboard_client_and_text_mode(fake_page, monkeypatch, capsys):
     assert driven == ['cup']
 
     import voice_command
-    monkeypatch.setattr('sys.stdin', io.StringIO('Reachy, what do you see?\nReachy, go to the mug\n\n'))
+    monkeypatch.setattr('sys.stdin', io.StringIO('Eve, what do you see?\nReachy, go to the mug\n\n'))
     assert voice_command.main(['--text', '--no-reachy', '--dashboard', url]) == 0
     out = capsys.readouterr().out
-    assert 'Reachy: I see a cup.' in out and 'Reachy: Going to the cup.' in out
+    assert 'Eve: I see a cup.' in out and 'Eve: Going to the cup.' in out
     assert driven == ['cup', 'cup']
 
 
@@ -216,5 +216,5 @@ def test_lists_use_the_last_few_seconds_not_one_run():
         page.data = {'time': clock.t, 'objects_age': 0.0, 'goal_status': None,
                      'objects': [{'label': l, 'confidence': c, 'x': 0, 'y': 0} for l, c in run]}
         bot.tick()
-    assert bot.handle('Reachy, list all') == 'Most sure first: a bottle, 80 percent; a laptop, 60 percent.'
-    assert bot.handle('Reachy, what do you see?') == 'I see a bottle and a laptop.'
+    assert bot.handle('Eve, list all') == 'Most sure first: a bottle, 80 percent; a laptop, 60 percent.'
+    assert bot.handle('Eve, what do you see?') == 'I see a bottle and a laptop.'
