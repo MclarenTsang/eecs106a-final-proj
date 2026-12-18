@@ -453,3 +453,48 @@ def test_plan_goal_matches_path_stamp_and_invalid_click_revokes_it(node):
     assert node.goal is None and not node.pubs['/plan'].last.poses
     node.on_goal(fake_ros.goal(*GOAL))
     assert node.goal == GOAL and node.pubs['/plan'].last.poses
+
+
+def test_voice_goal_detours_around_new_obstacle(monkeypatch, tmp_path, node):
+    """Real voice and navigation logic, with the ROS callbacks wired in process."""
+    import json
+    from reachy_voice.assistant import Assistant
+    field = fake_ros.load('eye_bringup.field_map_node', monkeypatch,
+                          {'drive': True, 'output_dir': str(tmp_path)}).FieldMapNode()
+    goals = fake_ros.load('eye_perception.object_goal_node', monkeypatch).ObjectGoalNode()
+    for receiver in (field, goals, node):
+        receiver.on_state(fake_ros.odometry(*START, 0.0))
+    node.on_grid(fake_ros.grid(free_floor(), RES))
+    def detection(t):
+        return fake_ros.String(data=json.dumps({'stamp': t, 'objects': [
+            {'label': 'bottle', 'x': 2.8, 'y': 1., 'radius': .05, 'confidence': .9}]}))
+    field.on_objects(detection(0))
+    bot = Assistant(fake_ros.Msg(state=lambda: field.state(field.now()), drive=field.on_drive))
+    assert bot.handle('Eve, go to the bottle') == 'Going to the bottle.'
+    field.apply_requests()
+    goals.on_target(field.drive_pub.last)
+    for t in (1., 2., 3.):
+        goals.on_objects(detection(t))
+    field.on_goal_status(goals.status_pub.last)
+    field.on_goal(goals.goal_pub.last)
+    node.on_goal(goals.goal_pub.last)
+    assert "spotted the bottle" in bot.tick()
+    assert np.abs(plan_points(node.plan_pub.last)[:, 1] - 1.).max() < .05
+    assert plans_after_scans(node, box_ahead_scan(1.), box_ahead_scan(1.)) == 1
+    assert np.abs(plan_points(node.plan_pub.last)[:, 1] - 1.).max() > .2
+    for _, text in node.logger.lines:
+        field.on_navigation_log(fake_ros.Msg(name='planner_node', msg=text))
+    assert 'obstacle' in bot.tick()
+    assert bot.tick() is None
+    field.on_navigation_log(fake_ros.Msg(name='controller_node', msg='eve:fix_pause'))
+    assert 'Pausing' in bot.tick()
+    assert bot.tick() is None
+    field.on_navigation_log(fake_ros.Msg(name='controller_node', msg='eve:fix_clear'))
+    field.on_plan(node.plan_pub.last)
+    field.on_state(fake_ros.stamped(fake_ros.odometry(2.53, 1., 0.), 4.))
+    assert bot.tick() == 'Almost there!'
+    assert bot.tick() is None
+    goals.on_state(fake_ros.odometry(2.63, 1., 0.))
+    field.on_goal_status(goals.status_pub.last)
+    assert bot.tick() == "I've reached the bottle."
+    assert bot.tick() is None

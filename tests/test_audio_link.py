@@ -209,3 +209,19 @@ def test_audio_check_records_reports_and_beeps(tmp_path):
     assert speech.read_wav(path)[1] == rate
     audio_check.beep(media, seconds=0.05)
     assert media.calls[-2:] == ['start_playing', 'stop_playing'] and len(media.pushed[-1]) == 800
+
+
+def test_gesture_over_the_audio_link(link):
+    _, audio, client = link
+    called = threading.Event()
+    requests = []
+
+    def request(action, angle):
+        requests.append((action, angle))
+        called.set()
+
+    audio.gesture = request
+    remote = speech.ReachyAudio.__new__(speech.ReachyAudio)
+    remote.sock, remote.send_lock = client, threading.Lock()
+    remote.gesture('look', -.2)
+    assert called.wait(1.) and requests == [('look', -.2)]

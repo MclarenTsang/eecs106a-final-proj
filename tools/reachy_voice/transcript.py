@@ -2,9 +2,9 @@
 
     log = Transcript()
     serve(log, port=8772)              # GET /transcript.json, POST /clear (laptop only)
-    log.add('you', 'Reachy, list all')
+    log.add('you', 'Eve, list all')
     log.add('reachy', 'Most sure first: a bottle, 80 percent.')
-    log.starting(5)                    # the page shows "Reachy starts talking in 5 s"
+    log.starting(5)                    # the page shows "Eve starts talking in 5 s"
     log.listening()
 
 The page can also send a typed command (POST /command {"text": ...}) and turn the microphones
@@ -29,11 +29,14 @@ class Transcript:
         self.lock = threading.Lock()
         self.lines = collections.deque(maxlen=keep)
         self.next_id = 1
+        self.command = ''
+        self.processing = self.speaking = False
+        self.levels = collections.deque(maxlen=14)
         self.clock = clock
         self.status = 'off'             # 'starting', 'listening' or 'off'
-        self.starts_at = None           # clock time Reachy starts talking, while 'starting'
+        self.starts_at = None           # clock time Eve starts talking, while 'starting'
         self.mic_on = True              # False while the page has muted the microphones
-        self.volume = None              # Reachy's speaker volume 0-100, None if unknown
+        self.volume = None              # Eve's speaker volume 0-100, None if unknown
 
     def add(self, who, text):
         if not text:
@@ -45,6 +48,21 @@ class Transcript:
     def clear(self):
         with self.lock:
             self.lines.clear()
+            self.command = ''
+
+    def thinking(self, active, command=None):
+        with self.lock:
+            self.processing = active
+            if command:
+                self.command = command
+
+    def microphone(self, samples, speaking):
+        """Share only chunk levels, never audio, with the waveform."""
+        with self.lock:
+            self.speaking = speaking
+            if len(samples):
+                peak = float(max(abs(samples.min()), abs(samples.max())))
+                self.levels.append(0 if speaking else min(1., round(peak * 6, 3)))
 
     def starting(self, seconds):
         with self.lock:
@@ -59,7 +77,9 @@ class Transcript:
             starts_in = None
             if self.status == 'starting':
                 starts_in = max(0.0, self.starts_at - self.clock())
-            return {'status': self.status, 'starts_in': starts_in, 'mic': self.mic_on, 'volume': self.volume,
+            return {'status': 'thinking' if self.processing else self.status, 'starts_in': starts_in,
+                    'mic': self.mic_on, 'volume': self.volume,
+                    'command': self.command, 'speaking': self.speaking, 'levels': list(self.levels),
                     'lines': [line for line in self.lines if line['id'] > since]}
 
 

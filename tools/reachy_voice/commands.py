@@ -1,10 +1,10 @@
 """What a sentence asks for, and which YOLO label a spoken name means. Pure Python.
 
-    parse("Reachy, go to the water bottle")  -> Command('go', 'water bottle')
+    parse("Eve, go to the water bottle")  -> Command('go', 'water bottle')
     parse("what do you see?")                -> Command('list')       (with require_wake=False)
     match_label('mug', ['cup', 'bottle'])    -> 'cup'
 
-Commands that move the robot need the wake word ("Reachy" or "Eve", see WAKE_WORDS) unless it is
+Commands that move the robot need the wake word ("Eve", see WAKE_WORDS) unless it is
 turned off, so talk in the room doesn't send it anywhere. "Stop" never needs it.
 """
 import difflib
@@ -41,8 +41,9 @@ SYNONYMS = {
     'kid': 'person', 'controller': 'remote', 'tv remote': 'remote', 'wineglass': 'wine glass',
 }
 
-WAKE_WORDS = ('hey reachy', 'ok reachy', 'okay reachy', 'reachy', 'reachie', 'reach', 'richie',
-              'hey eve', 'eve', 'eva')
+WAKE_WORDS = ('hey eve', 'ok eve', 'okay eve', 'hello eve', 'hi eve', 'eve', 'eva',
+              'hey reachy', 'ok reachy', 'okay reachy', 'hello reachy', 'hi reachy', 'reachy',
+              'reachie', 'richie')
 
 FILLER = re.compile(r"\b(please|can you|could you|would you|will you|now|for me|thanks|thank you|"
                     r"right away|okay|ok|um+|uh+|so)\b")
@@ -55,10 +56,15 @@ LIST = re.compile(r'\b(what (?:do|can) you see|what(?:\'s| is| are)? (?:there|ar
                   r'the (?:field|floor|map))|what objects|which objects|list (?:(?:the|all|every|of)\s+)*'
                   r'(?:objects|things|items)|(?:tell|show) me what you see|what have you (?:seen|found)|'
                   r'anything (?:there|around)|what do you notice|look around)\b')
-WHERE = re.compile(r'\bwhere(?:\'s| is| are)\s+(?P<target>.+)$')
+WHERE = re.compile(r'\b(?:where(?:\'s| is| are)|which way is|where can i find)\s+(?P<target>.+)$')
+# Say the last reply again. For someone who can't see the field map, or missed it.
+REPEAT = re.compile(r'\b(say (?:that|it) again|repeat (?:that|it|yourself)|repeat|what did you say|'
+                    r'come again|pardon|one more time)\b')
 STATUS = re.compile(r'\b(status|how(?:\'s| is) it going|are (?:you|we) there(?: yet)?|did you '
                     r'(?:make it|get there|arrive)|what are you doing|progress)\b')
-STOP = re.compile(r'\b(stop|halt|freeze|cancel|abort|stay|never ?mind|hold on|don\'t move)\b')
+# Ways to say stop that someone who doesn't know the commands tries first (docs/demos.md).
+STOP = re.compile(r'\b(stop|halt|freeze|cancel|abort|stay|never ?mind|hold on|don\'t move|give up|'
+                  r'forget (?:it|about it)|quit|that\'s enough|enough)\b')
 HELP = re.compile(r'\b(help|what can you do|what can i say|commands?|options)\b')
 # A short answer to "Do you want to hear what I can do?". Needs no wake word, only right after.
 YES = re.compile(r'^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|yes please|go ahead)\b')
@@ -77,7 +83,7 @@ LIST_ALL = re.compile(r'\b(list (?:it )?(?:all|off|of all)|list everything|list 
 
 @dataclass(frozen=True)
 class Command:
-    kind: str                   # 'go', 'list', 'list_all', 'volume', 'where', 'status', 'stop', 'help', 'unknown', 'none'
+    kind: str
     target: str = ''            # the spoken object name, for 'go' and 'where'; for 'volume':
                                 # 'up', 'down', 'ask' or the level as digits
     text: str = ''              # the cleaned sentence
@@ -85,7 +91,7 @@ class Command:
 
 def normalise(text):
     """Lower case, no punctuation, single spaces."""
-    text = re.sub(r"[^a-z0-9' ]+", ' ', str(text).lower().replace('-', ' '))
+    text = re.sub(r"[^a-z0-9' ]+", ' ', str(text).lower().replace("’", "'").replace('-', ' '))
     return re.sub(r'\s+', ' ', text).strip()
 
 
@@ -117,10 +123,13 @@ def parse(text, require_wake=True):
     if not words:
         return Command('none' if not woke else 'help', text=words)
     # Stop first, and without the wake word: it must always work.
-    if STOP.search(words.replace('stop sign', '')):
+    if STOP.search(words.replace('stop sign', '')) or re.search(
+            r"\b(?:do not|don't|dont|never) (?:go|drive|move|head|navigate|come back)\b", words):
         return Command('stop', text=words)
     if require_wake and not woke:
         return Command('none', text=words)
+    if REPEAT.search(words):
+        return Command('repeat', text=words)
     m = VOLUME_SET.search(words)
     if m:
         return Command('volume', m.group('n') or m.group('n2'), words)
@@ -132,6 +141,20 @@ def parse(text, require_wake=True):
         return Command('volume', 'down', words)
     if VOLUME_ASK.search(words):
         return Command('volume', 'ask', words)
+    if re.fullmatch(r'(?:thank you|thanks)(?: so much| a lot)?(?: eve)?', words):
+        return Command('thanks', text=words)
+    plain = clean_target(words)
+    if plain in ('introduce yourself', 'who are you', "what's your name", 'what is your name'):
+        return Command('intro', text=words)
+    if plain in ('come back', 'go home', 'return home', 'return to the start', 'go back to the start'):
+        return Command('home', text=words)
+    if re.fullmatch(r"(?:what(?:'s| is)|which object is) (?:the )?(?:closest|nearest)(?: object)?"
+                    r"(?: to (?:you|the robot|the turtlebot))?", plain):
+        return Command('closest', text=words)
+    count = re.search(r'\bhow many (.+?)(?: (?:do you see|can you see|are there))?'
+                      r'(?: please)?$', words)
+    if count:
+        return Command('count', clean_target(count.group(1)), words)
     if HELP.search(words):
         return Command('help', text=words)
     if LIST_ALL.search(words) and not re.search(r'\blist all (?:the )?(?:objects|things|items)$', words):
@@ -145,7 +168,10 @@ def parse(text, require_wake=True):
         return Command('where', clean_target(m.group('target')), words)
     m = GO.search(words)
     if m and clean_target(m.group('target')):
-        return Command('go', clean_target(m.group('target')), words)
+        target = clean_target(m.group('target'))
+        if target.startswith(('nearest ', 'closest ')):
+            return Command('nearest', target.split(' ', 1)[1], words)
+        return Command('go', target, words)
     return Command('unknown', text=words)
 
 
@@ -248,5 +274,7 @@ def list_all_reply(objects, most=8):
 
 
 OFFER_HELP = "Sorry, I didn't catch that. Do you want to hear what I can do?"
-HELP_REPLY = ('You can say: Reachy, what do you see? Reachy, list all. Reachy, go to the bottle. '
-              'Reachy, where is the cup? Reachy, louder, or quieter. Or just: stop.')
+# Short on purpose: the six things someone who knows nothing needs (docs/demos.md, the blind
+# test). Everything else works when said but isn't read out here.
+HELP_REPLY = ('You can say: Eve, what do you see? Eve, go to the bottle. Eve, where is the bottle? '
+              'Eve, what are you doing? Or just: stop. Say help to hear this again.')

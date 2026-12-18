@@ -1,18 +1,18 @@
-"""Talk to Reachy: "Reachy, what do you see?", "Reachy, go to the bottle", "stop".
+"""Talk to Eve: "Eve, what do you see?", "Eve, go to the bottle", "stop".
 
-Runs on the laptop, outside ROS and Docker. It hears through Reachy's microphones and answers
-through Reachy's speaker (bridge.py's audio port), and acts through the field map page, like
+Runs on the laptop, outside ROS and Docker. It hears through Eve's microphones and answers
+through Eve's speaker (bridge.py's audio port), and acts through the field map page, like
 its search box and "Drive to it" button.
 
     pip install -r tools/reachy_voice/requirements.txt        # once, on the laptop
-    python tools/voice_command.py --reachy-host reachy-mini   # bridge.py running on Reachy
+    python tools/voice_command.py --reachy-host reachy-mini   # bridge.py running on Eve
     python tools/voice_command.py --text                      # type instead of talking
 
-Needs: bridge.py on Reachy (it serves the audio on port 8107 unless --audio-port 0), and the
+Needs: bridge.py on Eve (it serves the audio on port 8107 unless --audio-port 0), and the
 stack launched with field_map:=true field_map_drive:=true, the page published on this computer
 (http://127.0.0.1:8770 by default; in Docker, publish the port as in docs/handoff.md).
 
-Commands move the robot, so they need the wake word first ("Reachy, ..." or "Eve, ...");
+Commands move the robot, so they need the wake word first ("Eve, ...");
 --no-wake-word turns that off. "Stop" works without it, any time.
 
     what do you see / list the objects    -> "I see two cups, a bottle and a laptop."
@@ -23,7 +23,7 @@ Commands move the robot, so they need the wake word first ("Reachy, ..." or "Eve
 
 Press Enter (or type s and Enter) in this window to stop the robot at once, without speech.
 That, and the field map's Stop button, are the reliable stops: a spoken "stop" takes about a
-second to recognise, and is not heard while Reachy itself is talking. Keep a person by the robot.
+second to recognise, and is not heard while Eve itself is talking. Keep a person by the robot.
 """
 import _thread
 import argparse
@@ -43,7 +43,7 @@ TICK = 0.5            # s between looks at the goal's progress
 
 
 class Voice:
-    """Says things through Reachy's speaker when connected, and always prints them.
+    """Says things through Eve's speaker when connected, and always prints them.
 
     Speaking runs on its own thread, so the microphones keep being read meanwhile. A reply
     (interrupt=True) cuts off whatever is still being said; an update waits its turn.
@@ -65,7 +65,7 @@ class Voice:
     def __call__(self, text, interrupt=False):
         if not text:
             return
-        self.log(f'Reachy: {text}')
+        self.log(f'EVE: {text}')
         if self.transcript is not None:
             self.transcript.add('reachy', text)
         if self.reachy is None:
@@ -83,7 +83,7 @@ class Voice:
             self.hush()
 
     def hush(self):
-        """Stop what Reachy is saying now."""
+        """Stop what Eve is saying now."""
         if self.reachy is None:
             return
         try:
@@ -145,6 +145,24 @@ def keyboard_stop(bot, say, lines=None, log=print):
             return
 
 
+def respond(bot, say, text, transcript, lock=None):
+    """Handle one sentence (heard or typed) and say the reply. One at a time, under `lock`."""
+    reply = None
+    try:
+        if transcript is not None:
+            transcript.thinking(True)
+        if lock is None:
+            reply = bot.handle(text)
+        else:
+            with lock:
+                reply = bot.handle(text)
+        say(reply, interrupt=True)
+    finally:
+        if transcript is not None:
+            transcript.thinking(False, text if reply else None)
+    return reply
+
+
 def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcript=None, lock=None):
     lock = lock or threading.Lock()
     def heard(text):
@@ -156,12 +174,14 @@ def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcri
     muted = False
     stopped_early = False      # an early clip was a stop: its sentence is already handled
     next_tick = clock()
-    log('Listening. Say: "Reachy, what do you see?"  Enter = stop the robot, q = quit.')
+    log('Listening. Say: "Eve, what do you see?"  Enter = stop the robot, q = quit.')
     while True:
         samples, speaking = reachy.read(timeout=0.1)
         if samples is None:
-            log('Reachy closed the audio link.')
+            log('Eve closed the audio link.')
             return 1
+        if transcript is not None:
+            transcript.microphone(samples, speaking)
         if transcript is not None and not transcript.mic_on:
             if not muted:
                 log('(microphones off from the field map)')
@@ -169,7 +189,7 @@ def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcri
             seg.flush()                          # muted from the page: ignore what is heard
             stopped_early = False
         elif speaking:
-            seg.flush()                          # Reachy hearing itself
+            seg.flush()                          # Eve hearing itself
             stopped_early = False
         else:
             if muted:
@@ -181,22 +201,22 @@ def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcri
                     text = stt(u.audio)
                     if text and commands.parse(text, require_wake=False).kind == 'stop':
                         heard(text)
-                        with lock:
-                            reply = bot.handle(text)
-                        say(reply, interrupt=True)
+                        respond(bot, say, text, transcript, lock)
                         stopped_early = True
                     continue
                 if stopped_early and not u.extended:
                     stopped_early = False        # that "stop" was the whole sentence
                     continue
                 stopped_early = False
+                if transcript is not None:
+                    transcript.thinking(True)
                 text = stt(u.audio)
                 if not text:
+                    if transcript is not None:
+                        transcript.thinking(False)
                     continue
                 heard(text)
-                with lock:
-                    reply = bot.handle(text)
-                say(reply, interrupt=True)
+                respond(bot, say, text, transcript, lock)
         if clock() >= next_tick:
             next_tick = clock() + TICK
             with lock:
@@ -215,19 +235,17 @@ def text_loop(bot, say, transcript=None, lock=None):
             say(update)
 
     threading.Thread(target=ticker, daemon=True).start()
-    print('Type a command, e.g. "Reachy, what do you see?" (empty line or Ctrl-D to quit)')
+    print('Type a command, e.g. "Eve, what do you see?" (empty line or Ctrl-D to quit)')
     try:
         for line in sys.stdin:
             if not line.strip():
                 break
             if transcript is not None:
                 transcript.add('you', line.strip())
-            with lock:
-                reply = bot.handle(line)
-            say(reply, interrupt=True)
+            respond(bot, say, line.strip(), transcript, lock)
     finally:
         stop.set()
-    deadline = time.monotonic() + 10.0          # let Reachy finish the last reply
+    deadline = time.monotonic() + 10.0          # let Eve finish the last reply
     while not say.idle() and time.monotonic() < deadline:
         time.sleep(0.05)
     return 0
@@ -242,20 +260,17 @@ def typed_command(bot, say, lock, log=print):
         if transcript is not None:
             transcript.add('you', text)
         words, woke = commands.strip_wake(commands.normalise(text))
-        with lock:
-            reply = bot.handle(text if woke else 'Reachy, ' + text)
-        say(reply, interrupt=True)
-        return reply
+        return respond(bot, say, text if woke else 'Eve, ' + text, transcript, lock)
     return run
 
 
 def countdown(seconds, transcript=None, sleep=time.sleep, log=print):
-    """Warn before Reachy first talks, here and on the field map, so a recording can start."""
+    """Warn before Eve first talks, here and on the field map, so a recording can start."""
     if transcript is not None:
         transcript.starting(seconds)
     left = int(round(seconds))
     if left > 0:
-        log(f'Reachy starts talking in {left} s. Start your recording now if you want one.', flush=True)
+        log(f'Eve starts talking in {left} s. Start your recording now if you want one.', flush=True)
         for n in range(left, 0, -1):
             log(f'  {n}...', flush=True)
             sleep(1.0)
@@ -273,19 +288,22 @@ def main(argv=None):
     parser.add_argument('--model', default='base.en',
                         help="Whisper model: tiny.en (fastest), base.en (default), small.en, or a folder")
     parser.add_argument('--no-wake-word', action='store_true',
-                        help='act on every sentence, not only those starting with "Reachy"/"Eve"')
+                        help='act on every sentence, not only those starting with "Eve"')
     parser.add_argument('--text', action='store_true',
-                        help='type commands instead of speaking; replies still go to Reachy')
+                        help='type commands instead of speaking; replies still go to Eve')
     parser.add_argument('--no-reachy', action='store_true',
-                        help='with --text: do not connect to Reachy, print the replies only')
+                        help='with --text: do not connect to Eve, print the replies only')
+    parser.add_argument('--gestures', action='store_true',
+                        help="let Eve nod, shake her head, glance and wiggle her antennas as she "
+                             'answers. Off by default: it moves her head, so only with no one near it')
     parser.add_argument('--reachy-api', default=None,
-                        help="Reachy's daemon, for her speaker volume (default: http://<reachy-host>:8000; "
+                        help="Eve's daemon, for her speaker volume (default: http://<reachy-host>:8000; "
                              'through an ssh tunnel, e.g. -L 8100:localhost:8000, give http://127.0.0.1:8100)')
     parser.add_argument('--transcript-port', type=int, default=8772,
                         help="serve what was heard and said for the field map's transcript strip, "
                              'on this computer only (default 8772; 0 = off)')
     parser.add_argument('--countdown', type=float, default=5.0,
-                        help='seconds of warning before Reachy first talks, e.g. to start a '
+                        help='seconds of warning before Eve first talks, e.g. to start a '
                              'recording (default 5; 0 = none)')
     args = parser.parse_args(argv)
 
@@ -312,9 +330,11 @@ def main(argv=None):
             reachy = speech.ReachyAudio(args.reachy_host, args.audio_port)
         except OSError as err:
             print(f'Cannot reach the audio link at {args.reachy_host}:{args.audio_port} ({err}). '
-                  'Is bridge.py running on Reachy?', file=sys.stderr)
+                  'Is bridge.py running on Eve?', file=sys.stderr)
             if not args.text:
                 return 1
+    if reachy is not None and args.gestures:
+        bot.gesture = reachy.gesture            # nods and head shakes: they move Eve's head
     say = Voice(reachy, log=lambda line: print(line, flush=True), transcript=transcript)
     lock = threading.Lock()             # typed commands from the page and heard ones, one at a time
     if transcript is not None:

@@ -1,10 +1,10 @@
-"""Speech to text (faster-whisper), text to speech (the laptop's own voice), and Reachy's audio.
+"""Speech to text (faster-whisper), text to speech (the laptop's own voice), and Eve's audio.
 
     stt = Transcriber('base.en')                   # downloaded on first use, then offline
     stt('...')                                     # float32 mono 16 kHz -> text
     pcm, rate = synthesize('I see a cup.')         # 16-bit mono WAV data from the OS voice
     reachy = ReachyAudio('reachy-mini')            # the bridge's audio port (audio_link.py)
-    reachy.say(pcm, rate)                          # plays on Reachy's speaker, waits until done
+    reachy.say(pcm, rate)                          # plays on Eve's speaker, waits until done
     reachy.hush()                                  # cuts it short; say() returns at once
 
 Text to speech uses what the operating system already has: `say` on macOS, System.Speech on
@@ -30,8 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'reachy_bridge'))
 import protocol  # noqa: E402  (reachy_bridge/protocol.py: standard library only)
 
 # Words Whisper is likely to get wrong without a hint, for the names in this room.
-PROMPT = ('Reachy, Eve, what do you see, go to the bottle, the cup, the mug, the laptop, the apple, '
-          'the orange, the banana, the umbrella, the phone, the ball, the chair, the backpack, stop.')
+PROMPT = ('Eve, what do you see, go to the bottle, the cup, the mug, the laptop, the apple, '
+          'the orange, the banana, the umbrella, the phone, the ball, the chair, the backpack, stop. '
+          'Introduce yourself. How many bottles do you see? Closest, come back, never mind.')
 
 
 class SpeechError(RuntimeError):
@@ -119,7 +120,7 @@ def synthesize(text):
 
 
 class ReachyAudio:
-    """The laptop end of audio_link.py: Reachy's mics in, Reachy's speaker out."""
+    """The laptop end of audio_link.py: Eve's mics in, Eve's speaker out."""
 
     def __init__(self, host, port=protocol.AUDIO_PORT, timeout=5.0):
         self.sock = socket.create_connection((host, port), timeout=timeout)
@@ -155,7 +156,7 @@ class ReachyAudio:
             self.chunks.put((None, False))      # wakes the reader of chunks
 
     def read(self, timeout=1.0):
-        """(float32 mono samples, Reachy is speaking), or (None, False) once disconnected."""
+        """(float32 mono samples, Eve is speaking), or (None, False) once disconnected."""
         try:
             return self.chunks.get(timeout=timeout)
         except queue.Empty:
@@ -166,7 +167,7 @@ class ReachyAudio:
             self.sock.sendall(data)
 
     def say(self, pcm, rate, wait=True):
-        """Play mono 16-bit PCM on Reachy's speaker. With wait, return once it has played."""
+        """Play mono 16-bit PCM on Eve's speaker. With wait, return once it has played."""
         with self.cond:
             self.next_id += 1
             id = self.next_id
@@ -182,6 +183,9 @@ class ReachyAudio:
                 self.cond.wait(left)
             self.played.discard(id)
         return not self.closed
+
+    def gesture(self, action, angle=0.):
+        self._send(protocol.pack({'type': 'gesture', 'action': action, 'angle': angle}))
 
     def hush(self):
         self._send(protocol.pack({'type': 'hush'}))

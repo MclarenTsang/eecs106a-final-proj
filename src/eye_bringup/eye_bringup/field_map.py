@@ -475,6 +475,22 @@ class FieldMap:
             return None
         return encode_jpeg(self.image[1])
 
+    def remaining(self):
+        """Distance along the current plan from the closest projection to the actual drive goal.
+        A partial path, a path to the previous goal or an empty plan gives no estimate.
+        """
+        if (self.pose is None or self.plan is None or self.goal is None or len(self.plan) < 2
+                or math.dist(self.plan[-1], self.goal) > 0.03):
+            return None
+        start = self.plan[:-1]
+        step = np.diff(self.plan, axis=0)
+        lengths = np.linalg.norm(step, axis=1)
+        delta = np.asarray(self.pose[:2]) - start
+        t = np.clip(np.sum(delta * step, axis=1) / np.maximum(lengths ** 2, 1e-12), 0, 1)
+        offsets = np.linalg.norm(delta - t[:, None] * step, axis=1)
+        i = int(np.argmin(offsets))
+        return float(offsets[i] + (1 - t[i]) * lengths[i] + lengths[i + 1:].sum())
+
     def state(self, now):
         """What the picture shows, as plain numbers for the web page. The map entry is how a world
         point becomes a pixel: px = left + (x - x_min) * scale, py = top + (y_max - y) * scale."""
@@ -503,6 +519,7 @@ class FieldMap:
             'camera': camera,
             'camera_image': photo,
             'goal': None if self.goal is None else list(self.goal),
+            'remaining_m': self.remaining(),
             'plan_points': 0 if self.plan is None else len(self.plan),
             'objects': objects,
             'objects_age': None if self.objects_at is None else max(now - self.objects_at, 0.0),

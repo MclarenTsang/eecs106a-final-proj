@@ -242,6 +242,8 @@ class PlannerNode(Node):
     def replan(self, why):
         if self.grid is None or self.xy is None or self.goal is None:
             return
+        if why == 'path blocked' or why.startswith('controller stuck,'):
+            self.get_logger().info('eve:obstacle_replan')
         self.adopt(self.plan_from_here(), why)
 
     def try_better_route(self):

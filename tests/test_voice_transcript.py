@@ -40,10 +40,10 @@ def test_served_to_any_page_and_cleared_by_post():
     server = serve(log, 0)
     url = f'http://127.0.0.1:{server.server_address[1]}'
     try:
-        log.add('you', 'Reachy, list all')
+        log.add('you', 'Eve, list all')
         with urllib.request.urlopen(f'{url}/transcript.json?since=0') as r:
             assert r.headers['Access-Control-Allow-Origin'] == '*'
-            assert json.load(r)['lines'][0]['text'] == 'Reachy, list all'
+            assert json.load(r)['lines'][0]['text'] == 'Eve, list all'
         urllib.request.urlopen(urllib.request.Request(f'{url}/clear', method='POST')).close()
         assert log.snapshot()['lines'] == []
     finally:
@@ -103,6 +103,19 @@ def test_a_typed_command_needs_no_wake_word_and_is_spoken():
     said = []
     run = voice_command.typed_command(Bot(), lambda text, interrupt=False: said.append(text),
                                       threading.Lock(), log=lambda *a, **k: None)
-    assert run('list all') == 'heard Reachy, list all'
+    assert run('list all') == 'heard Eve, list all'
     assert run('Reachy, help') == 'heard Reachy, help'
-    assert said == ['heard Reachy, list all', 'heard Reachy, help']
+    assert said == ['heard Eve, list all', 'heard Reachy, help']
+def test_command_and_levels_survive_incremental_polls_and_clear():
+    import numpy as np
+    log = Transcript()
+    log.listening()
+    log.microphone(np.array([-.14, .02]), False)
+    log.thinking(True)
+    assert log.snapshot()['status'] == 'thinking'
+    log.thinking(False, 'Eve, find the cup')
+    log.add('you', 'unrelated chatter')
+    snap = log.snapshot(42)
+    assert snap['command'] == 'Eve, find the cup' and snap['levels'] == [.84]
+    log.clear()
+    assert not log.snapshot()['command']

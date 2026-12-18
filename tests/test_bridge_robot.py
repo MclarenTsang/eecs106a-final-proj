@@ -108,3 +108,28 @@ def test_actual_adapter_stream_survives_command_and_reconnect(bridge_module):
         assert not thread.is_alive()
     assert len(mini.calls) == 2
     assert len(errors) == 2 and all(isinstance(e, ConnectionError) for e in errors)
+
+
+@pytest.mark.parametrize('action', ['nod', 'shake', 'look', 'celebrate'])
+def test_expressions_restore_view_and_antennas(bridge_module, action):
+    mini = Mini()
+    mini.get_present_antenna_joint_positions = lambda: [.1, -.1]
+    robot = bridge_module.Robot(mini)
+    robot.expressions.play(action, 1.2)
+    assert len(mini.calls) >= 2
+    assert not np.allclose(mini.calls[0]['head'], mini.pose)
+    assert np.allclose(mini.calls[-1]['head'], mini.pose)
+    assert all('body_yaw' not in c for c in mini.calls)
+    if action == 'celebrate':
+        assert np.allclose(mini.calls[-1]['antennas'], [.1, -.1])
+        assert mini.calls[0]['antennas'][0] > mini.calls[1]['antennas'][0]
+
+
+def test_gestures_yield_to_tracker_and_ignore_bad_commands(bridge_module):
+    mini = Mini()
+    expressions = bridge_module.Robot(mini).expressions
+    expressions.request('unknown')
+    expressions.request('look', float('nan'))
+    expressions.tracking.set()
+    expressions.request('nod')
+    assert not mini.calls

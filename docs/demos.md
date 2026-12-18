@@ -8,28 +8,31 @@ Each demo says what to show and what has to be true for it to work. Before you f
 - Wake Reachy with the normal wake-up (see docs/handoff.md).
 - Get a person ready next to WALL-E.
 
-## 1. The blind test: drive WALL-E knowing nothing 🟡
+## 1. The blind test: drive WALL-E knowing nothing 🟢
 
 **The idea.** Someone sits with their back to Eve and WALL-E. They don't know Eve's commands or
 what objects are in the room. All they're told is "her name is Eve". Using only their voice,
 they have to get WALL-E to drive to something. If they can, Eve's commands are short and
 complete enough to find without being told. Every point where they get stuck is a gap to fix.
 
-**What they should be able to do, and what Eve does today:**
+**What they should be able to do, and what Eve does now:**
 
-| Step | They say | Eve today | Needed |
+| Step | They say | Eve | Status |
 |---|---|---|---|
-| Get her attention | "Eve?" / "Hello Eve" | Says nothing to the name alone. "Hello Eve" isn't understood: the name must come first | **A spoken "Yes?"** to her name alone, and accept "hello Eve" |
-| Find out what she can do | "What can you do?" / "Help" | Reads the command list | OK. Keep the list short |
-| Find out what's there | "What do you see?" | "I see two bottles and a chair." | OK |
-| Find out where something is | "Where is the chair?" / "Which way is it?" | Gives the distance only. "Which way" isn't understood | **Say the direction too:** "ahead and to your left, 1 metre" |
-| Pick one of two | "Go to the bottle" (two bottles) | Picks one on its own | **Ask "the left one or the right one?"** (in Hetvi's branch) |
-| Drive | "Go to the bottle" | "Going to the bottle." … "On my way." … "Success!" | OK |
-| Follow up | "Go to it" / "Where is that?" | Doesn't know what "it" means | **Remember the last object** for a few seconds (in Hetvi's branch) |
-| Check progress | "What are you doing?" | "I'm on my way to the bottle." | OK |
-| Hear it again | "Say that again" / "What?" | Not understood | **Repeat the last reply** |
-| Stop | "Stop" / "never mind" / "don't go" | "Stop" works without her name. "Don't go there" isn't understood | **"Don't go…" cancels** (in Hetvi's branch) |
-| Get unstuck | anything else | "Sorry, I didn't catch that. Do you want to hear what I can do?" Then "yes" reads the list | OK |
+| Get her attention | "Eve?" / "Hello Eve" / "Reachy" | "Yes?" | ✅ |
+| Find out what she can do | "What can you do?" / "Help" | The six commands below | ✅ |
+| Find out what's there | "What do you see?" | "I see two bottles and a chair." | ✅ |
+| Find out where something is | "Where is the chair?" / "Which way is it?" | "The chair is on my left, 1.4 metres from the robot." | ✅ |
+| Pick one of two | "Go to the bottle" (two bottles) | "I see two bottles. Left or right?" | ✅ (Hetvi) |
+| Drive | "Go to the bottle" | "Going to the bottle." … "On my way." … "Success!" | ✅ |
+| Follow up | "Go to it" / "Where is that?" | Remembers the last object for 12 s | ✅ (Hetvi) |
+| Check progress | "What are you doing?" | "I'm heading to the bottle." | ✅ |
+| Hear it again | "Say that again" / "What did you say?" | Repeats her last reply | ✅ |
+| Stop | "Stop" / "never mind" / "give up" / "don't go" | Stops, no name needed | ✅ ("give up" was missed in a live test on 2026-12-18) |
+| Get unstuck | anything else | "Sorry, I didn't catch that. Do you want to hear what I can do?" Then "yes" reads the list | ✅ |
+
+Still to try with a real person: write down every phrase they use that Eve doesn't understand, and
+add it here.
 
 **Eve's command set should be no more than this** (what the help reply says):
 1. What do you see?

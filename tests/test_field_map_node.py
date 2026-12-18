@@ -46,8 +46,9 @@ class FakeServer:
     made = []
     fail = False
 
-    def __init__(self, host='127.0.0.1', port=8770, on_select=None, on_drive=None, on_reset=None):
+    def __init__(self, host='127.0.0.1', port=8770, on_select=None, on_drive=None, on_reset=None, on_navigate=None):
         self.host, self.port, self.on_select, self.on_drive = host, port, on_select, on_drive
+        self.on_navigate = on_navigate
         self.on_reset = on_reset
         self.maps, self.cameras = [], []
         self.started = self.stopped = False
@@ -539,3 +540,56 @@ def test_reset_button_publishes_reset_and_the_reset_clears_the_map_and_the_clock
     assert not fm.lidar.logodds.any()
     assert fm.query == 'bottle'                            # the search stays
     assert node.now() < 1.0                                # the clock starts again
+
+
+def test_selected_instance_uses_only_stable_detections_and_stop(monkeypatch, tmp_path, server):
+    _, node = make_node(monkeypatch, tmp_path, server=server, port=8770, drive=True)
+    now = clock(node)
+    node.on_state(fake_ros.odometry(0., 0., 0.))
+    server.made[0].on_navigate('bottle', [1., 0.])
+    node.apply_requests()
+    assert node.drive_pub.last.data == '' and not node.point_pub.sent
+    node.on_goal_status(String(json.dumps({'state': 'idle', 'target': ''})))
+    near = dict(label='bottle', x=1., y=0., confidence=.6, radius=.05)
+    far = dict(near, x=1.8, confidence=.99)
+    for i in range(3):
+        now[0] += .4
+        node.on_objects(objects_msg(far, near))
+    assert len(node.point_pub.sent) == 1
+    assert node.point_pub.last.header.frame_id == 'world'
+    assert node.point_pub.last.pose.position.x == pytest.approx(.825)
+    assert node.state(node.now())['goal_status']['target'] == 'bottle'
+    node.on_drive('')
+    node.apply_requests()
+    assert node.point_pub.last.header.frame_id == 'cancel'
+    assert node.selected_goal is None
+
+
+def test_home_tracks_first_state_after_reset_and_waits_for_idle(monkeypatch, tmp_path):
+    _, node = make_node(monkeypatch, tmp_path, drive=True)
+    node.on_state(fake_ros.odometry(.25, .5, 0.))
+    node.on_state(fake_ros.odometry(.9, .5, 0.))
+    node.on_navigate('home', None)
+    node.apply_requests()
+    assert not node.point_pub.sent
+    node.on_goal_status(String(json.dumps({'state': 'idle', 'target': ''})))
+    assert node.point_pub.last.pose.position.x == .25
+    node.on_state(fake_ros.odometry(.26, .5, 0.))
+    assert node.state(node.now())['goal_status']['state'] == 'arrived'
+    node.on_reset_msg(None)
+    assert node.home is None and node.point_pub.last.header.frame_id == 'cancel'
+    node.on_state(fake_ros.odometry(.9, .4, 0.))
+    assert node.home == (.9, .4)
+
+
+def test_missing_selection_expires_and_cannot_start_later(monkeypatch, tmp_path):
+    _, node = make_node(monkeypatch, tmp_path, drive=True)
+    now = clock(node)
+    node.on_navigate('cup', [1., .5])
+    node.apply_requests()
+    node.on_goal_status(String(json.dumps({'state': 'idle', 'target': ''})))
+    for i in range(10):
+        now[0] += 1.
+        node.on_state(fake_ros.odometry(.25, .5, 0.))
+        node.on_objects(objects_msg(dict(label='cup', x=1.5, y=.5, confidence=.9)))
+    assert not node.point_pub.sent and node.selected_goal.state == 'failed'

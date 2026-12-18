@@ -132,7 +132,7 @@ def test_keyboard_stop_sends_an_empty_drive():
 
     page = Page()
     bot = Assistant(page)
-    bot.handle('Reachy, go to the cup')
+    bot.handle('Eve, go to the cup')
     voice_command.keyboard_stop(bot, voice_command.Voice(None, log=lambda *a: None),
                                 lines=['\n'], log=lambda *a: None)
     assert page.driven == ['cup', ''] and bot.target is None

@@ -97,6 +97,7 @@ class ControllerNode(Node):
         self.loc_scale = 0.0
         self.fix_stamp = 0.0
         self.fix_pending = None
+        self.fix_paused = False
         self.scan = None
         self.scan_time = None
         self.scan_stamp = 0.0
@@ -246,6 +247,12 @@ class ControllerNode(Node):
         scan_fresh = (self.scan_time is not None and now - self.scan_time < self.scan_timeout and
                       self.source_fresh(self.scan_stamp, ros_now, self.scan_timeout))
         fix_fresh = self.source_fresh(self.fix_stamp, ros_now, self.fix_timeout)
+        # Report the controller's actual decision, including a non-default fix_timeout.
+        waiting = (not fix_fresh and not self.goal_reached and not self.route_done
+                   and self.ctrl.path is not None)
+        if waiting != self.fix_paused:
+            self.fix_paused = waiting
+            self.get_logger().info('eve:fix_pause' if waiting else 'eve:fix_clear')
         if (self.goal_reached or self.route_done or self.ctrl.path is None or not pose_fresh or
                 not fix_fresh or self.loc_scale == 0.0 or (self.use_lidar and not scan_fresh)):
             self.limiter.reset()
