@@ -102,6 +102,10 @@ dd { margin: 0; }
 #vt { position: fixed; left: 16px; bottom: 16px; z-index: 5; display: flex; flex-direction: column; width: 480px; height: 210px; min-width: 340px; min-height: 150px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .10); font-size: 13px; transition: opacity .4s; }
 #vt.quiet:not(.open):not(:hover):not(:focus-within) { opacity: .35; }
 #vt.open { height: 70vh; }
+#vtDock { margin-top: 24px; min-height: 380px; }   /* the same height docked or not, so the page doesn't jump */
+#vtDock[hidden] { display: none; }
+#vt.docked { position: static; width: auto !important; max-width: none; height: 320px !important; min-height: 160px; box-shadow: none; opacity: 1 !important; }
+#vt.docked #vtGrip { display: none; }
 #vtGrip { position: absolute; top: -7px; right: -7px; width: 16px; height: 16px; cursor: nesw-resize; touch-action: none; background: var(--surface); border: 1px solid var(--ink2); border-radius: 50%; }
 #vtGrip::after { content: ""; position: absolute; inset: 4px; border-top: 1.5px solid var(--ink2); border-right: 1.5px solid var(--ink2); }
 #vtHead { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
@@ -208,6 +212,7 @@ dd { margin: 0; }
   </div>
 </div>
 
+<section id="vtDock" class="page" hidden aria-label="Voice transcript, docked"><h2>Voice transcript</h2></section>
 <div id="vt" hidden aria-label="Voice transcript">
   <div id="vtGrip" title="Drag to resize (double-click: back to the normal size)" aria-hidden="true"></div>
   <div id="vtHead">
@@ -736,6 +741,7 @@ every(200, async () => {
     toggle.setAttribute('aria-pressed', String(shown));
     toggle.textContent = 'Transcript: ' + (shown ? 'on' : 'off');
     box.hidden = !(up && shown);
+    dock.hidden = box.hidden;
     box.classList.toggle('quiet', Date.now() - lastLineAt > 10000);
   }
   function addLine(line) {
@@ -824,6 +830,23 @@ every(200, async () => {
     more.textContent = open ? 'Less' : 'More';
     list.scrollTop = list.scrollHeight;
   });
+  // Scrolled to the bottom of the page: the strip moves into its own section there, stays put
+  // and doesn't fade. Anywhere above that it floats in the corner as before.
+  const dock = document.getElementById('vtDock'), home = box.parentNode, homeNext = box.nextSibling;
+  function setDocked(docked) {
+    if (docked === box.classList.contains('docked')) return;
+    box.classList.toggle('docked', docked);
+    if (docked) {
+      box.classList.remove('open'); more.textContent = 'More';
+      dock.append(box);
+    } else {
+      home.insertBefore(box, homeNext);
+    }
+    list.scrollTop = list.scrollHeight;
+  }
+  new IntersectionObserver((entries) => {
+    for (const e of entries) setDocked(e.isIntersecting && !dock.hidden);
+  }, {threshold: 0, rootMargin: '0px 0px -40px 0px'}).observe(dock);
   // Resize from the top-right corner (the strip sits in the bottom-left). Remembered.
   const grip = document.getElementById('vtGrip');
   try {
