@@ -230,3 +230,16 @@ def test_reset_refuses_another_site_and_is_absent_without_a_callback(served):
         assert call(bare, '/reset', raw=b'')[0] == 404
     finally:
         bare.stop()
+
+
+def test_navigate_allows_home_and_instance_but_no_arbitrary_waypoint(served):
+    server, _, _ = served
+    sent = []
+    assert call(server, '/navigate', {'label': 'home'})[0] == 404
+    server.on_navigate = lambda name, xy: sent.append((name, xy))
+    assert call(server, '/navigate', {'label': 'home'})[0] == 200
+    assert call(server, '/navigate', {'label': 'cup', 'near': [1., 2.]})[0] == 200
+    for xy in (None, [1], [1, True], [float('nan'), 1], 'bad'):
+        assert call(server, '/navigate', {'label': 'cup', 'near': xy})[0] == 400
+    assert call(server, '/navigate', {'label': 'home'}, {'Origin': 'http://other.example'})[0] == 403
+    assert sent == [('home', None), ('cup', [1., 2.])]

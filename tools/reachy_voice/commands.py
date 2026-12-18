@@ -69,14 +69,14 @@ LIST_ALL = re.compile(r'\b(list (?:it )?(?:all|off|of all)|list everything|list 
 
 @dataclass(frozen=True)
 class Command:
-    kind: str                   # 'go', 'list', 'list_all', 'where', 'status', 'stop', 'help', 'unknown', 'none'
+    kind: str
     target: str = ''            # the spoken object name, for 'go' and 'where'
     text: str = ''              # the cleaned sentence
 
 
 def normalise(text):
     """Lower case, no punctuation, single spaces."""
-    text = re.sub(r"[^a-z0-9' ]+", ' ', str(text).lower().replace('-', ' '))
+    text = re.sub(r"[^a-z0-9' ]+", ' ', str(text).lower().replace("’", "'").replace('-', ' '))
     return re.sub(r'\s+', ' ', text).strip()
 
 
@@ -112,6 +112,19 @@ def parse(text, require_wake=True):
         return Command('stop', text=words)
     if require_wake and not woke:
         return Command('none', text=words)
+    if re.fullmatch(r'(?:thank you|thanks)(?: so much| a lot)?(?: eve)?', words):
+        return Command('thanks', text=words)
+    plain = clean_target(words)
+    if plain in ('introduce yourself', 'who are you', "what's your name", 'what is your name'):
+        return Command('intro', text=words)
+    if plain in ('come back', 'go home', 'return home', 'return to the start', 'go back to the start'):
+        return Command('home', text=words)
+    if re.fullmatch(r"(?:what(?:'s| is)|which object is) (?:the )?(?:closest|nearest)(?: object)?"
+                    r"(?: to (?:you|the robot|the turtlebot))?", plain):
+        return Command('closest', text=words)
+    count = re.fullmatch(r'how many (.+?)(?: (?:do you see|can you see|are there))?', plain)
+    if count:
+        return Command('count', count.group(1), words)
     if HELP.search(words):
         return Command('help', text=words)
     if LIST_ALL.search(words) and not re.search(r'\blist all (?:the )?(?:objects|things|items)$', words):
@@ -125,7 +138,10 @@ def parse(text, require_wake=True):
         return Command('where', clean_target(m.group('target')), words)
     m = GO.search(words)
     if m and clean_target(m.group('target')):
-        return Command('go', clean_target(m.group('target')), words)
+        target = clean_target(m.group('target'))
+        if target.startswith(('nearest ', 'closest ')):
+            return Command('nearest', target.split(' ', 1)[1], words)
+        return Command('go', target, words)
     return Command('unknown', text=words)
 
 
@@ -229,4 +245,6 @@ def list_all_reply(objects, most=8):
 
 OFFER_HELP = "Sorry, I didn't catch that. Do you want to hear what I can do?"
 HELP_REPLY = ('You can say: Eve, what do you see? Eve, list all. Eve, go to the bottle. '
-              'Eve, where is the cup? Or just: stop.')
+              'Eve, where is the cup? How many bottles do you see? What is closest to you? '
+              'Go to the closest bottle. Come back. What are you doing? Introduce yourself. '
+              'Say stop or never mind to cancel.')

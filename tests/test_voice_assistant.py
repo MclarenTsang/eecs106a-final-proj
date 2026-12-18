@@ -218,3 +218,65 @@ def test_lists_use_the_last_few_seconds_not_one_run():
         bot.tick()
     assert bot.handle('Eve, list all') == 'Most sure first: a bottle, 80 percent; a laptop, 60 percent.'
     assert bot.handle('Eve, what do you see?') == 'I see a bottle and a laptop.'
+
+
+class SelectionPage(Page):
+    def navigate(self, label, near=None):
+        self.driven.append((label, near))
+
+
+def test_demo_phrases_and_nearest_instance():
+    page = SelectionPage([('bottle', 3., 0.), ('bottle', .8, .3), ('bottle', 1.8, .3),
+                          ('cup', .5, 0.)])
+    bot = Assistant(page)
+    assert bot.handle('Eve, introduce yourself.') == "Hi! I'm Eve, your robotic navigation assistant."
+    assert bot.handle('Eve, how many bottles do you see?') == 'I see three bottles.'
+    assert bot.handle('Eve, how many mugs do you see?') == 'I see a cup.'
+    assert bot.handle('Eve, what’s closest to you?') == 'The cup is closest, 0.5 metres from the robot.'
+    assert bot.handle('Eve, thank you.') == "You're welcome!"
+    assert not page.driven
+    assert bot.handle('Eve, go to the closest bottle.') == 'Going to the closest bottle.'
+    assert page.driven == [('bottle', (.8, .3))]
+    page.data.update(goal_status=dict(target='bottle', state='found'), time=14., replan_at=12.)
+    assert 'around an obstacle' in bot.handle('Eve, what are you doing?')
+    assert bot.handle('Eve, never mind.').startswith('Stopping.')
+    assert page.driven[-1] == ''
+
+
+def test_home_requires_map_home_and_fresh_pose():
+    page = SelectionPage(OBJECTS)
+    bot = Assistant(page)
+    assert 'starting point' in bot.handle('Eve, come back.')
+    page.data.update(home=[1., 2.], pose_age=4.)
+    assert 'starting point' in bot.handle('Eve, come back.')
+    assert not page.driven
+    page.data.update(pose_age=.1)
+    assert 'back to the start' in bot.handle('Eve, come back.')
+    assert page.driven == [('home', None)]
+    bot.handle('Eve, bad command')
+    bot.handle('never mind')
+    assert page.driven[-1] == ''
+
+
+def test_expressions_and_suggestions():
+    page = SelectionPage([('cup', 1., 1.), ('bottle', 1., 0.)])
+    moves = []
+    bot = Assistant(page, gesture=lambda *args: moves.append(args))
+    bot.handle('Eve, thank you.')
+    bot.handle('Eve, do a dance.')
+    assert 'a cup and a bottle' in bot.handle("Eve, where's the banana?")
+    page.data.update(camera=dict(x=0., y=0., yaw=0., age=.1))
+    bot.handle('Eve, go to the cup')
+    page.data.update(goal_status=dict(target='cup', state='arrived'))
+    bot.tick()
+    bot.tick()
+    assert [m[0] for m in moves] == ['nod', 'shake', 'look', 'celebrate']
+    assert moves[2][1] == pytest.approx(.785398, abs=.001)
+
+
+def test_no_fallback_if_closest_is_unavailable():
+    page = SelectionPage(OBJECTS, robot=None)
+    bot = Assistant(page)
+    bot.handle('Eve, go to the closest cup')
+    bot.handle('Eve, go to the nearest banana')
+    assert not page.driven

@@ -53,8 +53,9 @@ def resample(samples, rate_in, rate_out):
 class AudioLink:
     """Serves one client at a time over `conn`. `media` is mini.media (or a stand-in in tests)."""
 
-    def __init__(self, media, clock=time.monotonic, log=print, speaking_tail=SPEAKING_TAIL):
+    def __init__(self, media, clock=time.monotonic, log=print, speaking_tail=SPEAKING_TAIL, gesture=None):
         self.media = media
+        self.gesture = gesture
         self.speaking_tail = float(speaking_tail)
         self.clock = clock
         self.log = log
@@ -119,6 +120,8 @@ class AudioLink:
                     if header.get('type') == 'say':
                         self.play(payload, header.get('rate', protocol.AUDIO_RATE),
                                   header.get('id', 0))
+                    elif header.get('type') == 'gesture' and self.gesture is not None:
+                        self.gesture(header.get('action'), header.get('angle', 0.))
                     elif header.get('type') == 'hush':
                         self.hush()
             except (ConnectionError, OSError, ValueError):
@@ -172,10 +175,10 @@ class AudioLink:
             self.busy_until = 0.0
 
 
-def run_server(media, port=protocol.AUDIO_PORT, log=print, speaking_tail=SPEAKING_TAIL):
+def run_server(media, port=protocol.AUDIO_PORT, log=print, speaking_tail=SPEAKING_TAIL, gesture=None):
     """Accept audio clients on `port` forever, one at a time. Meant for a daemon thread."""
     server = socket.create_server(('0.0.0.0', port))
-    link = AudioLink(media, log=log, speaking_tail=speaking_tail)
+    link = AudioLink(media, log=log, speaking_tail=speaking_tail, gesture=gesture)
     log(f'audio: waiting for the voice client on port {port}')
     while True:
         conn, addr = server.accept()

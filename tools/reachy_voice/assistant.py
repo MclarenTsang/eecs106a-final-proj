@@ -28,16 +28,37 @@ SEEN_SHARE = 0.5         # an object counts if it was in at least this share of 
 def spoken_error(err):
     """A short line to say for a field map error; the full one is printed."""
     text = str(err)
+    if text.startswith('selection unavailable'):
+        return 'Please update the field map and enable driving.'
     if text.startswith('driving is off'):
         return 'Driving is turned off on the field map.'
     return "I can't reach the field map."
 
 
+def position(obj):
+    if not isinstance(obj, dict):
+        return None
+    xy = (obj.get('x'), obj.get('y'))
+    return xy if all(isinstance(x, (int, float)) and math.isfinite(x) for x in xy) else None
+
+
+def robot_position(state):
+    if 'pose_age' in state and (state['pose_age'] is None or state['pose_age'] > 2.):
+        return None
+    return position(state.get('robot'))
+
+
+def objects_in(state, label=None):
+    return [o for o in state.get('objects') or [] if o.get('label') and position(o) is not None
+            and (label is None or str(o['label']).lower() == label)]
+
+
 class Assistant:
 
-    def __init__(self, page, require_wake=True, clock=time.monotonic, log=print):
+    def __init__(self, page, require_wake=True, clock=time.monotonic, log=print, gesture=None):
         self.page = page
         self.log = log
+        self.gesture = gesture
         self.woken_until = None
         self.offered_until = None       # when the yes/no to the help offer stops counting
         self.require_wake = require_wake
@@ -100,6 +121,22 @@ class Assistant:
         need = SEEN_SHARE * len(self.runs)
         return [o for label, (_, ones) in best.items() if seen[label] >= need for o in ones]
 
+    def express(self, action, angle=0.):
+        if self.gesture:
+            try:
+                self.gesture(action, angle)
+            except OSError as err:
+                self.log(f'gesture skipped: {err}')
+
+    def acknowledge(self, state, obj):
+        cam = state.get('camera')
+        if (position(cam) and position(obj) and cam.get('yaw') is not None
+                and cam.get('age', 0) <= 2 and math.isfinite(cam['yaw'])):
+            bearing = math.atan2(obj['y'] - cam['y'], obj['x'] - cam['x'])
+            self.express('look', math.remainder(bearing - cam['yaw'], math.tau))
+        else:
+            self.express('nod')
+
     def handle(self, text):
         """The reply to one transcribed sentence, or None when it wasn't meant for us."""
         now = self.clock()
@@ -107,7 +144,7 @@ class Assistant:
         self.woken_until = None
         offered = self.offered_until is not None and now <= self.offered_until
         self.offered_until = None
-        if offered:
+        if offered and commands.parse(text, False).kind != 'stop':
             answer = commands.normalise(text)
             if commands.YES.search(answer):
                 return commands.HELP_REPLY
@@ -126,6 +163,30 @@ class Assistant:
 
             if cmd.kind == 'stop':
                 return self.stop()
+            if cmd.kind in ('intro', 'thanks', 'help', 'list', 'list_all', 'status', 'count'):
+                self.express('nod')
+            if cmd.kind == 'intro':
+                return "Hi! I'm Eve, your robotic navigation assistant."
+            if cmd.kind == 'thanks':
+                return "You're welcome!"
+            if cmd.kind == 'count':
+                labels = self._labels({'objects': self.recent_objects()})
+                label = commands.match_label(cmd.target, labels)
+                if not label:
+                    return self.missing(None, labels)
+                return 'I see ' + commands.count_phrase(label, labels.count(label)) + '.'
+            if cmd.kind == 'closest':
+                return self.closest()
+            if cmd.kind == 'nearest':
+                return self.go(cmd.target, nearest=True)
+            if cmd.kind == 'home':
+                state = self._state()
+                if not state.get('home') or robot_position(state) is None:
+                    return "I need the starting point and the robot's current position first."
+                self.page.navigate('home')
+                self._begin('home', state)
+                self.express('nod')
+                return "I'm heading back to the start."
             if cmd.kind == 'help':
                 return commands.HELP_REPLY
             if cmd.kind == 'list':
@@ -142,52 +203,109 @@ class Assistant:
             self.log(f'field map: {err}')
             return spoken_error(err)
         # Misheard or not a command: offer the list, don't read it out every time.
+        self.express('shake')
         self.offered_until = now + OFFER_WINDOW
         return commands.OFFER_HELP
 
-    def go(self, spoken):
+    def missing(self, label, labels):
+        thing = f'{commands.article(label)} {label}' if label else 'that'
+        reply = f"I don't see {thing} right now."
+        if labels:
+            examples = [commands.count_phrase(name, labels.count(name))
+                        for name in list(dict.fromkeys(labels))[:3]]
+            reply = reply[:-1] + ', but I can see ' + commands.join_words(examples) + '.'
+        return reply
+
+    def closest(self):
+        state = self._state()
+        robot = robot_position(state)
+        if robot is None:
+            return "I don't know where the robot is yet."
+        objects = objects_in(state)
+        if not objects:
+            return "I don't see any objects right now."
+        obj = min(objects, key=lambda o: math.dist(position(o), robot))
+        self.acknowledge(state, obj)
+        return (f"The {obj['label']} is closest, "
+                f"{math.dist(position(obj), robot):.1f} metres from the robot.")
+
+    def drive_selected(self, label, state, obj):
+        self.page.navigate(label, position(obj))
+        self._begin(label, state)
+        self.acknowledge(state, obj)
+        return f'Going to the selected {label}.'
+
+    def go(self, spoken, nearest=False):
         state = self._state()
         labels = self._labels(state)
         label = commands.match_label(spoken, labels)
         if label is None:
+            self.express('shake')
+            if not spoken:
+                return 'Which object should I look for?'
             return (f"I don't know what {commands.article(spoken)} {spoken} is. "
                     'I can find things like a bottle, a cup or a laptop.')
+        choices = objects_in(state, label)
+        if nearest:
+            robot = robot_position(state)
+            if not choices:
+                return self.missing(label, labels)
+            if robot is None:
+                return "I don't know where the robot is yet."
+            obj = min(choices, key=lambda o: math.dist(position(o), robot))
+            self.drive_selected(label, state, obj)
+            return f'Going to the closest {label}.'
         self.page.drive(label)
+        self.acknowledge(state, choices[0] if len(choices) == 1 else None)
         self._begin(label, state)
         if label in labels:
             return f'Going to the {label}.'
-        return f"I don't see {commands.article(label)} {label} right now. I'll keep looking for it."
+        return self.missing(label, labels) + " I'll keep looking for it."
 
     def _begin(self, label, state):
         self.target, self.sent_at, self.last_state, self.warned = label, self.clock(), None, False
         self.near = self.paused = False
         self.replan, self.last_warning = state.get('replan_at'), None
+        self.previous_goal = state.get('goal_status')
 
     def stop(self):
+        self.woken_until = self.offered_until = None
         self.page.drive('')
         was = self.target
         self.target = None
+        if was == 'home':
+            return 'Stopping. Return cancelled.'
         return f'Stopping. I will not go to the {was}.' if was else 'Stopping.'
 
     def where(self, spoken):
         state = self._state()
         labels = self._labels(state)
         label = commands.match_label(spoken, labels)
-        if label is None or label not in labels:
-            return f"I don't see {commands.article(label) + ' ' + label if label else 'that'} right now."
-        objects = [o for o in state['objects'] if str(o.get('label', '')).lower() == label]
-        robot = state.get('robot')
+        objects = objects_in(state, label)
+        if label is None or not objects:
+            return self.missing(label, labels)
+        robot = robot_position(state)
         if robot is None:
             o = objects[0]
+            self.acknowledge(state, o)
             return f"The {label} is at x {o['x']:.1f}, y {o['y']:.1f} metres."
-        nearest = min(objects, key=lambda o: math.hypot(o['x'] - robot['x'], o['y'] - robot['y']))
-        gap = math.hypot(nearest['x'] - robot['x'], nearest['y'] - robot['y'])
+        nearest = min(objects, key=lambda o: math.dist(position(o), robot))
+        self.acknowledge(state, nearest)
+        gap = math.dist(position(nearest), robot)
         more = f' There are {len(objects)} of them; that is the nearest.' if len(objects) > 1 else ''
         return f'The {label} is {gap:.1f} metres from the robot.{more}'
 
     def status(self):
-        goal = self._state().get('goal_status')
+        state = self._state()
+        goal = state.get('goal_status')
         if goal and goal.get('target'):
+            if goal.get('state') == 'found':
+                if state.get('fix_paused'):
+                    return "I'm paused until I can see the robot again."
+                destination = 'the start' if goal['target'] == 'home' else "the " + goal['target']
+                if state.get('replan_at') is not None and state['time'] - state['replan_at'] < 6:
+                    return f"I'm navigating around an obstacle to reach {destination}."
+                return f"I'm heading to {destination}."
             return goal.get('message') or f"I'm looking for the {goal['target']}."
         if self.target:
             return f"I'm on my way to the {self.target}."
@@ -200,13 +318,22 @@ class Assistant:
         now = self.clock() if now is None else now
         page = self.remember(now)
         goal = page.get('goal_status') or {}
+        if self.target and goal and goal.get('target') != self.target and now - self.sent_at > 2.:
+            self.target = None  # The page stopped the drive or chose a different target.
         if self.target is None or goal.get('target') != self.target:
             return None
+        if goal == self.previous_goal and now - self.sent_at < 1.5:
+            return None  # The previous request, still cached on the page.
+        self.previous_goal = None
         state = goal.get('state')
         first = state != self.last_state
         self.last_state = state
+        if state == 'failed':
+            self.target = None
+            return goal['message']
         if state == 'arrived' or (state == 'found' and goal.get('message', '').startswith('Already next')):
             label, self.target = self.target, None
+            self.express('celebrate')
             return "I'm back at the start." if label == 'home' else f"I've reached the {label}."
         if state == 'searching':
             if not self.warned and now - self.sent_at > NOT_SEEN_AFTER:

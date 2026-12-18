@@ -48,7 +48,7 @@ Use these instead when it matters:
 
 ## Run it
 
-1. **Reachy:** copy the bridge over again (new files: `audio_link.py`, `audio_check.py`). The first
+1. **Reachy:** copy the bridge over again (include `gestures.py` and `audio_link.py`). The first
    time, check the audio first (see [the first run](#first-run-with-reachy)). Then start the bridge as
    usual (see [reachy_bridge/README.md](../reachy_bridge/README.md)). It prints
    `audio: waiting for the voice client on port 8107`. `--audio-port 0` turns the audio off.
@@ -93,6 +93,14 @@ doesn't send it anywhere. "Stop" never needs it.
 | Eve, status / are we there yet? | What `object_goal_node` is doing |
 | Stop / cancel / halt | Stops the robot (sends an empty drive) |
 | Eve, help | Lists these |
+| Eve, introduce yourself | "Hi! I'm Eve, your robotic navigation assistant." |
+| Eve, how many bottles do you see? | Counts recent detections of the requested class. |
+| Eve, what's closest to you? | Gives the closest detected object to the TurtleBot and the distance. |
+| Eve, go to the closest bottle | Chooses by distance even if another has higher confidence. |
+| Eve, come back | Returns to the first valid robot position since map startup or reset. |
+| Eve, what are you doing? | Reports the current search, pause, reroute or goal state. |
+| Eve, thank you | "You're welcome!" |
+| Never mind | Stops a search or drive, even after an offer of help. |
 
 Saying only "Eve" and pausing is fine. Eve silently takes the next sentence, within 6 s,
 without the wake word.
@@ -101,6 +109,21 @@ Names are matched to the 80 classes YOLO knows: "mug" means cup, "water bottle" 
 cell phone, plurals and small mishearings are fine. Something YOLO can't detect ("spaceship") is
 refused instead of sent. Something it knows but doesn't see right now is sent, and Reachy says it
 will keep looking; after 20 s it says it still can't see it.
+
+## Gestures and selected destinations
+
+Use the updated bridge, map and laptop code together. To enable physical gestures, start the
+robot-side bridge with `python bridge.py --gestures` in its usual environment with space
+around the head. Without this flag, voice requests cannot move the head. Eve nods, shakes
+her head for unknown commands, glances up to 12 degrees toward a target with a fresh camera
+pose, and bobs with an antenna wiggle on arrival. The tracker takes priority. Check tracking
+with the base stationary first. Use the audio port only on a trusted network.
+
+Home and selected-object commands use `/navigate` with the page's driving switch on. The map
+cancels the old search, waits for idle, and sends a normal planner goal. A selected object
+must appear alone within 15 cm of its selected location for three stable detections. The
+request expires after eight seconds if it cannot lock. Ordinary name searches can wait for
+a missing object to appear. Use Stop to cancel them. Reset the map at the intended start.
 
 ## Following a drive
 

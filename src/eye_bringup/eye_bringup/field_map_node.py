@@ -20,6 +20,8 @@ Subscribes   /state (Odometry)                         EKF pose: odometry correc
 Publishes    /eye/reset (Empty), once per press of the page's Reset button (only with port > 0).
              With drive:=true also /eye/goal_object (String), the object the page's Drive button
              was pressed for ('' for Stop), once per press. That moves the robot.
+             With drive enabled, /navigate can also issue a standard /goal to the saved start
+             or to the stopping point for a selected object, after the label driver is idle.
              Searching (the page's Locate button) only highlights an object and publishes nothing.
              It writes `output_dir`/map.png and an index.html that reloads it.
 
@@ -62,6 +64,7 @@ from std_msgs.msg import Empty, String
 
 from eye_bringup.field_map import VIEWER_HTML, FieldMap, encode_png, parse_objects, write
 from eye_bringup.field_map_web import MapServer
+from eye_bringup.selected_goal import SelectedGoal
 
 IMAGE_WIDTH = 320                  # px, the camera picture is kept this wide
 IMAGE_PERIOD = 0.15                # s between camera pictures that are decoded
@@ -123,7 +126,7 @@ class FieldMapNode(Node):
         self.reset_pending = False         # likewise for Reset
         self.fix_paused = False
         self.last_replan = None
-        self.pose_at = None
+        self.pose_at = self.home = self.selected_goal = None
         self.goal_status = None            # (time, dict) of the last /eye/goal_status
         self.lock = threading.Lock()       # on_select runs on the HTTP thread
         self.server = None
@@ -153,6 +156,7 @@ class FieldMapNode(Node):
         self.reset_pub = None              # made with the web page, the only thing that resets
         self.drive = param('drive', False)
         self.drive_pub = self.create_publisher(String, '/eye/goal_object', 10) if self.drive else None
+        self.point_pub = self.create_publisher(PoseStamped, '/goal', 10) if self.drive else None
         self.start_server(param('host', '127.0.0.1'), param('port', 0))
         if self.show_camera or self.server is not None:
             self.create_subscription(Image, '/image_raw', self.on_image, qos_profile_sensor_data)
@@ -165,7 +169,8 @@ class FieldMapNode(Node):
         if port <= 0:
             return
         server = MapServer(host, port, on_select=self.on_select,
-                           on_drive=self.on_drive if self.drive else None, on_reset=self.on_reset)
+                           on_drive=self.on_drive if self.drive else None, on_reset=self.on_reset,
+                           on_navigate=self.on_navigate if self.drive else None)
         try:
             server.start()
         except OSError as exc:          # the picture file still works without the page
@@ -204,6 +209,9 @@ class FieldMapNode(Node):
         self.map.on_state(seconds(msg.header.stamp), pose_of(msg))
         if self.map.pose is not previous:
             self.pose_at = self.now()
+            if self.home is None:
+                self.home = self.map.pose[:2]
+            self.advance_goal()
 
     def on_navigation_log(self, msg):
         """Listen only for explicit markers. Never infer obstacles from an ordinary plan update."""
@@ -257,7 +265,36 @@ class FieldMapNode(Node):
         self.map.on_truth(pose_of(msg))
 
     def on_objects(self, msg):
-        self.map.on_objects(self.now(), parse_objects(msg.data))
+        objects = parse_objects(msg.data)
+        self.map.on_objects(self.now(), objects)
+        self.advance_goal(objects)
+
+    def on_navigate(self, label, near):
+        self.on_drive((label, near))
+
+    def publish_point(self, xy):
+        msg = PoseStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'world' if xy is not None else 'cancel'
+        if xy is not None:
+            msg.pose.position.x, msg.pose.position.y = map(float, xy)
+        msg.pose.orientation.w = 1.0
+        self.point_pub.publish(msg)
+
+    def clear_selection(self):
+        if self.selected_goal is not None and self.selected_goal.xy is not None:
+            self.publish_point(None)
+        self.selected_goal = None
+
+    def advance_goal(self, objects=None):
+        if self.selected_goal is None:
+            return
+        with self.lock:
+            if self.drive_pending or self.reset_pending:
+                return
+        now = self.now()
+        robot = self.map.pose[:2] if self.pose_at is not None and now - self.pose_at <= 2. else None
+        self.selected_goal.advance(now, robot, self.home, objects, self.publish_point)
 
     def on_select(self, label):
         """The web page's search text. HTTP thread: store it, tick does the rest."""
@@ -276,6 +313,10 @@ class FieldMapNode(Node):
 
     def on_reset_msg(self, msg):
         """/eye/reset, from the page or anyone else: a clean run, clock back to zero."""
+        self.clear_selection()
+        self.home = None
+        with self.lock:
+            self.drive_pending = False
         self.map.reset()
         self.fix_paused = False
         self.last_replan = self.pose_at = None
@@ -294,6 +335,13 @@ class FieldMapNode(Node):
             return
         if isinstance(status, dict):
             self.goal_status = (self.now(), status)
+            if self.selected_goal is not None:
+                if status.get('state') == 'idle' and not status.get('target'):
+                    self.selected_goal.ready = True
+                    self.advance_goal()
+                elif self.selected_goal.ready and status.get('target'):
+                    # A new external named request supersedes this selection.
+                    self.clear_selection()
 
     def on_image(self, msg):
         now = self.now()
@@ -317,13 +365,23 @@ class FieldMapNode(Node):
         if label is not None:
             self.map.select(label)
         if drive is not None and self.drive_pub is not None:
+            self.clear_selection()
+            if isinstance(drive, tuple):
+                name, near = drive
+                if not reset:
+                    self.selected_goal = SelectedGoal(name, near, self.now(), self.map.robot_radius)
+                drive = ''
             self.drive_pub.publish(String(data=drive))
+        if reset:
+            self.clear_selection()
+        self.advance_goal()
         if reset and self.reset_pub is not None:
             self.reset_pub.publish(Empty())
 
     def state(self, now):
         state = self.map.state(now)
         state['drive'] = bool(self.drive)
+        state['home'] = self.home
         state['fix_paused'] = self.fix_paused
         state['replan_at'] = self.last_replan
         state['pose_age'] = None if self.pose_at is None else max(0., now - self.pose_at)
@@ -331,6 +389,8 @@ class FieldMapNode(Node):
             state['remaining_m'] = None
         last = self.goal_status
         state['goal_status'] = last[1] if last and now - last[0] <= GOAL_STATUS_STALE else None
+        if self.selected_goal is not None:
+            state['goal_status'] = self.selected_goal.status()
         return state
 
     def tick(self):

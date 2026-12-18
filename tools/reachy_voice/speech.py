@@ -31,7 +31,8 @@ import protocol  # noqa: E402  (reachy_bridge/protocol.py: standard library only
 
 # Words Whisper is likely to get wrong without a hint, for the names in this room.
 PROMPT = ('Eve, what do you see, go to the bottle, the cup, the mug, the laptop, the apple, '
-          'the orange, the banana, the umbrella, the phone, the ball, the chair, the backpack, stop.')
+          'the orange, the banana, the umbrella, the phone, the ball, the chair, the backpack, stop. '
+          'Introduce yourself. How many bottles do you see? Closest, come back, never mind.')
 
 
 class SpeechError(RuntimeError):
@@ -182,6 +183,9 @@ class ReachyAudio:
                 self.cond.wait(left)
             self.played.discard(id)
         return not self.closed
+
+    def gesture(self, action, angle=0.):
+        self._send(protocol.pack({'type': 'gesture', 'action': action, 'angle': angle}))
 
     def hush(self):
         self._send(protocol.pack({'type': 'hush'}))

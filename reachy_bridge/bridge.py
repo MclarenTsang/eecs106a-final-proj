@@ -38,6 +38,7 @@ import threading
 import audio_link
 import cv2
 import numpy as np
+from gestures import Expressions
 import pipeline
 import protocol
 from reachy_mini import ReachyMini
@@ -96,6 +97,7 @@ class Robot:
 
     def __init__(self, mini):
         self.mini = mini
+        self.expressions = Expressions(mini)
         # Capture the deployed viewing pose once, before accepting commands. Pan is
         # absolute in the base frame; pitch, roll and position stay at this baseline.
         self.baseline = np.array(mini.get_current_head_pose(), dtype=float, copy=True)
@@ -118,11 +120,15 @@ class Robot:
         c, s = math.cos(delta), math.sin(delta)
         pose = self.baseline.copy()
         pose[:3, :3] = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ self.baseline[:3, :3]
-        self.mini.goto_target(head=pose,
-                              body_yaw=pan - neck_yaw, duration=0.3)
+        self.expressions.tracking.set()
+        try:
+            with self.expressions.motion:
+                self.mini.goto_target(head=pose, body_yaw=pan - neck_yaw, duration=0.3)
+        finally:
+            self.expressions.tracking.clear()
 
 
-def start_audio(mini, port, log=print, speaking_tail=audio_link.SPEAKING_TAIL):
+def start_audio(mini, port, log=print, speaking_tail=audio_link.SPEAKING_TAIL, gesture=None):
     """Serve the mics and speaker on `port` in a daemon thread. Returns the thread, or None."""
     if not port:
         return None
@@ -130,7 +136,7 @@ def start_audio(mini, port, log=print, speaking_tail=audio_link.SPEAKING_TAIL):
     if media is None or getattr(media, 'audio', None) is None:
         log('audio: this SDK session has no audio device; voice commands are off')
         return None
-    thread = threading.Thread(target=audio_link.run_server, args=(media, port, log, speaking_tail),
+    thread = threading.Thread(target=audio_link.run_server, args=(media, port, log, speaking_tail, gesture),
                               daemon=True, name='audio')
     thread.start()
     return thread
@@ -168,6 +174,8 @@ def main():
                         help='seconds after playback that the mics still count as hearing the '
                              'speaker; raise it if the voice tool hears Reachy\'s own words '
                              f'(default: {audio_link.SPEAKING_TAIL})')
+    parser.add_argument('--gestures', action='store_true',
+                        help='allow small head and antenna movements requested over the audio link')
     args = parser.parse_args()
 
     server = socket.create_server(('0.0.0.0', protocol.PORT))
@@ -175,7 +183,8 @@ def main():
     encode = jpeg_encoder(args.quality, args.scale)
     with connect(args.reachy_ip, automatic_body_yaw=False) as mini:
         robot = Robot(mini)
-        start_audio(mini, args.audio_port, speaking_tail=args.speaking_tail)
+        start_audio(mini, args.audio_port, speaking_tail=args.speaking_tail,
+                    gesture=robot.expressions.request if args.gestures else None)
         print(f'waiting for the ROS side on port {protocol.PORT}')
         while True:
             conn, addr = server.accept()

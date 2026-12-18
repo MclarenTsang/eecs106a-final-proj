@@ -286,6 +286,8 @@ def main(argv=None):
                   'Is bridge.py running on Eve?', file=sys.stderr)
             if not args.text:
                 return 1
+    if reachy is not None:
+        bot.gesture = reachy.gesture
     say = Voice(reachy, log=lambda line: print(line, flush=True), transcript=transcript)
     try:
         if args.text:

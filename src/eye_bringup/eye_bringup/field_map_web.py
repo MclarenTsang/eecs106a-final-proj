@@ -119,8 +119,8 @@ class _Handler(BaseHTTPRequestHandler):
         owner = self.server.owner
         path = urlsplit(self.path).path
         callback = {'/select': owner.on_select, '/drive': owner.on_drive,
-                    '/reset': owner.on_reset}.get(path)
-        if path not in ('/select', '/drive', '/reset') or (path != '/select' and callback is None):
+                    '/reset': owner.on_reset, '/navigate': owner.on_navigate}.get(path)
+        if path != '/select' and callback is None:
             return self._refuse(404, 'not found')
         origin = self.headers.get('Origin')
         if origin is not None and urlsplit(origin).netloc != self.headers.get('Host'):
@@ -136,10 +136,24 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length', ''))
             if not 0 <= length <= BODY_MAX:
                 raise ValueError
-            label = json.loads(self.rfile.read(length))['label']
+            data = json.loads(self.rfile.read(length))
+            if path == '/navigate':
+                label = data['label']
+                near = data.get('near')
+                if not isinstance(label, str) or not 0 < len(label.strip()) <= LABEL_MAX:
+                    raise ValueError
+                if near is None:
+                    if label != 'home':
+                        raise ValueError
+                elif (not isinstance(near, list) or len(near) != 2 or
+                      not all(type(x) in (float, int) and math.isfinite(x) for x in near)):
+                    raise ValueError
+                callback(label.strip().lower(), near)
+                return self._send(200, b'{"ok": true}', 'application/json')
+            label = data['label']
             if not isinstance(label, str):
                 raise ValueError
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, OverflowError):
             return self._text(400, 'expected JSON {"label": "..."}')
         label = label.strip()[:LABEL_MAX]
         if callback is not None:
@@ -150,11 +164,12 @@ class _Handler(BaseHTTPRequestHandler):
 
 class MapServer:
 
-    def __init__(self, host='127.0.0.1', port=8770, on_select=None, on_drive=None, on_reset=None):
+    def __init__(self, host='127.0.0.1', port=8770, on_select=None, on_drive=None, on_reset=None, on_navigate=None):
         self.host = host
         self.port = port
         self.on_select = on_select
         self.on_drive = on_drive
+        self.on_navigate = on_navigate if on_drive else None
         self.on_reset = on_reset
         self.lock = threading.Lock()
         self.png = self.state = self.jpeg = None

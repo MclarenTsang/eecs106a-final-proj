@@ -26,6 +26,8 @@ class Dashboard:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 return json.loads(response.read() or b'null')
         except urllib.error.HTTPError as err:
+            if err.code == 404 and request.full_url.endswith('/navigate'):
+                raise DashboardError('selection unavailable: update the field map and enable driving') from err
             if err.code == 404 and request.get_method() == 'POST':
                 raise DashboardError('driving is off on the field map: launch with '
                                      'field_map_drive:=true') from err
@@ -41,3 +43,9 @@ class Dashboard:
         return self._open(urllib.request.Request(
             self.url + '/drive', data=body, method='POST',
             headers={'Content-Type': 'application/json'}))
+
+    def navigate(self, label, near=None):
+        """Older maps must reject this, never silently fall back to a different object."""
+        return self._open(urllib.request.Request(
+            self.url + '/navigate', data=json.dumps({'label': label, 'near': near}).encode(),
+            method='POST', headers={'Content-Type': 'application/json'}))
