@@ -59,7 +59,7 @@ from rcl_interfaces.msg import Log
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import Image, LaserScan
+from sensor_msgs.msg import BatteryState, Image, LaserScan
 from std_msgs.msg import Empty, String
 
 from eye_bringup.field_map import VIEWER_HTML, FieldMap, encode_png, parse_objects, write
@@ -127,6 +127,7 @@ class FieldMapNode(Node):
         self.fix_paused = False
         self.last_replan = None
         self.pose_at = self.home = self.selected_goal = None
+        self.battery = None                      # (volts, when) from the TurtleBot's /battery_state
         self.goal_status = None            # (time, dict) of the last /eye/goal_status
         self.lock = threading.Lock()       # on_select runs on the HTTP thread
         self.server = None
@@ -144,6 +145,7 @@ class FieldMapNode(Node):
         self.create_subscription(Odometry, '/state', self.on_state, 10)
         self.create_subscription(Odometry, '/odom', self.on_odom, qos_profile_sensor_data)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+        self.create_subscription(BatteryState, '/battery_state', self.on_battery, qos_profile_sensor_data)
         self.create_subscription(OccupancyGrid, '/eye/obstacle_grid', self.on_grid, 10)
         self.create_subscription(PoseWithCovarianceStamped, '/eye/robot_fix', self.on_fix, 10)
         self.create_subscription(PoseStamped, '/eye/camera_pose', self.on_camera, 10)
@@ -223,6 +225,11 @@ class FieldMapNode(Node):
 
     def on_odom(self, msg):
         self.map.on_odom(pose_of(msg))
+
+    def on_battery(self, msg):
+        volts = float(msg.voltage)
+        if math.isfinite(volts) and volts > 0:
+            self.battery = volts, self.now()
 
     def on_scan(self, msg):
         self.map.on_scan(seconds(msg.header.stamp), np.asarray(msg.ranges, dtype=float),
@@ -385,6 +392,9 @@ class FieldMapNode(Node):
         state['fix_paused'] = self.fix_paused
         state['replan_at'] = self.last_replan
         state['pose_age'] = None if self.pose_at is None else max(0., now - self.pose_at)
+        # WALL-E's battery, for Eve's low-battery warning. None if nothing came in the last 30 s.
+        state['battery'] = (None if self.battery is None or now - self.battery[1] > 30.0 else
+                            {'volts': round(self.battery[0], 2), 'age': round(now - self.battery[1], 1)})
         if self.pose_at is None or now - self.pose_at > 2.0:
             state['remaining_m'] = None
         last = self.goal_status

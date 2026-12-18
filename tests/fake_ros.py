@@ -98,6 +98,11 @@ class LaserScan(Msg):
                          scan_time=0.0, range_min=0.0, range_max=0.0, ranges=[])
 
 
+class BatteryState(Msg):
+    def __init__(self):
+        super().__init__(header=_header(), voltage=float('nan'), percentage=float('nan'))
+
+
 class TimeReference(Msg):
     def __init__(self):
         super().__init__(header=_header(), time_ref=Msg(sec=0, nanosec=0), source='')
@@ -239,7 +244,7 @@ def _modules(params):
         'std_msgs.msg': Msg(Empty=Empty, Float64=Float64, String=String),
         'sensor_msgs': types.ModuleType('sensor_msgs'),
         'sensor_msgs.msg': Msg(LaserScan=LaserScan, Image=Image, CameraInfo=CameraInfo,
-                               TimeReference=TimeReference),
+                               TimeReference=TimeReference, BatteryState=BatteryState),
         'tf2_ros': Msg(TransformBroadcaster=TransformBroadcaster),
         'cv_bridge': Msg(CvBridge=CvBridge),
     }

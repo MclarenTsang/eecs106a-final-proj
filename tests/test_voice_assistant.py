@@ -391,3 +391,29 @@ def test_blind_test_fixes_yes_direction_and_say_that_again():
     assert bot.handle('Reachy, what did you say?') == said
     page.data['camera']['age'] = 9.0                                   # stale: no side
     assert bot.handle('Eve, where is the chair') == 'The chair is 1.4 metres from the robot.'
+
+
+def test_low_battery_is_said_once_then_every_ten_minutes():
+    page, clock = Page(OBJECTS), Clock()
+    bot = Assistant(page, clock=clock)
+    page.data['battery'] = {'volts': 11.6, 'age': 0.5}
+    assert bot.tick(0.0) is None                                      # fine: nothing said
+    page.data['battery'] = {'volts': 11.17, 'age': 0.5}               # today's reading
+    said = bot.tick(1.0)
+    assert said.startswith("WALL-E's battery is low, 11.2 volts. Please charge him, about 2 hours")
+    assert bot.tick(2.0) is None and bot.tick(500.0) is None          # not again straight away
+    assert 'battery is low' in bot.tick(602.0)                        # a reminder after 10 min
+    page.data['battery'] = {'volts': 12.3, 'age': 0.5}                # charged
+    assert bot.tick(603.0) is None
+    page.data['battery'] = {'volts': 11.1, 'age': 0.5}
+    assert 'battery is low' in bot.tick(604.0)                        # low again: said at once
+
+
+def test_asking_about_the_battery():
+    page = Page(OBJECTS)
+    bot = Assistant(page)
+    assert bot.handle("Eve, how's WALL-E's battery?") == "I don't know WALL-E's battery right now."
+    page.data['battery'] = {'volts': 12.2, 'age': 0.5}
+    assert bot.handle('Eve, battery level') == "WALL-E's battery is at 12.2 volts, about 86 percent."
+    page.data['battery'] = {'volts': 11.1, 'age': 0.5}
+    assert 'Please charge him' in bot.handle('Reachy, is WALL-E charged?')

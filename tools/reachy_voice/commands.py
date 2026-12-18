@@ -57,6 +57,8 @@ LIST = re.compile(r'\b(what (?:do|can) you see|what(?:\'s| is| are)? (?:there|ar
                   r'(?:objects|things|items)|(?:tell|show) me what you see|what have you (?:seen|found)|'
                   r'anything (?:there|around)|what do you notice|look around)\b')
 WHERE = re.compile(r'\b(?:where(?:\'s| is| are)|which way is|where can i find)\s+(?P<target>.+)$')
+# WALL-E's battery: "how's the battery", "battery level", "is WALL-E charged".
+BATTERY = re.compile(r'\b(battery|batteries|charge level|is (?:wall ?e|the robot) charged|how much charge)\b')
 # Say the last reply again. For someone who can't see the field map, or missed it.
 REPEAT = re.compile(r'\b(say (?:that|it) again|repeat (?:that|it|yourself)|repeat|what did you say|'
                     r'come again|pardon|one more time)\b')
@@ -128,6 +130,8 @@ def parse(text, require_wake=True):
         return Command('stop', text=words)
     if require_wake and not woke:
         return Command('none', text=words)
+    if BATTERY.search(words):
+        return Command('battery', text=words)
     if REPEAT.search(words):
         return Command('repeat', text=words)
     m = VOLUME_SET.search(words)

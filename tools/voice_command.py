@@ -32,6 +32,8 @@ import sys
 import threading
 import time
 
+import numpy as np
+
 from reachy_voice import commands, speech
 from reachy_voice.assistant import Assistant
 from reachy_voice.dashboard import Dashboard
@@ -40,6 +42,10 @@ from reachy_voice.transcript import Transcript, serve
 from reachy_voice.volume import ReachyVolume, VolumeError
 
 TICK = 0.5            # s between looks at the goal's progress
+STALL = 5.0           # s with no audio from Eve that counts as a dropped link
+RETRY = 3.0           # s between tries to reconnect
+BARGE_EVERY = 0.8     # s of Eve talking between looks for a spoken "stop"
+BARGE_WINDOW = 1.6    # s of the latest microphone audio each look listens to
 
 
 class Voice:
@@ -59,6 +65,7 @@ class Voice:
         self.busy = False
         self.closed = False
         self.warned = False
+        self.current = ''               # the sentence being said now, so a stop in it isn't heard
         if reachy is not None:
             threading.Thread(target=self._run, daemon=True, name='voice').start()
 
@@ -122,13 +129,28 @@ class Voice:
                     continue
                 with self.cond:
                     stale = generation != self.generation
-                if not stale:
-                    self.reachy.say(*sound)
+                reachy = self.reachy
+                if not stale and reachy is not None:
+                    self.current = text
+                    try:
+                        reachy.say(*sound)
+                    finally:
+                        self.current = ''
             except OSError:
-                return
+                pass                            # the link dropped: main() reconnects; drop this one
             finally:
                 with self.cond:
                     self.busy = False
+
+
+def barge_stop(heard, saying):
+    """Is `heard` (what the mics picked up while Eve talked) a person saying stop, and not Eve
+    hearing herself? A stop word that is in the sentence she's saying now doesn't count."""
+    if not heard or commands.parse(heard, require_wake=False).kind != 'stop':
+        return False
+    heard, saying = commands.normalise(heard), commands.normalise(saying or '')
+    words = [m.group(0) for m in commands.STOP.finditer(heard)] or [heard]
+    return any(word not in saying for word in words)
 
 
 def keyboard_stop(bot, say, lines=None, log=print):
@@ -163,8 +185,14 @@ def respond(bot, say, text, transcript, lock=None):
     return reply
 
 
-def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcript=None, lock=None):
+def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcript=None, lock=None,
+                barge=True, stall=STALL, back=None):
+    """Listen until the link closes (returns 1) or no audio comes for `stall` s (returns 2).
+    back() is called once, when the first audio arrives (after a reconnect: it really works)."""
     lock = lock or threading.Lock()
+    rate = speech.protocol.AUDIO_RATE
+    talk, talk_len, since_look = [], 0, 0       # mic audio while Eve talks, for a spoken stop
+    last_audio = clock()
     def heard(text):
         log(f'heard: {text}')
         if transcript is not None:
@@ -180,6 +208,14 @@ def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcri
         if samples is None:
             log('Eve closed the audio link.')
             return 1
+        if len(samples):
+            last_audio = clock()
+            if back is not None:
+                back()
+                back = None
+        elif stall is not None and clock() - last_audio > stall:
+            log(f'No audio from Eve for {stall:.0f} s: the link has stalled.')
+            return 2
         if transcript is not None:
             transcript.microphone(samples, speaking)
         if transcript is not None and not transcript.mic_on:
@@ -191,7 +227,24 @@ def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcri
         elif speaking:
             seg.flush()                          # Eve hearing itself
             stopped_early = False
+            if barge and len(samples):
+                # Keep listening for "stop" over her own voice, so a long reply can't hide it.
+                talk.append(samples)
+                talk_len += len(samples)
+                since_look += len(samples)
+                while talk_len - len(talk[0]) >= BARGE_WINDOW * rate:
+                    talk_len -= len(talk.pop(0))
+                if since_look >= BARGE_EVERY * rate:
+                    since_look = 0
+                    text = stt(np.concatenate(talk))
+                    if barge_stop(text, getattr(say, 'current', '')):
+                        log('(heard a stop while talking)')
+                        heard(text)
+                        say.hush()
+                        respond(bot, say, text, transcript, lock)
+                        talk, talk_len = [], 0
         else:
+            talk, talk_len, since_look = [], 0, 0
             if muted:
                 log('(microphones on again)')
                 muted = False
@@ -264,6 +317,26 @@ def typed_command(bot, say, lock, log=print):
     return run
 
 
+def reconnect(connect, transcript=None, log=print, sleep=time.sleep, retry=RETRY):
+    """Try connect() every `retry` s until it works, and return what it returned. The transcript
+    says 'reconnecting' meanwhile (and until audio really arrives, see listen_loop's back);
+    typed commands and the field map keep working."""
+    if transcript is not None:
+        transcript.reconnecting()
+    tries = 0
+    while True:
+        try:
+            link = connect()
+            log('Connected to Eve again; waiting for her audio.', flush=True)
+            return link                         # still 'reconnecting' until audio comes
+        except OSError as err:
+            if tries % 10 == 0:                 # every ~30 s, not every try
+                log(f'Reconnecting to Eve ({err}); still trying every {retry:.0f} s. '
+                    'Is the audio tunnel up and bridge.py running on Eve?', flush=True)
+            tries += 1
+            sleep(retry)
+
+
 def countdown(seconds, transcript=None, sleep=time.sleep, log=print):
     """Warn before Eve first talks, here and on the field map, so a recording can start."""
     if transcript is not None:
@@ -293,6 +366,10 @@ def main(argv=None):
                         help='type commands instead of speaking; replies still go to Eve')
     parser.add_argument('--no-reachy', action='store_true',
                         help='with --text: do not connect to Eve, print the replies only')
+    parser.add_argument('--no-reconnect', action='store_true',
+                        help='quit when the audio link to Eve drops, instead of reconnecting')
+    parser.add_argument('--no-barge-in', action='store_true',
+                        help="don't listen for a spoken stop while Eve is talking")
     parser.add_argument('--gestures', action='store_true',
                         help="let Eve nod, shake her head, glance and wiggle her antennas as she "
                              'answers. Off by default: it moves her head, so only with no one near it')
@@ -357,7 +434,27 @@ def main(argv=None):
         threading.Thread(target=keyboard_stop, args=(bot, say), daemon=True,
                          name='keyboard-stop').start()
         say('Hello. I am listening.')
-        return listen_loop(reachy, stt, bot, say, transcript=transcript, lock=lock)
+        back = None
+        while True:
+            code = listen_loop(reachy, stt, bot, say, transcript=transcript, lock=lock,
+                               barge=not args.no_barge_in, back=back)
+            if args.no_reconnect:
+                return code
+            # The link dropped or stalled: keep running and get it back.
+            say.reachy = None                   # replies are printed and shown meanwhile
+            bot.gesture = None
+            reachy.close()
+            reachy = reconnect(lambda: speech.ReachyAudio(args.reachy_host, args.audio_port),
+                               transcript, log=print)
+
+            def back(link=reachy):
+                print('Audio from Eve again.', flush=True)
+                if transcript is not None:
+                    transcript.listening()
+                say.reachy = link
+                if args.gestures:
+                    bot.gesture = link.gesture
+                say("I'm back.")
     except KeyboardInterrupt:
         return 0
     finally:

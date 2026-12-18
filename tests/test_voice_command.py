@@ -206,3 +206,120 @@ def test_a_pause_after_the_name_still_gives_the_whole_command():
     voice_command.listen_loop(reachy, stt, bot, voice_command.Voice(None, log=lambda *a: None),
                               log=lambda *a: None)
     assert bot.handled == ['Reachy, what do you see?']
+
+
+@pytest.mark.parametrize('heard, saying, stop', [
+    ('Stop!', 'Going to the bottle.', True),
+    ('Eve, give up.', 'I see two bottles and a chair.', True),
+    ('Stop.', 'Stopping. I will not go to the bottle.', False),      # her own word
+    ('or just stop', 'You can say: what do you see? Or just: stop.', False),
+    ('Cancel!', 'You can say: what do you see? Or just: stop.', True),
+    ('what do you see', 'Going to the bottle.', False),
+    ('', 'Going to the bottle.', False),
+])
+def test_a_stop_heard_while_talking_must_not_be_her_own_word(heard, saying, stop):
+    assert voice_command.barge_stop(heard, saying) is stop
+
+
+class Talking(Speaker):
+    """Eve is talking the whole time (speaking=True)."""
+
+    def read(self, timeout=0.1):
+        return (self.chunks.pop(0), True) if self.chunks else (None, True)
+
+
+class Hushable:
+    def __init__(self, saying):
+        self.current, self.hushes, self.said = saying, 0, []
+
+    def hush(self):
+        self.hushes += 1
+
+    def __call__(self, text, interrupt=False):
+        self.said.append(text)
+
+
+def test_a_spoken_stop_cuts_her_off_while_she_talks():
+    bot, say = Heard(), Hushable('I see two bottles, a chair, a cup and a laptop.')
+    reachy = Talking(sentence_audio(0.2, 2.0))
+    voice_command.listen_loop(reachy, lambda audio: 'Stop!', bot, say, log=lambda *a: None)
+    assert bot.handled and bot.handled[0] == 'Stop!' and say.hushes >= 1
+    assert 'Stopping.' in say.said
+
+
+def test_her_own_stop_does_not_stop_her_and_barge_in_can_be_off():
+    bot, say = Heard(), Hushable('Stopping. I will not go to the bottle.')
+    voice_command.listen_loop(Talking(sentence_audio(0.2, 2.0)), lambda audio: 'Stopping.', bot, say,
+                              log=lambda *a: None)
+    assert bot.handled == [] and say.hushes == 0
+    say = Hushable('Going to the bottle.')
+    voice_command.listen_loop(Talking(sentence_audio(0.2, 2.0)), lambda audio: 'Stop!', bot, say,
+                              log=lambda *a: None, barge=False)
+    assert bot.handled == []
+
+
+class Silent:
+    """A link that stays open but sends nothing: a stall."""
+
+    def read(self, timeout=0.1):
+        return np.zeros(0, dtype=np.float32), False
+
+
+def test_no_audio_for_a_while_counts_as_a_stalled_link():
+    t = [0.0]
+
+    def clock():
+        t[0] += 0.5
+        return t[0]
+
+    code = voice_command.listen_loop(Silent(), lambda a: '', Bot(), lambda *a, **k: None,
+                                     log=lambda *a: None, clock=clock, stall=5.0)
+    assert code == 2 and 5.0 < t[0] < 8.0
+
+
+def test_reconnect_keeps_trying_and_says_so_on_the_page():
+    from reachy_voice.transcript import Transcript
+    log, tries, slept = Transcript(), [], []
+
+    def connect():
+        tries.append(log.snapshot()['status'])
+        if len(tries) < 3:
+            raise ConnectionRefusedError('refused')
+        return 'link'
+
+    link = voice_command.reconnect(connect, log, log=lambda *a, **k: None, sleep=slept.append)
+    assert link == 'link' and tries == ['reconnecting'] * 3 and len(slept) == 2
+    assert log.snapshot()['status'] == 'reconnecting'             # until her audio really comes
+
+
+def test_back_is_called_once_when_audio_really_arrives():
+    calls = []
+    voice_command.listen_loop(Reachy(), lambda a: '', Bot(), lambda *a, **k: None,
+                              log=lambda *a: None, back=lambda: calls.append(1))
+    assert calls == [1]
+
+
+class Dropping(Reachy):
+    """The first sentence fails like a dropped link; later ones play."""
+
+    def __init__(self):
+        super().__init__(length=0.0)
+        self.failed = False
+
+    def say(self, pcm, rate, wait=True):
+        if not self.failed:
+            self.failed = True
+            raise BrokenPipeError('link dropped')
+        return super().say(pcm, rate, wait)
+
+
+def test_eve_keeps_talking_after_the_link_drops_and_comes_back(tts):
+    reachy = Dropping()
+    say = voice_command.Voice(reachy, log=lambda *a: None)
+    say('This one is lost.')
+    assert wait_for(lambda: reachy.failed and say.idle())
+    say.reachy = None                                   # down: printed only, nothing queued
+    say('Shown in the transcript only.')
+    say.reachy = reachy                                 # back
+    say("I'm back.")
+    assert wait_for(lambda: reachy.said == [b"I'm back."])

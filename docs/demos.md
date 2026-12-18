@@ -82,11 +82,29 @@ The head-tracking video from 2026-12-11 (tag_follow_node).
 
 drive_loop.py, 8 of 8 waypoints, 46 s (2026-12-09).
 
+## 9. Obstacle avoidance by voice 🟡 (to test)
+
+Say "Eve, go to the bottle", then put a box in WALL-E's path while he drives. He should stop,
+plan around it and still reach the bottle. Eve should say she's going around an obstacle, and
+"what are you doing?" should say so too. Also try a box that's already there before he starts.
+Person next to WALL-E. Not tested yet with voice; the planner's obstacle handling worked in the
+loop runs.
+
+## 10. Giving up on a task by voice 🟡 (to test)
+
+Start a drive ("Eve, go to the chair"), then partway there say "give up", "never mind",
+"forget it" or "don't go to the chair". WALL-E should stop where he is and Eve should say she
+won't go. Then give her a new goal to show she's ready again. "Give up" didn't stop him in the
+2026-12-18 test; it's fixed in the code but not yet tried live.
+
 ## Ideas 💡
 
 - **Come back home**: "Eve, come back" drives WALL-E to where the run started (in Hetvi's branch).
 - **Closest object**: "What's closest to you?" then "go to it" (in Hetvi's branch).
 - **Eve's gestures**: a nod when she understands, a head shake when she can't find something,
   an antenna wiggle on arrival (in Hetvi's branch; she needs an off switch first).
-- **Obstacle in the way**: put a box in WALL-E's path mid-drive. Eve says she is replanning,
-  and WALL-E goes around (the announcement is in Hetvi's branch).
+
+## Reminders
+
+- Mention Davis's new battery and how it performs in the docs (write down what it lasted and
+  the voltage readings when we test with it).

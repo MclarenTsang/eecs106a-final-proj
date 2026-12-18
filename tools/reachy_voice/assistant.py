@@ -55,6 +55,28 @@ def objects_in(state, label=None):
             and (label is None or str(o['label']).lower() == label)]
 
 
+BATTERY_LOW = 11.2      # V: below this Eve says WALL-E needs charging (12.4 V is about full)
+BATTERY_OK = 11.5       # V: back above this (charged) and the warning can come again
+BATTERY_EMPTY = 11.0    # V: about where the TurtleBot gives up
+BATTERY_FULL = 12.4
+CHARGE_MINUTES = 150    # roughly, from empty to full on the TurtleBot's charger
+BATTERY_REPEAT = 600.0  # s between reminders while it stays low
+
+
+def battery_left(volts):
+    """Roughly how full, 0-1, from the voltage alone. A guide, not a gauge."""
+    return max(0.0, min(1.0, (volts - BATTERY_EMPTY) / (BATTERY_FULL - BATTERY_EMPTY)))
+
+
+def charge_time(volts):
+    """'about 2 hours' / 'about 40 minutes' to charge from `volts` to full (a rough guess)."""
+    minutes = (1.0 - battery_left(volts)) * CHARGE_MINUTES
+    if minutes >= 90:
+        hours = round(minutes / 30) / 2
+        return f"about {hours:g} hours"
+    return f"about {max(10, round(minutes / 10) * 10)} minutes"
+
+
 SIDE_ANGLE = 0.15       # rad either side of where Eve looks that still counts as "in front of me"
 
 
@@ -86,6 +108,7 @@ class Assistant:
         self.woken_until = None
         self.offered_until = None       # when the yes/no to the help offer stops counting
         self.last_reply = None          # for "say that again"
+        self.battery_warned_at = None   # when the low-battery warning was last said
         self.require_wake = require_wake
         self.clock = clock
         self.target = None              # label being driven to
@@ -235,6 +258,8 @@ class Assistant:
                 return commands.list_reply(self._labels({'objects': self.recent_objects()}))
             if cmd.kind == 'list_all':
                 return commands.list_all_reply(self.recent_objects())
+            if cmd.kind == 'battery':
+                return self.battery()
             if cmd.kind == 'volume':
                 return self.set_volume(cmd.target)
             if cmd.kind == 'status':
@@ -408,10 +433,39 @@ class Assistant:
 
     # updates while driving ---------------------------------------------------------------------
 
+    def battery_warning(self, page, now):
+        """Say once (and every BATTERY_REPEAT s after) that WALL-E's battery is low."""
+        battery = page.get('battery') or {}
+        volts = battery.get('volts')
+        if not isinstance(volts, (int, float)):
+            return None
+        if volts >= BATTERY_OK:
+            self.battery_warned_at = None
+            return None
+        if volts >= BATTERY_LOW:
+            return None
+        if self.battery_warned_at is not None and now - self.battery_warned_at < BATTERY_REPEAT:
+            return None
+        self.battery_warned_at = now
+        return (f"WALL-E's battery is low, {volts:.1f} volts. "
+                f"Please charge him, {charge_time(volts)} until it's full.")
+
+    def battery(self):
+        volts = (self._state().get('battery') or {}).get('volts')
+        if not isinstance(volts, (int, float)):
+            return "I don't know WALL-E's battery right now."
+        reply = f"WALL-E's battery is at {volts:.1f} volts, about {round(battery_left(volts) * 100)} percent."
+        if volts < BATTERY_LOW:
+            reply += f' Please charge him, {charge_time(volts)} until it\'s full.'
+        return reply
+
     def tick(self, now=None):
         """A spoken update if the goal's state changed since the last tick, else None."""
         now = self.clock() if now is None else now
         page = self.remember(now)
+        warning = self.battery_warning(page, now)
+        if warning:
+            return warning
         goal = page.get('goal_status') or {}
         if self.target and goal and goal.get('target') != self.target and now - self.sent_at > 2.:
             self.target = None  # The page stopped the drive or chose a different target.

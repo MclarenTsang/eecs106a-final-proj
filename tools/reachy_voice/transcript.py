@@ -33,7 +33,7 @@ class Transcript:
         self.processing = self.speaking = False
         self.levels = collections.deque(maxlen=14)
         self.clock = clock
-        self.status = 'off'             # 'starting', 'listening' or 'off'
+        self.status = 'off'             # 'starting', 'listening', 'reconnecting' or 'off'
         self.starts_at = None           # clock time Eve starts talking, while 'starting'
         self.mic_on = True              # False while the page has muted the microphones
         self.volume = None              # Eve's speaker volume 0-100, None if unknown
@@ -67,6 +67,10 @@ class Transcript:
     def starting(self, seconds):
         with self.lock:
             self.status, self.starts_at = 'starting', self.clock() + seconds
+
+    def reconnecting(self):
+        with self.lock:
+            self.status, self.starts_at = 'reconnecting', None
 
     def listening(self):
         with self.lock:

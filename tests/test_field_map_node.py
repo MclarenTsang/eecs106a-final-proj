@@ -127,7 +127,7 @@ def test_it_writes_the_page_on_start_and_the_picture_on_the_timer(monkeypatch, t
 
 def test_every_input_reaches_the_map(monkeypatch, tmp_path):
     _, node = make_node(monkeypatch, tmp_path, show_camera=True)
-    assert set(node.subs) == {'/state', '/odom', '/scan', '/eye/obstacle_grid', '/eye/robot_fix',
+    assert set(node.subs) == {'/state', '/odom', '/scan', '/battery_state', '/eye/obstacle_grid', '/eye/robot_fix',
                               '/eye/camera_pose', '/plan', '/goal', '/sim/ground_truth',
                               '/eye/objects', '/eye/goal_status', '/eye/reset',
                               '/image_raw'}
@@ -163,7 +163,7 @@ def test_every_input_reaches_the_map(monkeypatch, tmp_path):
 def test_the_camera_picture_is_only_subscribed_to_when_asked_for(monkeypatch, tmp_path):
     _, node = make_node(monkeypatch, tmp_path)
     assert '/image_raw' not in node.subs                       # no 720p frame is ever decoded
-    assert len(node.subs) == 12
+    assert len(node.subs) == 13                                # 12 + /battery_state
     _, node = make_node(monkeypatch, tmp_path, show_camera=True)
     assert '/image_raw' in node.subs
 
@@ -593,3 +593,16 @@ def test_missing_selection_expires_and_cannot_start_later(monkeypatch, tmp_path)
         node.on_state(fake_ros.odometry(.25, .5, 0.))
         node.on_objects(objects_msg(dict(label='cup', x=1.5, y=.5, confidence=.9)))
     assert not node.point_pub.sent and node.selected_goal.state == 'failed'
+
+
+def test_the_battery_goes_on_the_page_and_goes_stale(monkeypatch, tmp_path):
+    mod, node = make_node(monkeypatch, tmp_path)
+    assert node.state(node.now())['battery'] is None
+    msg = fake_ros.BatteryState()
+    msg.voltage = 11.17
+    node.on_battery(msg)
+    assert node.state(node.now())['battery']['volts'] == 11.17
+    assert node.state(node.now() + 31.0)['battery'] is None             # nothing new for 30 s
+    msg.voltage = float('nan')
+    node.on_battery(msg)                                                # a bad reading is ignored
+    assert node.state(node.now())['battery']['volts'] == 11.17
