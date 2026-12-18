@@ -108,7 +108,8 @@ def parse(text, require_wake=True):
     if not words:
         return Command('none' if not woke else 'help', text=words)
     # Stop first, and without the wake word: it must always work.
-    if STOP.search(words.replace('stop sign', '')):
+    if STOP.search(words.replace('stop sign', '')) or re.search(
+            r"\b(?:do not|don't|dont|never) (?:go|drive|move|head|navigate|come back)\b", words):
         return Command('stop', text=words)
     if require_wake and not woke:
         return Command('none', text=words)
@@ -122,9 +123,10 @@ def parse(text, require_wake=True):
     if re.fullmatch(r"(?:what(?:'s| is)|which object is) (?:the )?(?:closest|nearest)(?: object)?"
                     r"(?: to (?:you|the robot|the turtlebot))?", plain):
         return Command('closest', text=words)
-    count = re.fullmatch(r'how many (.+?)(?: (?:do you see|can you see|are there))?', plain)
+    count = re.search(r'\bhow many (.+?)(?: (?:do you see|can you see|are there))?'
+                      r'(?: please)?$', words)
     if count:
-        return Command('count', count.group(1), words)
+        return Command('count', clean_target(count.group(1)), words)
     if HELP.search(words):
         return Command('help', text=words)
     if LIST_ALL.search(words) and not re.search(r'\blist all (?:the )?(?:objects|things|items)$', words):

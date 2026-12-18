@@ -103,3 +103,15 @@ def test_eve_wake_word_and_spoken_help():
     assert parse('Reachy, go to the bottle').kind == 'none'
     assert 'Eve, ' in commands.HELP_REPLY
     assert 'Reachy' not in commands.HELP_REPLY
+
+
+@pytest.mark.parametrize('question', ['How many bottles do you see?', 'How many bottles can you see?',
+                                      'How many bottles are there?', 'How many bottles?'])
+def test_count_questions(question):
+    cmd = parse('Eve, ' + question)
+    assert (cmd.kind, cmd.target) == ('count', 'bottles')
+
+
+@pytest.mark.parametrize('words', ["don't go to the bottle", 'do not drive to the cup', 'never mind'])
+def test_negative_instructions_cancel_instead_of_moving(words):
+    assert parse('Eve, ' + words).kind == 'stop'
