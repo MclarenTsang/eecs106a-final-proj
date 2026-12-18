@@ -36,6 +36,7 @@ from reachy_voice import commands, speech
 from reachy_voice.assistant import Assistant
 from reachy_voice.dashboard import Dashboard
 from reachy_voice.listener import Segmenter
+from reachy_voice.transcript import Transcript, serve
 
 TICK = 0.5            # s between looks at the goal's progress
 
@@ -47,9 +48,10 @@ class Voice:
     (interrupt=True) cuts off whatever is still being said; an update waits its turn.
     """
 
-    def __init__(self, reachy=None, log=print):
+    def __init__(self, reachy=None, log=print, transcript=None):
         self.reachy = reachy
         self.log = log
+        self.transcript = transcript
         self.cond = threading.Condition()
         self.queue = []
         self.generation = 0             # bumped by every interrupt; older sentences are dropped
@@ -63,6 +65,8 @@ class Voice:
         if not text:
             return
         self.log(f'Reachy: {text}')
+        if self.transcript is not None:
+            self.transcript.add('reachy', text)
         if self.reachy is None:
             return
         with self.cond:
@@ -140,7 +144,12 @@ def keyboard_stop(bot, say, lines=None, log=print):
             return
 
 
-def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic):
+def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcript=None):
+    def heard(text):
+        log(f'heard: {text}')
+        if transcript is not None:
+            transcript.add('you', text)
+
     seg = Segmenter(rate=speech.protocol.AUDIO_RATE)
     stopped_early = False      # an early clip was a stop: its sentence is already handled
     next_tick = clock()
@@ -159,7 +168,7 @@ def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic):
                     # A short start of a sentence: act on it only if it is already a stop.
                     text = stt(u.audio)
                     if text and commands.parse(text, require_wake=False).kind == 'stop':
-                        log(f'heard: {text}')
+                        heard(text)
                         say(bot.handle(text), interrupt=True)
                         stopped_early = True
                     continue
@@ -170,14 +179,14 @@ def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic):
                 text = stt(u.audio)
                 if not text:
                     continue
-                log(f'heard: {text}')
+                heard(text)
                 say(bot.handle(text), interrupt=True)
         if clock() >= next_tick:
             next_tick = clock() + TICK
             say(bot.tick())
 
 
-def text_loop(bot, say):
+def text_loop(bot, say, transcript=None):
     stop = threading.Event()
 
     def ticker():
@@ -190,6 +199,8 @@ def text_loop(bot, say):
         for line in sys.stdin:
             if not line.strip():
                 break
+            if transcript is not None:
+                transcript.add('you', line.strip())
             say(bot.handle(line), interrupt=True)
     finally:
         stop.set()
@@ -197,6 +208,20 @@ def text_loop(bot, say):
     while not say.idle() and time.monotonic() < deadline:
         time.sleep(0.05)
     return 0
+
+
+def countdown(seconds, transcript=None, sleep=time.sleep, log=print):
+    """Warn before Reachy first talks, here and on the field map, so a recording can start."""
+    if transcript is not None:
+        transcript.starting(seconds)
+    left = int(round(seconds))
+    if left > 0:
+        log(f'Reachy starts talking in {left} s. Start your recording now if you want one.', flush=True)
+        for n in range(left, 0, -1):
+            log(f'  {n}...', flush=True)
+            sleep(1.0)
+    if transcript is not None:
+        transcript.listening()
 
 
 def main(argv=None):
@@ -214,8 +239,24 @@ def main(argv=None):
                         help='type commands instead of speaking; replies still go to Reachy')
     parser.add_argument('--no-reachy', action='store_true',
                         help='with --text: do not connect to Reachy, print the replies only')
+    parser.add_argument('--transcript-port', type=int, default=8772,
+                        help="serve what was heard and said for the field map's transcript strip, "
+                             'on this computer only (default 8772; 0 = off)')
+    parser.add_argument('--countdown', type=float, default=5.0,
+                        help='seconds of warning before Reachy first talks, e.g. to start a '
+                             'recording (default 5; 0 = none)')
     args = parser.parse_args(argv)
 
+    transcript = None
+    if args.transcript_port:
+        transcript = Transcript()
+        try:
+            serve(transcript, args.transcript_port)
+            print(f'Transcript for the field map: http://127.0.0.1:{args.transcript_port}/transcript.json',
+                  flush=True)
+        except OSError as err:
+            print(f'No transcript: port {args.transcript_port} is busy ({err}).', file=sys.stderr)
+            transcript = None
     bot = Assistant(Dashboard(args.dashboard), require_wake=not args.no_wake_word,
                     log=lambda line: print(f'  ({line})', flush=True))
     reachy = None
@@ -227,15 +268,18 @@ def main(argv=None):
                   'Is bridge.py running on Reachy?', file=sys.stderr)
             if not args.text:
                 return 1
-    say = Voice(reachy, log=lambda line: print(line, flush=True))
+    say = Voice(reachy, log=lambda line: print(line, flush=True), transcript=transcript)
     try:
         if args.text:
-            return text_loop(bot, say)
-        stt = speech.Transcriber(args.model)
+            if transcript is not None:
+                transcript.listening()
+            return text_loop(bot, say, transcript)
+        stt = speech.Transcriber(args.model)    # slow to load: count down after it
+        countdown(args.countdown, transcript)
         threading.Thread(target=keyboard_stop, args=(bot, say), daemon=True,
                          name='keyboard-stop').start()
         say('Hello. I am listening.')
-        return listen_loop(reachy, stt, bot, say)
+        return listen_loop(reachy, stt, bot, say, transcript=transcript)
     except KeyboardInterrupt:
         return 0
     finally:

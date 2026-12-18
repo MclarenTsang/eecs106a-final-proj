@@ -74,3 +74,25 @@ def test_list_reply_counts_and_orders():
 def test_every_coco_class_matches_itself():
     for name in commands.COCO:
         assert match_label(name) == name, name
+
+
+@pytest.mark.parametrize('text', ['Reachy, list all', 'Reachy, list off', 'Reachy list everything',
+                                  'Reachy, how sure are you?', 'Reachy, list all by confidence'])
+def test_list_all_by_confidence(text):
+    assert parse(text).kind == 'list_all'
+
+
+def test_what_do_you_see_and_list_all_objects_keep_the_grouped_list():
+    assert parse('Reachy, what do you see?').kind == 'list'
+    assert parse('Reachy, list all objects').kind == 'list'
+
+
+def test_list_all_reply_goes_from_most_to_least_sure():
+    objects = [{'label': 'couch', 'confidence': 0.74}, {'label': 'bottle', 'confidence': 0.861},
+               {'label': 'apple', 'confidence': 0.5}, {'label': 'cup', 'confidence': None}]
+    assert commands.list_all_reply(objects) == (
+        'Most sure first: a bottle, 86 percent; a couch, 74 percent; an apple, 50 percent.')
+    assert commands.list_all_reply([{'label': 'cup', 'confidence': 0.9}]) == 'I see a cup, 90 percent.'
+    assert commands.list_all_reply([]) == "I don't see any objects right now."
+    many = [{'label': 'cup', 'confidence': 0.9 - i / 100} for i in range(10)]
+    assert commands.list_all_reply(many).endswith('And 2 more.')

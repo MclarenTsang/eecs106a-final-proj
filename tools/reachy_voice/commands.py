@@ -59,12 +59,18 @@ WHERE = re.compile(r'\bwhere(?:\'s| is| are)\s+(?P<target>.+)$')
 STATUS = re.compile(r'\b(status|how(?:\'s| is) it going|are (?:you|we) there(?: yet)?|did you '
                     r'(?:make it|get there|arrive)|what are you doing|progress)\b')
 STOP = re.compile(r'\b(stop|halt|freeze|cancel|abort|stay|never ?mind|hold on|don\'t move)\b')
-HELP = re.compile(r'\b(help|what can you do|what can i say|commands)\b')
+HELP = re.compile(r'\b(help|what can you do|what can i say|commands?|options)\b')
+# A short answer to "Do you want to hear what I can do?". Needs no wake word, only right after.
+YES = re.compile(r'^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|yes please|go ahead)\b')
+NO = re.compile(r'^(?:no|nope|nah|no thanks|never mind)\b')
+# Every object with how sure YOLO is, most sure first. Checked before LIST.
+LIST_ALL = re.compile(r'\b(list (?:it )?(?:all|off|of all)|list everything|list (?:(?:the|all|every)\s+)*(?:objects|things|'
+                      r'items) (?:by|with) confidence|how (?:sure|confident) are you|confidence)\b')
 
 
 @dataclass(frozen=True)
 class Command:
-    kind: str                   # 'go', 'list', 'where', 'status', 'stop', 'help', 'unknown', 'none'
+    kind: str                   # 'go', 'list', 'list_all', 'where', 'status', 'stop', 'help', 'unknown', 'none'
     target: str = ''            # the spoken object name, for 'go' and 'where'
     text: str = ''              # the cleaned sentence
 
@@ -109,6 +115,8 @@ def parse(text, require_wake=True):
         return Command('none', text=words)
     if HELP.search(words):
         return Command('help', text=words)
+    if LIST_ALL.search(words) and not re.search(r'\blist all (?:the )?(?:objects|things|items)$', words):
+        return Command('list_all', text=words)
     if LIST.search(words):
         return Command('list', text=words)
     if STATUS.search(words):
@@ -199,5 +207,27 @@ def list_reply(labels):
     return 'I see ' + join_words(count_phrase(k, counts[k]) for k in ordered) + '.'
 
 
-HELP_REPLY = ('You can say: Reachy, what do you see? Reachy, go to the bottle. '
+def list_all_reply(objects, most=8):
+    """'Most sure first: a bottle, 86 percent; a couch, 74 percent.' Every object on the map,
+    one by one, from YOLO's highest confidence to its lowest. At most `most` of them."""
+    found = []
+    for o in objects:
+        label = str(o.get('label', '')).lower()
+        try:
+            confidence = float(o.get('confidence'))
+        except (TypeError, ValueError):
+            continue
+        if label and confidence == confidence:
+            found.append((confidence, label))
+    if not found:
+        return "I don't see any objects right now."
+    found.sort(key=lambda c: (-c[0], c[1]))
+    said = [f'{article(label)} {label}, {round(100 * c)} percent' for c, label in found[:most]]
+    more = f' And {len(found) - most} more.' if len(found) > most else ''
+    first = 'Most sure first: ' if len(found) > 1 else 'I see '
+    return first + '; '.join(said) + '.' + more
+
+
+OFFER_HELP = "Sorry, I didn't catch that. Do you want to hear what I can do?"
+HELP_REPLY = ('You can say: Reachy, what do you see? Reachy, list all. Reachy, go to the bottle. '
               'Reachy, where is the cup? Or just: stop.')

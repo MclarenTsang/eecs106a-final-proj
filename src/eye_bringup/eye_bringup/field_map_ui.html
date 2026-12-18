@@ -72,6 +72,24 @@ dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 
 dt { color: var(--ink2); }
 dd { margin: 0; }
 
+/* Voice transcript (tools/voice_command.py). Shown only while the voice tool runs. */
+#vtToggle { margin-left: auto; padding: 2px 10px; font-size: 12px; }
+#vtToggle[aria-pressed="false"] { color: var(--ink2); border-color: var(--ink2); }
+#vt { position: fixed; left: 16px; bottom: 16px; z-index: 5; width: min(440px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .10); font-size: 13px; transition: opacity .4s; }
+#vt.quiet:not(.open):not(:hover) { opacity: .35; }
+#vtHead { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+#vtHead b { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink2); }
+#vtHead .sp { flex: 1; }
+#vtHead button { padding: 1px 8px; font-size: 12px; border-color: var(--line); }
+#vtStart { padding: 8px 10px; font-weight: 600; background: #fff4d6; border-bottom: 1px solid var(--line); }
+#vtLines { margin: 0; padding: 6px 10px; list-style: none; max-height: 4.6em; overflow: hidden; transition: max-height .25s; }
+#vt.open #vtLines { max-height: 50vh; overflow-y: auto; }
+#vtLines li { padding: 1px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#vt.open #vtLines li { white-space: normal; }
+#vtLines li .who { display: inline-block; min-width: 4.2em; color: var(--ink2); }
+#vtLines li.reachy .txt { font-weight: 600; }
+#vtLines li.old { opacity: .55; }
+
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -82,6 +100,7 @@ dd { margin: 0; }
     <span id="live" class="status stale"><span class="dot" aria-hidden="true"></span><span id="liveText" role="status">Stale</span></span>
     <span id="liveDetail" class="muted"></span>
     <span id="sim" class="badge" hidden>simulated detections</span>
+    <button type="button" id="vtToggle" aria-pressed="true" hidden title="Show or hide what Reachy heard and said">Transcript: on</button>
   </header>
 
   <div class="grid">
@@ -145,6 +164,15 @@ dd { margin: 0; }
   </div>
 </div>
 
+<div id="vt" hidden aria-label="Voice transcript">
+  <div id="vtHead">
+    <b>Voice</b><span id="vtState" class="muted"></span><span class="sp"></span>
+    <button type="button" id="vtMore" title="Show the whole transcript">More</button>
+    <button type="button" id="vtFresh" title="Clear the transcript and start fresh">Start fresh</button>
+  </div>
+  <div id="vtStart" role="status" hidden></div>
+  <ul id="vtLines" aria-live="polite"></ul>
+</div>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -578,6 +606,83 @@ every(200, async () => {
   catch (e) { cameraOk = false; throw e; }
   finally { if (state) renderCamera(); }
 });
+
+// ---- voice transcript ----------------------------------------------------------------------
+// Asks tools/voice_command.py (on this computer, port 8772; ?transcript=<url> to change) once a
+// second. Nothing shows while it isn't running. Shown or hidden is remembered in this browser.
+(function () {
+  const base = new URLSearchParams(location.search).get('transcript') || `http://${location.hostname || '127.0.0.1'}:8772`;
+  const box = document.getElementById('vt'), list = document.getElementById('vtLines');
+  const toggle = document.getElementById('vtToggle'), more = document.getElementById('vtMore');
+  const start = document.getElementById('vtStart'), state = document.getElementById('vtState');
+  let shown = localStorage.getItem('vtShown') !== 'no', last = 0, lastLineAt = 0, up = false;
+
+  function paint() {
+    toggle.hidden = !up;
+    toggle.setAttribute('aria-pressed', String(shown));
+    toggle.textContent = 'Transcript: ' + (shown ? 'on' : 'off');
+    box.hidden = !(up && shown);
+    box.classList.toggle('quiet', Date.now() - lastLineAt > 10000);
+    const items = list.children, open = box.classList.contains('open');
+    for (let i = 0; i < items.length; i++) items[i].classList.toggle('old', !open && i < items.length - 1);
+    if (!open) list.scrollTop = list.scrollHeight;
+  }
+  function addLine(line) {
+    const li = document.createElement('li');
+    li.className = line.who;
+    const who = document.createElement('span'), txt = document.createElement('span');
+    who.className = 'who'; txt.className = 'txt';
+    who.textContent = line.who === 'you' ? 'You' : 'Reachy';
+    txt.textContent = line.text;
+    li.title = new Date(line.t * 1000).toLocaleTimeString();
+    li.append(who, txt);
+    list.append(li);
+    if (!box.classList.contains('open')) while (list.children.length > 3) list.firstChild.remove();
+  }
+  async function fetchAll(since) {
+    const r = await fetch(`${base}/transcript.json?since=${since}`, {cache: 'no-store'});
+    return r.json();
+  }
+  async function poll() {
+    try {
+      const d = await fetchAll(last);
+      if (!up) { up = true; last = 0; list.replaceChildren(); return poll(); }
+      for (const line of d.lines) { addLine(line); last = line.id; lastLineAt = Date.now(); }
+      start.hidden = d.status !== 'starting';
+      if (d.status === 'starting') {
+        start.textContent = `Reachy starts talking in ${Math.ceil(d.starts_in)} s — start your recording now.`;
+        lastLineAt = Date.now();
+      }
+      state.textContent = d.status === 'listening' ? '· listening' : d.status === 'starting' ? '· starting' : '';
+    } catch (e) {
+      up = false;
+    }
+    paint();
+    setTimeout(poll, up ? 1000 : 3000);
+  }
+  async function reload() {             // the whole history (More) or the last three
+    try {
+      const d = await fetchAll(0);
+      list.replaceChildren();
+      for (const line of d.lines) addLine(line);
+      last = d.lines.length ? d.lines[d.lines.length - 1].id : last;
+    } catch (e) { /* the poll will notice */ }
+    paint();
+  }
+  toggle.addEventListener('click', () => { shown = !shown; localStorage.setItem('vtShown', shown ? 'yes' : 'no'); paint(); });
+  more.addEventListener('click', () => {
+    const open = box.classList.toggle('open');
+    more.textContent = open ? 'Less' : 'More';
+    reload();
+  });
+  document.getElementById('vtFresh').addEventListener('click', async () => {
+    try { await fetch(`${base}/clear`, {method: 'POST'}); } catch (e) { /* not running */ }
+    list.replaceChildren();
+    lastLineAt = 0;
+    paint();
+  });
+  poll();
+})();
 </script>
 </body>
 </html>

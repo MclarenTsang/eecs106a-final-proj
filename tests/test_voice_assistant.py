@@ -102,7 +102,21 @@ def test_status_and_help():
     page.data['goal_status'] = {'target': 'cup', 'state': 'searching', 'message': 'Looking for cup.'}
     assert bot.handle('Reachy, how is it going') == 'Looking for cup.'
     assert 'You can say' in bot.handle('Reachy, help')
-    assert "didn't get that" in bot.handle('Reachy, do a dance')
+    assert bot.handle('Reachy, do a dance') == "Sorry, I didn't catch that. Do you want to hear what I can do?"
+    assert 'You can say' in bot.handle('Reachy, give me all the commands')
+
+
+def test_a_misheard_command_offers_help_and_yes_reads_it():
+    clock = Clock()
+    bot = Assistant(Page(OBJECTS), clock=clock)
+    assert 'Do you want to hear' in bot.handle('Reachy, do a dance')
+    assert 'You can say' in bot.handle('Yes.')                       # no wake word needed now
+    assert bot.handle('Yes.') is None                                # but only once
+    bot.handle('Reachy, blah')
+    assert bot.handle('No thanks') == 'Okay.'
+    bot.handle('Reachy, blah')
+    clock.t = 20.0
+    assert bot.handle('yes') is None                                 # too late: ignored
 
 
 class Broken:
@@ -189,3 +203,18 @@ def test_dashboard_client_and_text_mode(fake_page, monkeypatch, capsys):
 def test_dashboard_errors_are_explained():
     with pytest.raises(DashboardError, match='cannot reach'):
         Dashboard('http://127.0.0.1:9', timeout=0.5).state()
+
+
+def test_lists_use_the_last_few_seconds_not_one_run():
+    """A laptop missing from one YOLO run is still listed; one seen once in five runs is not."""
+    page, clock = Page(), Clock()
+    bot = Assistant(page, clock=clock)
+    runs = [[('bottle', 0.8), ('laptop', 0.6)], [('bottle', 0.7)], [('bottle', 0.75), ('laptop', 0.55)],
+            [('bottle', 0.7), ('laptop', 0.5), ('chair', 0.46)], [('bottle', 0.66)]]
+    for t, run in enumerate(runs):
+        clock.t = float(t)
+        page.data = {'time': clock.t, 'objects_age': 0.0, 'goal_status': None,
+                     'objects': [{'label': l, 'confidence': c, 'x': 0, 'y': 0} for l, c in run]}
+        bot.tick()
+    assert bot.handle('Reachy, list all') == 'Most sure first: a bottle, 80 percent; a laptop, 60 percent.'
+    assert bot.handle('Reachy, what do you see?') == 'I see a bottle and a laptop.'

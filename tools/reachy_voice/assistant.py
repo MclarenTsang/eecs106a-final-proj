@@ -11,6 +11,7 @@ voice tool ignores the microphones while Reachy talks.
 The wake word said on its own ("Reachy." ... "go to the bottle") wakes it for WAKE_WINDOW s, so a
 pause after the name doesn't lose the command. It says nothing back then (it would talk over you).
 """
+import collections
 import math
 import time
 
@@ -19,6 +20,9 @@ from reachy_voice.dashboard import DashboardError
 
 NOT_SEEN_AFTER = 20.0    # s searching before saying it still can't see the object
 WAKE_WINDOW = 6.0        # s after a lone wake word that the next sentence needs none
+OFFER_WINDOW = 8.0       # s after "Do you want to hear what I can do?" that a plain yes or no counts
+SEEN_WINDOW = 5.0        # s of YOLO runs that "what do you see" and "list all" look back over
+SEEN_SHARE = 0.5         # an object counts if it was in at least this share of those runs
 
 
 def spoken_error(err):
@@ -35,12 +39,14 @@ class Assistant:
         self.page = page
         self.log = log
         self.woken_until = None
+        self.offered_until = None       # when the yes/no to the help offer stops counting
         self.require_wake = require_wake
         self.clock = clock
         self.target = None              # label being driven to
         self.sent_at = None
         self.last_state = None
         self.warned = False
+        self.runs = collections.deque()  # (time, objects) of recent YOLO runs
 
     # one sentence ------------------------------------------------------------------------------
 
@@ -51,11 +57,56 @@ class Assistant:
     def _labels(state):
         return [str(o.get('label', '')).lower() for o in state.get('objects') or [] if o.get('label')]
 
+    def remember(self, now=None):
+        """Keep the latest YOLO run, so a list can use the last few seconds and not one run."""
+        now = self.clock() if now is None else now
+        try:
+            state = self._state()
+        except DashboardError:
+            return
+        if 'objects' not in state:
+            return
+        # The page shows when the run was: its time minus the objects' age. Same run, skip it.
+        run = state.get('time', now) - (state.get('objects_age') or 0.0)
+        if self.runs and abs(self.runs[-1][0] - run) < 0.05:
+            return
+        self.runs.append((run, state.get('objects') or []))
+        while self.runs and run - self.runs[0][0] > SEEN_WINDOW:
+            self.runs.popleft()
+
+    def recent_objects(self):
+        """Each label seen in at least SEEN_SHARE of the recent runs, with its best confidence.
+        Falls back to the page's latest run when nothing has been kept yet."""
+        self.remember()
+        if not self.runs:
+            return self._state().get('objects') or []
+        seen, best = collections.Counter(), {}      # best: label -> (top confidence, that run's ones)
+        for _, objects in self.runs:
+            by_label = collections.defaultdict(list)
+            for o in objects:
+                if o.get('label'):
+                    by_label[str(o['label']).lower()].append(o)
+            for label, ones in by_label.items():
+                seen[label] += 1
+                top = max((o.get('confidence') or 0) for o in ones)
+                if label not in best or top >= best[label][0]:
+                    best[label] = (top, ones)
+        need = SEEN_SHARE * len(self.runs)
+        return [o for label, (_, ones) in best.items() if seen[label] >= need for o in ones]
+
     def handle(self, text):
         """The reply to one transcribed sentence, or None when it wasn't meant for us."""
         now = self.clock()
         woken = self.woken_until is not None and now <= self.woken_until
         self.woken_until = None
+        offered = self.offered_until is not None and now <= self.offered_until
+        self.offered_until = None
+        if offered:
+            answer = commands.normalise(text)
+            if commands.YES.search(answer):
+                return commands.HELP_REPLY
+            if commands.NO.search(answer):
+                return 'Okay.'
         cmd = commands.parse(text, self.require_wake and not woken)
         try:
             if cmd.kind == 'none':
@@ -72,7 +123,9 @@ class Assistant:
             if cmd.kind == 'help':
                 return commands.HELP_REPLY
             if cmd.kind == 'list':
-                return commands.list_reply(self._labels(self._state()))
+                return commands.list_reply(self._labels({'objects': self.recent_objects()}))
+            if cmd.kind == 'list_all':
+                return commands.list_all_reply(self.recent_objects())
             if cmd.kind == 'status':
                 return self.status()
             if cmd.kind == 'where':
@@ -82,7 +135,9 @@ class Assistant:
         except DashboardError as err:
             self.log(f'field map: {err}')
             return spoken_error(err)
-        return "Sorry, I didn't get that. " + commands.HELP_REPLY
+        # Misheard or not a command: offer the list, don't read it out every time.
+        self.offered_until = now + OFFER_WINDOW
+        return commands.OFFER_HELP
 
     def go(self, spoken):
         state = self._state()
@@ -131,9 +186,10 @@ class Assistant:
 
     def tick(self, now=None):
         """A spoken update if the goal's state changed since the last tick, else None."""
+        now = self.clock() if now is None else now
+        self.remember(now)
         if self.target is None:
             return None
-        now = self.clock() if now is None else now
         try:
             goal = self._state().get('goal_status')
         except DashboardError:
