@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Field map</title>
+<title>EVE · Field map</title>
 <link rel="icon" href="data:,">
 <style>
 :root {
@@ -72,6 +72,30 @@ dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 
 dt { color: var(--ink2); }
 dd { margin: 0; }
 
+/* Live voice and navigation */
+#mission { margin-top: 16px; padding: 16px 20px; color: #ecf6ff; background: #10243b; border-radius: 12px;
+  display: grid; grid-template-columns: 1fr max-content; gap: 14px 24px; align-items: center; }
+#mission small { font-size: 11px; line-height: 1.5; color: #b4cadd; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; }
+#utterance { font-size: clamp(16px, 1.35vw, 22px); font-weight: 550; overflow-wrap: anywhere; }
+#distance { font-size: 23px; font-weight: 600; text-align: right; }
+#progress { display: flex; align-items: center; gap: 10px; grid-column: 1/-1; }
+#progress span { font-size: 13px; color: #b4cadd; display: flex; gap: 6px; align-items: center; }
+#progress span::before { content: ''; width: 7px; height: 7px; border-radius: 50%; border: 1px solid currentColor; }
+#progress span[aria-current] { color: #78f4d0; font-weight: 650; }
+#progress span[aria-current]::before { background: currentColor; box-shadow: 0 0 0 4px #78f4d026; }
+#progress i { flex: 1; height: 1px; background: #405971; }
+#voiceLabel { display: flex; align-items: center; gap: 10px; margin-bottom: 3px; }
+#wave { height: 17px; display: inline-flex; align-items: center; gap: 2px; }
+#wave b { background: #78f4d0; width: 3px; border-radius: 2px; transition: height .18s; animation: wave .85s ease-in-out infinite alternate; }
+@keyframes wave { from { transform: scaleY(.55); } to { transform: scaleY(1); } }
+@media (max-width: 540px) {
+  #mission { padding: 14px; gap: 12px; }
+  #progress { flex-wrap: wrap; gap: 7px; }
+  #progress span { font-size: 11px; }
+  #distance { font-size: 18px; }
+  #mission small { font-size: 10px; }
+  #progress span::before { width: 5px; height: 5px; }
+}
 /* Voice transcript (tools/voice_command.py). Shown only while the voice tool runs. */
 #vtToggle { margin-left: auto; padding: 2px 10px; font-size: 12px; }
 #vtToggle[aria-pressed="false"] { color: var(--ink2); border-color: var(--ink2); }
@@ -103,6 +127,16 @@ dd { margin: 0; }
     <button type="button" id="vtToggle" aria-pressed="true" hidden title="Show or hide what EVE heard and said">Transcript: on</button>
   </header>
 
+  <div id="mission" hidden aria-label="EVE navigation">
+    <div>
+      <div id="voiceLabel"><small id="micState">EVE</small><span id="wave" aria-hidden="true"></span></div>
+      <div id="utterance"></div>
+    </div>
+    <div id="trip"><small>Remaining</small><div id="distance">–</div></div>
+    <div id="progress" role="group" aria-label="Current stage">
+      <span>Listening</span><i></i><span>Thinking</span><i></i><span>Navigating</span><i></i><span>Arrived</span>
+    </div>
+  </div>
   <div class="grid">
     <div>
       <section>
@@ -181,6 +215,46 @@ const num = (v, d = 2) => finite(v) ? v.toFixed(d) : '–';
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const LABEL_MAX = 64, HOVER_PX = 12, STALE_MS = 3000;
 const INK = '#191919', WHITE = '#ffffff';
+
+let voice = null;
+const bars = Array.from({ length: 14 }, (_, i) => {
+  const bar = document.createElement('b');
+  bar.style.animationDelay = (-0.17 * i) + 's';
+  $('wave').append(bar);
+  return bar;
+});
+
+function renderMission() {
+  const stale = !stateOk || performance.now() - lastAdvance > STALE_MS;
+  const goal = !stale && state && state.goal_status;
+  const active = goal && goal.target && goal.state !== 'idle';
+  const arrived = active && (goal.state === 'arrived' || (goal.message || '').startsWith('Already next'));
+  const thinking = voice && voice.status === 'thinking';
+  const listening = voice && voice.status === 'listening' && !voice.speaking;
+  $('mission').hidden = !voice && !active;
+  if ($('mission').hidden) return;
+  const paused = active && !arrived && state.fix_paused;
+  const stage = thinking ? 1 : arrived ? 3 : paused ? -1 : active ?
+    (goal.state === 'searching' ? 1 : goal.state === 'found' ? 2 : -1) : listening ? 0 : -1;
+  const mic = !voice ? 'Field map' : thinking ? 'Thinking' : voice.speaking ? 'Speaking' :
+    listening ? 'Listening' : 'Starting';
+  const detail = paused ? 'Paused · lost sight' : active ? goal.target : '';
+  $('micState').textContent = 'EVE · ' + mic + (detail ? ' / ' + detail : '');
+  $('wave').hidden = !listening;
+  const levels = voice && voice.levels || [];
+  if (listening) bars.forEach((bar, i) => {
+    const level = levels[i + levels.length - bars.length] || 0;
+    bar.style.height = (4 + 3 * Math.abs(Math.sin(i * 1.2)) + 10 * level) + 'px';
+  });
+  $('utterance').textContent = voice && voice.command || (active ? goal.message : 'Waiting for a command…');
+  $('trip').hidden = !active;
+  const remaining = active && goal.state === 'found' ? state.remaining_m : null;
+  $('distance').textContent = arrived ? '0.00 m' : finite(remaining) ? num(remaining) + ' m' : '–';
+  $('progress').querySelectorAll('span').forEach((el, i) => {
+    if (i === stage) el.setAttribute('aria-current', 'step');
+    else el.removeAttribute('aria-current');
+  });
+}
 
 let state = null;            // last /state.json
 let stateOk = false;         // the last request for it worked
@@ -305,6 +379,7 @@ function render() {
   $('liveText').textContent = stale ? 'Stale' : 'Live';
   $('liveDetail').textContent = !stateOk ? (state ? 'no connection to the server' : 'waiting for the first map')
     : stale ? 'no update for ' + Math.round((now - lastAdvance) / 1000) + ' s' : '';
+  renderMission();
   if (!state) { renderResult(); return; }
 
   if (pending && (pending.text === (state.selected || '') || now > pending.until)) pending = null;
@@ -476,10 +551,17 @@ function renderCamera() {
 
 function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
 
+function activePoint() {
+  const g = state && state.goal_status;
+  if (!stateOk || performance.now() - lastAdvance > STALE_MS || !g || !g.target) return null;
+  const xy = g.object || g.goal;
+  return Array.isArray(xy) && finite(xy[0]) && finite(xy[1]) ? xy : null;
+}
+
 function frame() {
   raf = 0;
   drawMap();
-  if (!reduceMotion.matches && objs.some(o => o.selected)) schedule();
+  if (!reduceMotion.matches && (activePoint() || objs.some(o => o.selected))) schedule();
 }
 
 function fit(canvas, w, h) {
@@ -495,10 +577,10 @@ function fit(canvas, w, h) {
   return c;
 }
 
-function ring(c, x, y, r, width) {
+function ring(c, x, y, r, width, color = INK) {
   c.beginPath(); c.arc(x, y, r, 0, 2 * Math.PI);
   c.strokeStyle = WHITE; c.lineWidth = width + 3; c.stroke();
-  c.strokeStyle = INK; c.lineWidth = width; c.stroke();
+  c.strokeStyle = color; c.lineWidth = width; c.stroke();
 }
 
 function drawMap() {
@@ -514,6 +596,15 @@ function drawMap() {
     if (!o.selected) continue;
     const [x, y] = toCss(o.x, o.y);
     ring(c, x, y, 15 + 5 * phase, 2);
+  }
+
+  const target = activePoint();
+  if (target) {
+    const [x, y] = toCss(...target);
+    ring(c, x, y, 13, 2.5, '#00655b');
+    c.globalAlpha = 1 - phase * .65;
+    ring(c, x, y, 18 + 10 * phase, 2, '#008977');
+    c.globalAlpha = 1;
   }
 
   // pointer: world coordinates, and the nearest object if it is close enough
@@ -647,23 +738,27 @@ every(200, async () => {
     try {
       const d = await fetchAll(last);
       if (!up) { up = true; last = 0; list.replaceChildren(); return poll(); }
+      voice = shown ? d : null;
       for (const line of d.lines) { addLine(line); last = line.id; lastLineAt = Date.now(); }
       start.hidden = d.status !== 'starting';
       if (d.status === 'starting') {
         start.textContent = `EVE starts talking in ${Math.ceil(d.starts_in)} s — start your recording now.`;
         lastLineAt = Date.now();
       }
-      state.textContent = d.status === 'listening' ? '· listening' : d.status === 'starting' ? '· starting' : '';
+      state.textContent = '· ' + (d.speaking ? 'speaking' : d.status);
     } catch (e) {
       up = false;
+      voice = null;
     }
+    renderMission();
     paint();
-    setTimeout(poll, up ? 1000 : 3000);
+    setTimeout(poll, up ? 250 : 3000);
   }
   async function reload() {             // the whole history (More) or the last three
     try {
       const d = await fetchAll(0);
       list.replaceChildren();
+      voice = shown ? d : null;
       for (const line of d.lines) addLine(line);
       last = d.lines.length ? d.lines[d.lines.length - 1].id : last;
     } catch (e) { /* the poll will notice */ }
@@ -678,6 +773,8 @@ every(200, async () => {
   document.getElementById('vtFresh').addEventListener('click', async () => {
     try { await fetch(`${base}/clear`, {method: 'POST'}); } catch (e) { /* not running */ }
     list.replaceChildren();
+    voice = null;
+    renderMission();
     lastLineAt = 0;
     paint();
   });

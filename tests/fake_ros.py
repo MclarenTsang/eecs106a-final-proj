@@ -223,6 +223,8 @@ def _modules(params):
         'rclpy': rclpy,
         'rclpy.clock': Msg(Clock=Msg, ClockType=Msg(STEADY_TIME='steady')),
         'builtin_interfaces.msg': Msg(Time=Msg),
+        'rcl_interfaces': types.ModuleType('rcl_interfaces'),
+        'rcl_interfaces.msg': Msg(Log=Msg),
         'rclpy.node': Msg(Node=node_cls),
         'rclpy.qos': Msg(qos_profile_sensor_data='sensor_data'),
         'rclpy.signals': Msg(SignalHandlerOptions=Msg(NO='no')),

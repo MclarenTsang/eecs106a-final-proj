@@ -569,7 +569,7 @@ def test_state_is_json_and_its_map_formula_agrees_with_to_pixel():
     fm.select('bott')
     state = json.loads(json.dumps(fm.state(5.5)))
     assert set(state) == {'time', 'arena', 'image', 'map', 'robot', 'camera', 'camera_image', 'goal',
-                          'plan_points', 'objects', 'objects_age', 'selected'}
+                          'plan_points', 'remaining_m', 'objects', 'objects_age', 'selected'}
     assert state['arena'] == [2.0, 1.5] and state['plan_points'] == 3 and state['goal'] == [1.5, 1.0]
     assert state['image'] == {'width': fm.render(5.5).shape[1], 'height': fm.render(5.5).shape[0]}
     assert state['robot'] == {'x': 1.0, 'y': 0.75, 'yaw': 0.5}
@@ -799,3 +799,14 @@ def test_the_node_is_installed_with_its_dependency():
         assert 'field_map_node = eye_bringup.field_map_node:main' in f.read()
     with open(os.path.join(BRINGUP, 'package.xml')) as f:
         assert '<exec_depend>nav_msgs</exec_depend>' in f.read()
+
+
+def test_remaining_follows_the_route_and_rejects_partial_plans():
+    fm = FieldMap()
+    fm.on_state(1., (0.5, 0., 0.))
+    fm.on_goal((1., 1.))
+    assert fm.remaining() is None
+    fm.on_plan([(0., 0.), (1., 0.), (1., 0.), (1., 1.)])
+    assert fm.state(1.)['remaining_m'] == pytest.approx(1.5)
+    fm.on_goal((1., 2.))
+    assert fm.remaining() is None

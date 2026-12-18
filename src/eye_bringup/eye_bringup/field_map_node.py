@@ -53,6 +53,7 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
+from rcl_interfaces.msg import Log
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -120,6 +121,9 @@ class FieldMapNode(Node):
         self.drive_pending = False         # likewise for Drive: '' is a value (stop), so a flag
         self.drive_label = ''
         self.reset_pending = False         # likewise for Reset
+        self.fix_paused = False
+        self.last_replan = None
+        self.pose_at = None
         self.goal_status = None            # (time, dict) of the last /eye/goal_status
         self.lock = threading.Lock()       # on_select runs on the HTTP thread
         self.server = None
@@ -168,6 +172,8 @@ class FieldMapNode(Node):
             self.get_logger().error(f'field map: cannot serve the web page on port {port}: {exc}')
             return
         self.server = server
+        # Volatile subscription: never replay a pause or reroute from an earlier run.
+        self.create_subscription(Log, '/rosout', self.on_navigation_log, 10)
         self.reset_pub = self.create_publisher(Empty, '/eye/reset', 10)
         if self.drive and host not in LOOPBACK_HOSTS:
             self.get_logger().warning(
@@ -194,7 +200,18 @@ class FieldMapNode(Node):
         return time.monotonic() - self.t0
 
     def on_state(self, msg):
+        previous = self.map.pose
         self.map.on_state(seconds(msg.header.stamp), pose_of(msg))
+        if self.map.pose is not previous:
+            self.pose_at = self.now()
+
+    def on_navigation_log(self, msg):
+        """Listen only for explicit markers. Never infer obstacles from an ordinary plan update."""
+        name = msg.name.rsplit('.', 1)[-1]
+        if name == 'controller_node' and msg.msg in ('eve:fix_pause', 'eve:fix_clear'):
+            self.fix_paused = msg.msg == 'eve:fix_pause'
+        elif name == 'planner_node' and msg.msg == 'eve:obstacle_replan':
+            self.last_replan = self.now()
 
     def on_odom(self, msg):
         self.map.on_odom(pose_of(msg))
@@ -233,6 +250,7 @@ class FieldMapNode(Node):
 
     def on_goal(self, msg):
         xy = (msg.pose.position.x, msg.pose.position.y)
+        self.last_replan = None
         self.map.on_goal(xy if msg.header.frame_id in ('', 'world') else None)
 
     def on_truth(self, msg):
@@ -259,6 +277,8 @@ class FieldMapNode(Node):
     def on_reset_msg(self, msg):
         """/eye/reset, from the page or anyone else: a clean run, clock back to zero."""
         self.map.reset()
+        self.fix_paused = False
+        self.last_replan = self.pose_at = None
         self.t0 = time.monotonic()
         self.last_image = -math.inf
         self.goal_status = None
@@ -304,6 +324,11 @@ class FieldMapNode(Node):
     def state(self, now):
         state = self.map.state(now)
         state['drive'] = bool(self.drive)
+        state['fix_paused'] = self.fix_paused
+        state['replan_at'] = self.last_replan
+        state['pose_age'] = None if self.pose_at is None else max(0., now - self.pose_at)
+        if self.pose_at is None or now - self.pose_at > 2.0:
+            state['remaining_m'] = None
         last = self.goal_status
         state['goal_status'] = last[1] if last and now - last[0] <= GOAL_STATUS_STALE else None
         return state

@@ -2,7 +2,7 @@
 
     bot = Assistant(page)                    # page: Dashboard, or anything with state() / drive()
     bot.handle('Eve, go to the bottle')   # -> "Going to the bottle." (and sends the goal)
-    bot.tick(now)                            # -> "On my way." or None
+    bot.tick(now)                            # -> "I've spotted the bottle." or None
 
 While a goal is active, tick() turns object_goal_node's status (/eye/goal_status, on the page as
 goal_status) into short spoken updates: found, arrived, lost. They are kept short because the
@@ -46,6 +46,8 @@ class Assistant:
         self.sent_at = None
         self.last_state = None
         self.warned = False
+        self.near = self.paused = False
+        self.replan = self.last_warning = None
         self.runs = collections.deque()  # (time, objects) of recent YOLO runs
 
     # one sentence ------------------------------------------------------------------------------
@@ -63,7 +65,11 @@ class Assistant:
         try:
             state = self._state()
         except DashboardError:
-            return
+            return {}
+        self._record(state, now)
+        return state
+
+    def _record(self, state, now):
         if 'objects' not in state:
             return
         # The page shows when the run was: its time minus the objects' age. Same run, skip it.
@@ -147,10 +153,15 @@ class Assistant:
             return (f"I don't know what {commands.article(spoken)} {spoken} is. "
                     'I can find things like a bottle, a cup or a laptop.')
         self.page.drive(label)
-        self.target, self.sent_at, self.last_state, self.warned = label, self.clock(), None, False
+        self._begin(label, state)
         if label in labels:
             return f'Going to the {label}.'
         return f"I don't see {commands.article(label)} {label} right now. I'll keep looking for it."
+
+    def _begin(self, label, state):
+        self.target, self.sent_at, self.last_state, self.warned = label, self.clock(), None, False
+        self.near = self.paused = False
+        self.replan, self.last_warning = state.get('replan_at'), None
 
     def stop(self):
         self.page.drive('')
@@ -187,26 +198,41 @@ class Assistant:
     def tick(self, now=None):
         """A spoken update if the goal's state changed since the last tick, else None."""
         now = self.clock() if now is None else now
-        self.remember(now)
-        if self.target is None:
-            return None
-        try:
-            goal = self._state().get('goal_status')
-        except DashboardError:
-            return None
-        if not goal or goal.get('target') != self.target:
+        page = self.remember(now)
+        goal = page.get('goal_status') or {}
+        if self.target is None or goal.get('target') != self.target:
             return None
         state = goal.get('state')
-        if state == self.last_state:
-            if (state == 'searching' and not self.warned and
-                    now - self.sent_at > NOT_SEEN_AFTER):
+        first = state != self.last_state
+        self.last_state = state
+        if state == 'arrived' or (state == 'found' and goal.get('message', '').startswith('Already next')):
+            label, self.target = self.target, None
+            return "I'm back at the start." if label == 'home' else f"I've reached the {label}."
+        if state == 'searching':
+            if not self.warned and now - self.sent_at > NOT_SEEN_AFTER:
                 self.warned = True
                 return f"I still can't see the {self.target}. Say stop to cancel."
             return None
-        self.last_state = state
-        if state == 'found':
-            return 'On my way.'
-        if state == 'arrived':
-            self.target = None
-            return goal.get('message') or 'I made it.'
-        return None
+        if state != 'found':
+            return None
+        paused = bool(page.get('fix_paused'))
+        if paused:
+            self.replan = page.get('replan_at')
+            if not self.paused:
+                self.paused = True
+                return "I've lost sight of the robot. Pausing navigation."
+            return None
+        self.paused = False
+        if first and self.target != 'home':
+            return f"I've spotted the {self.target}."
+        event = page.get('replan_at')
+        if event is not None and event != self.replan:
+            self.replan = event
+            if (0 <= page['time'] - event <= 3 and
+                    (self.last_warning is None or now - self.last_warning >= 6)):
+                self.last_warning = now
+                return "There's an obstacle in my way. Recalculating my route."
+        remaining = page.get('remaining_m')
+        if remaining is not None and 0.04 < remaining <= 0.30 and not self.near:
+            self.near = True
+            return 'Almost there!'

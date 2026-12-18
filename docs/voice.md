@@ -1,7 +1,7 @@
 # Voice commands through Reachy's microphones and speaker
 
-Say "Reachy, what do you see?" and Reachy answers through its own speaker: "I see two cups, an
-apple and a bottle." Say "Reachy, go to the bottle" and the TurtleBot drives there, the same as
+Say "Eve, what do you see?" and Reachy answers through its own speaker: "I see two cups, an
+apple and a bottle." Say "Eve, go to the bottle" and the TurtleBot drives there, the same as
 typing `bottle` on the field map and pressing **Drive to it**. Reachy says when it has found the
 bottle and when the robot has arrived. "Stop" stops it, and so does pressing Enter in the voice
 tool's window.
@@ -29,7 +29,7 @@ Reachy's speaker <- bridge.py <== TCP 8107 == OS text-to-speech <- reply
   (8106), from the SDK session it already has. It does no speech recognition: Reachy's CPU is busy
   with the camera, and Whisper is several times faster on the laptop.
 - **On the laptop**, `tools/voice_command.py` runs outside ROS and outside Docker. It hears through
-  Reachy, transcribes with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (`base.en`,
+  Eve, transcribes with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (`base.en`,
   offline after the first download), and speaks with the computer's own voice (`say` on macOS,
   System.Speech on Windows, espeak-ng on Linux), sent to Reachy's speaker.
 - **It acts through the field map page**, the same `/state.json` and `/drive` the page's own
@@ -82,25 +82,39 @@ answers through Reachy. With `--no-reachy` as well, it needs only the field map 
 
 ## What it understands
 
-Commands that move the robot need the wake word first, "Reachy" or "Eve", so talk in the room
+Commands that move the robot need the wake word first, "Eve", so talk in the room
 doesn't send it anywhere. "Stop" never needs it.
 
 | Say | What happens |
 |---|---|
-| Reachy, what do you see? / list the objects | "I see two cups, an apple and a bottle." (what is on the map now) |
-| Reachy, go to / drive to / find the bottle | Sends the goal: "Going to the bottle." Then "On my way." once the robot sees it, and the field map's "Success! ..." on arrival |
-| Reachy, where is the cup? | "The cup is 1.2 metres from the robot." |
-| Reachy, status / are we there yet? | What `object_goal_node` is doing |
+| Eve, what do you see? / list the objects | "I see two cups, an apple and a bottle." (what is on the map now) |
+| Eve, go to / drive to / find the bottle | Sends the goal: "Going to the bottle." Then Eve announces the sighting, approach and arrival |
+| Eve, where is the cup? | "The cup is 1.2 metres from the robot." |
+| Eve, status / are we there yet? | What `object_goal_node` is doing |
 | Stop / cancel / halt | Stops the robot (sends an empty drive) |
-| Reachy, help | Lists these |
+| Eve, help | Lists these |
 
-Saying only "Reachy" and pausing is fine. Reachy says "Yes?" and takes the next sentence, within 6 s,
+Saying only "Eve" and pausing is fine. Eve silently takes the next sentence, within 6 s,
 without the wake word.
 
 Names are matched to the 80 classes YOLO knows: "mug" means cup, "water bottle" bottle, "phone"
 cell phone, plurals and small mishearings are fine. Something YOLO can't detect ("spaceship") is
 refused instead of sent. Something it knows but doesn't see right now is sent, and Reachy says it
 will keep looking; after 20 s it says it still can't see it.
+
+## Following a drive
+
+Start the updated stack and voice tool together. The live strip above the map shows the latest
+addressed command, microphone levels, recognition activity and drive progress. The teal ring
+follows the locked target even if someone searches for another object. Distance is measured
+along the plan to the stopping point. A missing, partial or stale route has no estimate.
+
+For voice goals Eve announces a stable sighting, obstacle replans, loss of an accepted camera
+fix while following a path, the last 30 cm, and arrival. A routine plan update is silent.
+The planner and controller emit event markers on the existing ROS log stream. Keep ROS logging
+at INFO or more verbose for these two warnings. Speech is informational. The controller enforces
+its own stops, independently of the audio connection. Enter and the map's Stop button still work
+while Eve is talking.
 
 ## Options
 
@@ -120,9 +134,9 @@ hearing the speaker.
 Do these in order, and don't move on until each step works. Steps 1 to 4 never drive the robot.
 
 1. **The laptop's voice.** Run `python tools/voice_command.py --text --no-reachy` and type
-   "Reachy, what do you see?". The reply should be printed and no "text-to-speech failed" line
+   "Eve, what do you see?". The reply should be printed and no "text-to-speech failed" line
    should appear. On a Mac this is the first test of `say`.
-2. **Reachy's mics and speaker.** On Reachy, with the bridge stopped, run
+2. **Reachy's mics and speaker.** On Eve, with the bridge stopped, run
    `python audio_check.py` and talk while it records. It should print `microphones OK`, and you
    should hear the beep. Run it again with `bridge.py` running. If it fails only then, the camera
    session is holding the audio device. Try `python audio_check.py --media-backend gstreamer_no_video`
@@ -139,7 +153,7 @@ Do these in order, and don't move on until each step works. Steps 1 to 4 never d
      and `reachy_bridge_node`'s frame rate with and without it. If it drops by more than 10 %, set
      `AUDIO_CHUNK` to 0.2 s in `protocol.py`, or the audio has to move into its own process.
 4. **Keyboard stop.** Press Enter: the page should show the goal cleared.
-5. **A real drive**, only now, with a person next to the robot: "Reachy, go to the bottle". Stop
+5. **A real drive**, only now, with a person next to the robot: "Eve, go to the bottle". Stop
    it once with Enter and once with the page's **Stop** button.
 
 ## Files

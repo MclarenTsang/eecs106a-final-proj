@@ -26,6 +26,9 @@ class Transcript:
         self.lock = threading.Lock()
         self.lines = collections.deque(maxlen=keep)
         self.next_id = 1
+        self.command = ''
+        self.processing = self.speaking = False
+        self.levels = collections.deque(maxlen=14)
         self.clock = clock
         self.status = 'off'             # 'starting', 'listening' or 'off'
         self.starts_at = None           # clock time Eve starts talking, while 'starting'
@@ -40,6 +43,21 @@ class Transcript:
     def clear(self):
         with self.lock:
             self.lines.clear()
+            self.command = ''
+
+    def thinking(self, active, command=None):
+        with self.lock:
+            self.processing = active
+            if command:
+                self.command = command
+
+    def microphone(self, samples, speaking):
+        """Share only chunk levels, never audio, with the waveform."""
+        with self.lock:
+            self.speaking = speaking
+            if len(samples):
+                peak = float(max(abs(samples.min()), abs(samples.max())))
+                self.levels.append(0 if speaking else min(1., round(peak * 6, 3)))
 
     def starting(self, seconds):
         with self.lock:
@@ -54,7 +72,8 @@ class Transcript:
             starts_in = None
             if self.status == 'starting':
                 starts_in = max(0.0, self.starts_at - self.clock())
-            return {'status': self.status, 'starts_in': starts_in,
+            return {'status': 'thinking' if self.processing else self.status, 'starts_in': starts_in,
+                    'command': self.command, 'speaking': self.speaking, 'levels': list(self.levels),
                     'lines': [line for line in self.lines if line['id'] > since]}
 
 

@@ -62,3 +62,18 @@ def test_voice_writes_what_reachy_says_to_the_transcript():
     voice_command.Voice(None, log=lambda *a: None, transcript=log)('Going to the bottle.')
     assert log.snapshot()['lines'][0] == {**log.snapshot()['lines'][0], 'who': 'reachy',
                                           'text': 'Going to the bottle.'}
+
+
+def test_command_and_levels_survive_incremental_polls_and_clear():
+    import numpy as np
+    log = Transcript()
+    log.listening()
+    log.microphone(np.array([-.14, .02]), False)
+    log.thinking(True)
+    assert log.snapshot()['status'] == 'thinking'
+    log.thinking(False, 'Eve, find the cup')
+    log.add('you', 'unrelated chatter')
+    snap = log.snapshot(42)
+    assert snap['command'] == 'Eve, find the cup' and snap['levels'] == [.84]
+    log.clear()
+    assert not log.snapshot()['command']

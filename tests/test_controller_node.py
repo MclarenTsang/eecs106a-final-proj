@@ -378,3 +378,16 @@ def test_laser_heading_determines_which_cones_were_seen(make):
     node.tick()
     assert node.rear == 0.0
     assert node.scale == 0.0  # wall 22 cm from a scanner set back 5 cm is inside the axle stop
+
+
+def test_fix_markers_only_on_actual_pause_and_clear(make):
+    node, clock = make(absolute_fix_timeout=2.)
+    set_route(node, clock, [(0., 0.), (1., 0.)])
+    for dt, update in [(0., True), (1., False), (1.2, False), (.1, False), (.1, True)]:
+        clock.t += dt
+        state(node, clock, (0., 0., 0.))
+        if update:
+            absolute(node, clock)
+        scan_at(node, clock)
+        node.tick()
+    assert [s for _, s in node.logger.lines if s.startswith('eve:')] == ['eve:fix_pause', 'eve:fix_clear']

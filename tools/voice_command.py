@@ -144,6 +144,18 @@ def keyboard_stop(bot, say, lines=None, log=print):
             return
 
 
+def respond(bot, say, text, transcript):
+    reply = None
+    try:
+        if transcript is not None:
+            transcript.thinking(True)
+        reply = bot.handle(text)
+        say(reply, interrupt=True)
+    finally:
+        if transcript is not None:
+            transcript.thinking(False, text if reply else None)
+
+
 def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcript=None):
     def heard(text):
         log(f'heard: {text}')
@@ -159,6 +171,8 @@ def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcri
         if samples is None:
             log('Eve closed the audio link.')
             return 1
+        if transcript is not None:
+            transcript.microphone(samples, speaking)
         if speaking:
             seg.flush()                          # Eve hearing itself
             stopped_early = False
@@ -169,18 +183,22 @@ def listen_loop(reachy, stt, bot, say, log=print, clock=time.monotonic, transcri
                     text = stt(u.audio)
                     if text and commands.parse(text, require_wake=False).kind == 'stop':
                         heard(text)
-                        say(bot.handle(text), interrupt=True)
+                        respond(bot, say, text, transcript)
                         stopped_early = True
                     continue
                 if stopped_early and not u.extended:
                     stopped_early = False        # that "stop" was the whole sentence
                     continue
                 stopped_early = False
+                if transcript is not None:
+                    transcript.thinking(True)
                 text = stt(u.audio)
                 if not text:
+                    if transcript is not None:
+                        transcript.thinking(False)
                     continue
                 heard(text)
-                say(bot.handle(text), interrupt=True)
+                respond(bot, say, text, transcript)
         if clock() >= next_tick:
             next_tick = clock() + TICK
             say(bot.tick())
@@ -201,7 +219,7 @@ def text_loop(bot, say, transcript=None):
                 break
             if transcript is not None:
                 transcript.add('you', line.strip())
-            say(bot.handle(line), interrupt=True)
+            respond(bot, say, line.strip(), transcript)
     finally:
         stop.set()
     deadline = time.monotonic() + 10.0          # let Eve finish the last reply

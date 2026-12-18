@@ -52,11 +52,11 @@ def test_go_drives_to_the_matching_label_and_reports_progress():
     page.data['goal_status'] = {'target': 'bottle', 'state': 'searching', 'message': 'Looking'}
     assert bot.tick() is None
     page.data['goal_status'] = {'target': 'bottle', 'state': 'found', 'message': 'Found bottle'}
-    assert bot.tick() == 'On my way.'                               # short: mics are off meanwhile
+    assert bot.tick() == "I've spotted the bottle."                               # short: mics are off meanwhile
     assert bot.tick() is None                                        # said once
     page.data['goal_status'] = {'target': 'bottle', 'state': 'arrived',
                                 'message': 'Success! The robot made it to the bottle, 3 cm from it.'}
-    assert bot.tick().startswith('Success!')
+    assert bot.tick() == "I've reached the bottle."
     assert bot.target is None and bot.tick() is None
 
 
@@ -193,10 +193,10 @@ def test_dashboard_client_and_text_mode(fake_page, monkeypatch, capsys):
     assert driven == ['cup']
 
     import voice_command
-    monkeypatch.setattr('sys.stdin', io.StringIO('Eve, what do you see?\nReachy, go to the mug\n\n'))
+    monkeypatch.setattr('sys.stdin', io.StringIO('Eve, what do you see?\nEve, go to the mug\n\n'))
     assert voice_command.main(['--text', '--no-reachy', '--dashboard', url]) == 0
     out = capsys.readouterr().out
-    assert 'Eve: I see a cup.' in out and 'Eve: Going to the cup.' in out
+    assert 'EVE: I see a cup.' in out and 'EVE: Going to the cup.' in out
     assert driven == ['cup', 'cup']
 
 
