@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Voice control · EECS 106A</title>
+<link rel="stylesheet" href="assets/common.css"><link rel="stylesheet" href="assets/math/katex.min.css">
+<link rel="stylesheet" href="assets/report.css"><script defer src="assets/math/katex.min.js"></script><script defer src="assets/site.js"></script></head>
+<body class="technical"><a href="#content" class="skip">Skip to content</a><div class="bar"><a class="word" href="index.html">EVE &amp; WALL-E</a><button id="menu" aria-expanded="false" aria-controls="links">Menu ＋</button><nav id="links"><a href="index.html#demo">Demo</a><a href="index.html#intro">Introduction</a><a href="index.html#design">Design</a><a href="index.html#system">Implementation</a><a href="index.html#results">Results</a><a href="index.html#beyond">Beyond</a><a href="index.html#conclusion">Conclusion</a><a href="index.html#team">Team</a><a href="index.html#resources">Resources</a><a href="appendix.html">Appendix</a></nav></div><main class="paper" id="content"><div class="mast"><a class="mono" href="index.html#beyond">← Beyond the showcase</a><small>Part F</small><h1>Voice control</h1><p class="lead">This page covers how a spoken command becomes a drive-to-object goal: the audio link from Reachy, speech recognition on the laptop, the command parser and Reachy’s spoken replies. It also lists the commands, our tests and the limits.</p></div><div class="reader"><aside><small>On this page</small><a href="#pipeline">From speech to a robot command</a><a href="#commands">What it understands</a><a href="#tests">Tests and limits</a><a href="#run">How to run it</a></aside><div class="prose">
+<p>The voice code is on the branch <a href="https://github.com/MclarenTsang/eecs106a-final-proj/tree/sam/reachy-voice-transcript">sam/reachy-voice-transcript</a> (<a href="https://github.com/MclarenTsang/eecs106a-final-proj/pull/76">pull request 76</a>). It is a branch and is not merged into main yet. This page describes that branch.</p>
+<p>Saying “Eve, go to the bottle” does the same thing as typing <code>bottle</code> on the dashboard and pressing Drive to it. Reachy says when it has found the bottle and when the robot has arrived. Voice added no new ROS topic, because the spoken command goes through the dashboard’s own endpoint.</p>
+<section id="pipeline"><h2>From speech to a robot command</h2>
+<ol class="steps">
+<li><strong>Hear.</strong> <code>bridge.py</code> on Reachy streams the microphones as 16 kHz mono 16-bit audio over TCP to the laptop. Reachy does no speech recognition, because its CPU is busy with the camera and Whisper is several times faster on the laptop.</li>
+<li><strong>Cut.</strong> <code>tools/voice_command.py</code> runs on the laptop, outside ROS and outside Docker. A sentence detector based on loudness cuts the audio stream into utterances.</li>
+<li><strong>Transcribe.</strong> faster-whisper with the <code>base.en</code> model turns each utterance into text. It runs offline after the first model download.</li>
+<li><strong>Parse.</strong> Our own parser maps the sentence to a command. It maps the spoken object name onto one of the 80 COCO class names that YOLO knows, so “mug” means cup and “phone” means cell phone. A name YOLO cannot detect, such as “spaceship”, is refused. A name it knows but does not currently see is sent, and Reachy says it will keep looking. After 20 s it says it still cannot see the object.</li>
+<li><strong>Act.</strong> The command goes to the dashboard’s HTTP endpoint, the one the Drive to it and Stop buttons use. From there it follows the path of a typed request: <code>/eye/goal_object</code>, <code>object_goal_node</code>, <code>/goal</code> and the planner.</li>
+<li><strong>Answer.</strong> The reply is spoken by the laptop’s own text-to-speech voice and sent back over the same TCP link to Reachy’s speaker. During a drive Reachy announces a stable sighting, the last 30 cm and the arrival. It ignores its microphones while it speaks.</li>
+</ol>
+</section>
+<section id="commands"><h2>What it understands</h2>
+<p>Commands that move the robot need the wake word, “Eve” or “Reachy”. “Stop” works without it. If you say only the wake word and pause, Eve takes the next sentence within 6 s without it. After a recognized command, follow-up questions work for 12 s without the wake word, for example “Where is the bottle?” followed by “Go to it”.</p>
+<div class="table" tabindex="0"><table><tr><th>Say</th><th>What happens</th></tr>
+<tr><td>“Eve, what do you see?”</td><td>Lists what is on the map now, for example “I see two cups, an apple and a bottle.”</td></tr>
+<tr><td>“Eve, go to the bottle”</td><td>Sends the goal and says “Going to the bottle.” Then Eve announces the sighting, the approach and the arrival.</td></tr>
+<tr><td>“Eve, where is the cup?”</td><td>Says how far the cup is from the robot.</td></tr>
+<tr><td>“Eve, what are you doing?”</td><td>Reports the current search, pause, reroute or goal state.</td></tr>
+<tr><td>“Stop”, “cancel”, “never mind”, “give up”</td><td>Stops the robot. No wake word needed. “Give up” was added after it was missed in a live test.</td></tr>
+<tr><td>“Eve, help”</td><td>Lists the commands.</td></tr></table></div>
+</section>
+<section id="tests"><h2>Tests and limits</h2>
+<div class="table" tabindex="0"><table><tr><th>Date</th><th>Where</th><th>What we ran</th><th>Result</th></tr>
+<tr><td>15 Dec</td><td>Laptop, no robot</td><td>7 test sentences, from a synthesized voice through Whisper and the listening loop</td><td>7 of 7 transcribed and parsed, about 0.7 s each on the laptop CPU</td></tr>
+<tr><td>18 Dec</td><td>Real robots</td><td>“Go to the bottle”</td><td>Ended 5 cm from the bottle</td></tr>
+<tr><td>18 Dec</td><td>Real robots</td><td>“Go to the chair”</td><td>Ended 6 cm from the chair</td></tr></table></div>
+<p>On the laptop we also tested the parser, the speech detector, the audio link against a stand-in for the SDK, and the dashboard client against a fake page. Our checklist puts a person next to the robot for any test that drives.</p>
+<h3>Limits</h3>
+<ul class="steps">
+<li>Only those two driving commands were run live. Our checklist has no other ticked command, so we report no other live result.</li>
+<li>“Give up” was missed in a live run on 18 December. It is fixed in the code and has not been retested live.</li>
+<li>The two distances are the dashboard’s own estimate. They are single runs, not a success rate.</li>
+<li>The spoken stop is the slowest stop. It takes about a second, the end of the word plus Whisper. Reachy ignores its microphones while it talks, so a “stop” said over her reply is not heard. Use Enter in the voice tool’s window, the dashboard’s Stop button, or the person next to the robot. The controller enforces its own stops and does not depend on the audio link.</li>
+<li>Obstacle avoidance by voice, and a person who does not know the commands trying to drive the robot, have not been tested.</li>
+<li>The audio port and the dashboard have no password, so both should be used only on a trusted network.</li>
+</ul>
+</section>
+<section id="run"><h2>How to run it</h2>
+<p>Start the bridge on Reachy, which prints that it is waiting for the voice client. Launch the stack with the dashboard and driving on. Then start the voice tool on the laptop, outside Docker.</p>
+<pre>ros2 launch eye_bringup robot.launch.py ... field_map:=true field_map_drive:=true
+pip install -r tools/reachy_voice/requirements.txt
+python tools/voice_command.py --reachy-host &lt;reachy-host&gt;</pre>
+<p>Reachy says “Hello. I am listening.” Pressing Enter in the tool’s window stops the robot at once. <code>--text</code> reads typed sentences instead of speech and still answers through Reachy.</p>
+<p>Source on the branch: <a href="https://github.com/MclarenTsang/eecs106a-final-proj/blob/sam/reachy-voice-transcript/docs/voice.md">docs/voice.md</a>, <a href="https://github.com/MclarenTsang/eecs106a-final-proj/blob/sam/reachy-voice-transcript/docs/voice-tests.md">docs/voice-tests.md</a>, <a href="https://github.com/MclarenTsang/eecs106a-final-proj/blob/sam/reachy-voice-transcript/tools/voice_command.py">tools/voice_command.py</a>, <a href="https://github.com/MclarenTsang/eecs106a-final-proj/blob/sam/reachy-voice-transcript/tools/reachy_voice/listener.py">listener.py</a>, <a href="https://github.com/MclarenTsang/eecs106a-final-proj/blob/sam/reachy-voice-transcript/tools/reachy_voice/commands.py">commands.py</a>, <a href="https://github.com/MclarenTsang/eecs106a-final-proj/blob/sam/reachy-voice-transcript/tools/reachy_voice/speech.py">speech.py</a> and <a href="https://github.com/MclarenTsang/eecs106a-final-proj/blob/sam/reachy-voice-transcript/reachy_bridge/audio_link.py">audio_link.py</a>.</p>
+</section></div></div><div class="pager"><a href="control.html">← Simulation &amp; control</a><a href="appendix.html">Appendix →</a></div></main><footer><a href="index.html">Team 9 · UC Berkeley</a><a href="#">Back to top ↑</a></footer></body></html>
