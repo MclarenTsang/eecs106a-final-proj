@@ -7,6 +7,9 @@
     log.starting(5)                    # the page shows "Reachy starts talking in 5 s"
     log.listening()
 
+The page can also send a typed command (POST /command {"text": ...}) and turn the microphones
+off and on (POST /mic {"on": false}). serve() takes the functions that do those.
+
 The page asks for /transcript.json?since=<last id> about once a second. If this isn't running,
 the page shows no transcript and no toggle.
 """
@@ -29,6 +32,8 @@ class Transcript:
         self.clock = clock
         self.status = 'off'             # 'starting', 'listening' or 'off'
         self.starts_at = None           # clock time Reachy starts talking, while 'starting'
+        self.mic_on = True              # False while the page has muted the microphones
+        self.volume = None              # Reachy's speaker volume 0-100, None if unknown
 
     def add(self, who, text):
         if not text:
@@ -54,12 +59,14 @@ class Transcript:
             starts_in = None
             if self.status == 'starting':
                 starts_in = max(0.0, self.starts_at - self.clock())
-            return {'status': self.status, 'starts_in': starts_in,
+            return {'status': self.status, 'starts_in': starts_in, 'mic': self.mic_on, 'volume': self.volume,
                     'lines': [line for line in self.lines if line['id'] > since]}
 
 
-def serve(log, port, host='127.0.0.1'):
-    """Serve `log` on a thread. Any page may read it (the field map is on another port)."""
+def serve(log, port, host='127.0.0.1', on_command=None, on_volume=None):
+    """Serve `log` on a thread. Any page may read it (the field map is on another port).
+    on_command(text) runs a typed command (it should speak the reply); None turns /command off.
+    on_volume(level) sets Reachy's volume and returns the level set; None turns /volume off."""
 
     class Handler(BaseHTTPRequestHandler):
 
@@ -83,11 +90,52 @@ def serve(log, port, host='127.0.0.1'):
                 since = 0
             self._send(200, log.snapshot(since))
 
+        def do_OPTIONS(self):              # the browser asks first before a JSON POST
+            self.send_response(204)
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.send_header('Access-Control-Allow-Methods', 'GET, POST')
+            self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+            self.end_headers()
+
+        def _body(self):
+            try:
+                n = min(int(self.headers.get('Content-Length') or 0), 4096)
+                return json.loads(self.rfile.read(n) or b'{}')
+            except (ValueError, json.JSONDecodeError):
+                return {}
+
         def do_POST(self):
-            if urlparse(self.path).path != '/clear':
-                return self._send(404, {'error': 'not found'})
-            log.clear()
-            self._send(200, {'ok': True})
+            # Only pages on this computer (the field map) may change anything: a command can
+            # drive the robot, and any other web page open in the browser could send one.
+            origin = self.headers.get('Origin')
+            if origin and urlparse(origin).hostname not in ('127.0.0.1', 'localhost'):
+                return self._send(403, {'error': 'only pages on this computer'})
+            is_json = self.headers.get('Content-Type', '').split(';')[0].strip() == 'application/json'
+            path = urlparse(self.path).path
+            if path in ('/mic', '/command', '/volume') and not is_json:
+                return self._send(415, {'error': 'send JSON'})
+            if path == '/clear':
+                log.clear()
+                return self._send(200, {'ok': True})
+            if path == '/mic':
+                log.mic_on = bool(self._body().get('on', True))
+                return self._send(200, {'mic': log.mic_on})
+            if path == '/volume' and on_volume is not None:
+                try:
+                    level = int(self._body().get('volume'))
+                except (TypeError, ValueError):
+                    return self._send(400, {'error': 'volume 0-100'})
+                try:
+                    log.volume = on_volume(max(0, min(100, level)))
+                except Exception as err:          # Reachy's daemon not reachable
+                    return self._send(502, {'error': str(err)})
+                return self._send(200, {'volume': log.volume})
+            if path == '/command' and on_command is not None:
+                text = str(self._body().get('text', '')).strip()[:200]
+                if not text:
+                    return self._send(400, {'error': 'no text'})
+                return self._send(200, {'reply': on_command(text)})
+            self._send(404, {'error': 'not found'})
 
         def log_message(self, *args):      # quiet: the page asks every second
             pass

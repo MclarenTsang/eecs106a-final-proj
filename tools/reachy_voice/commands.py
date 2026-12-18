@@ -63,6 +63,13 @@ HELP = re.compile(r'\b(help|what can you do|what can i say|commands?|options)\b'
 # A short answer to "Do you want to hear what I can do?". Needs no wake word, only right after.
 YES = re.compile(r'^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|yes please|go ahead)\b')
 NO = re.compile(r'^(?:no|nope|nah|no thanks|never mind)\b')
+# Speaker volume: "louder", "quieter", "volume 50", "volume up", "full volume". Checked first.
+VOLUME_SET = re.compile(r'\b(?:volume|loudness)\s+(?:to\s+|at\s+)?(?P<n>\d{1,3})\b|\b(?P<n2>\d{1,3})\s*(?:percent|%)?\s+volume\b')
+VOLUME_UP = re.compile(r'\b(louder|speak up|turn (?:it |yourself |the volume )?up|volume up|more volume)\b')
+VOLUME_DOWN = re.compile(r'\b(quieter|softer|too loud|turn (?:it |yourself |the volume )?down|volume down|less volume)\b')
+VOLUME_MAX = re.compile(r'\b(full volume|max(?:imum)? volume|volume max(?:imum)?)\b')
+VOLUME_ASK = re.compile(r'\b(what(?:\'s| is) (?:the |your )?volume|how loud are you)\b')
+
 # Every object with how sure YOLO is, most sure first. Checked before LIST.
 LIST_ALL = re.compile(r'\b(list (?:it )?(?:all|off|of all)|list everything|list (?:(?:the|all|every)\s+)*(?:objects|things|'
                       r'items) (?:by|with) confidence|how (?:sure|confident) are you|confidence)\b')
@@ -70,8 +77,9 @@ LIST_ALL = re.compile(r'\b(list (?:it )?(?:all|off|of all)|list everything|list 
 
 @dataclass(frozen=True)
 class Command:
-    kind: str                   # 'go', 'list', 'list_all', 'where', 'status', 'stop', 'help', 'unknown', 'none'
-    target: str = ''            # the spoken object name, for 'go' and 'where'
+    kind: str                   # 'go', 'list', 'list_all', 'volume', 'where', 'status', 'stop', 'help', 'unknown', 'none'
+    target: str = ''            # the spoken object name, for 'go' and 'where'; for 'volume':
+                                # 'up', 'down', 'ask' or the level as digits
     text: str = ''              # the cleaned sentence
 
 
@@ -113,6 +121,17 @@ def parse(text, require_wake=True):
         return Command('stop', text=words)
     if require_wake and not woke:
         return Command('none', text=words)
+    m = VOLUME_SET.search(words)
+    if m:
+        return Command('volume', m.group('n') or m.group('n2'), words)
+    if VOLUME_MAX.search(words):
+        return Command('volume', '100', words)
+    if VOLUME_UP.search(words):
+        return Command('volume', 'up', words)
+    if VOLUME_DOWN.search(words):
+        return Command('volume', 'down', words)
+    if VOLUME_ASK.search(words):
+        return Command('volume', 'ask', words)
     if HELP.search(words):
         return Command('help', text=words)
     if LIST_ALL.search(words) and not re.search(r'\blist all (?:the )?(?:objects|things|items)$', words):
@@ -230,4 +249,4 @@ def list_all_reply(objects, most=8):
 
 OFFER_HELP = "Sorry, I didn't catch that. Do you want to hear what I can do?"
 HELP_REPLY = ('You can say: Reachy, what do you see? Reachy, list all. Reachy, go to the bottle. '
-              'Reachy, where is the cup? Or just: stop.')
+              'Reachy, where is the cup? Reachy, louder, or quieter. Or just: stop.')

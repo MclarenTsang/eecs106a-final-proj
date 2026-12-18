@@ -75,20 +75,30 @@ dd { margin: 0; }
 /* Voice transcript (tools/voice_command.py). Shown only while the voice tool runs. */
 #vtToggle { margin-left: auto; padding: 2px 10px; font-size: 12px; }
 #vtToggle[aria-pressed="false"] { color: var(--ink2); border-color: var(--ink2); }
-#vt { position: fixed; left: 16px; bottom: 16px; z-index: 5; width: min(440px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .10); font-size: 13px; transition: opacity .4s; }
-#vt.quiet:not(.open):not(:hover) { opacity: .35; }
+#vt { position: fixed; left: 16px; bottom: 16px; z-index: 5; display: flex; flex-direction: column; width: 480px; height: 210px; min-width: 340px; min-height: 150px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .10); font-size: 13px; transition: opacity .4s; }
+#vt.quiet:not(.open):not(:hover):not(:focus-within) { opacity: .35; }
+#vt.open { height: 70vh; }
+#vtGrip { position: absolute; top: -7px; right: -7px; width: 16px; height: 16px; cursor: nesw-resize; touch-action: none; background: var(--surface); border: 1px solid var(--ink2); border-radius: 50%; }
+#vtGrip::after { content: ""; position: absolute; inset: 4px; border-top: 1.5px solid var(--ink2); border-right: 1.5px solid var(--ink2); }
 #vtHead { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 #vtHead b { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink2); }
 #vtHead .sp { flex: 1; }
 #vtHead button { padding: 1px 8px; font-size: 12px; border-color: var(--line); }
 #vtStart { padding: 8px 10px; font-weight: 600; background: #fff4d6; border-bottom: 1px solid var(--line); }
-#vtLines { margin: 0; padding: 6px 10px; list-style: none; max-height: 4.6em; overflow: hidden; transition: max-height .25s; }
-#vt.open #vtLines { max-height: 50vh; overflow-y: auto; }
-#vtLines li { padding: 1px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#vt.open #vtLines li { white-space: normal; }
-#vtLines li .who { display: inline-block; min-width: 4.2em; color: var(--ink2); }
-#vtLines li.reachy .txt { font-weight: 600; }
-#vtLines li.old { opacity: .55; }
+#vtLines { flex: 1; min-height: 0; margin: 0; padding: 6px 10px; list-style: none; overflow-y: auto; }
+#vtLines li { display: grid; grid-template-columns: 4.6em 1fr; gap: 10px; padding: 5px 0; border-bottom: 1px solid #f2f2f2; line-height: 1.4; }
+#vtLines li:last-child { border-bottom: 0; }
+#vtLines li .who { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink2); padding-top: 1px; }
+#vtLines li .when { display: block; font-weight: 400; letter-spacing: 0; text-transform: none; color: #9a9a9a; }
+#vtLines li.you .txt { color: var(--ink2); }
+#vtLines li.reachy .who { color: var(--ink); }
+#vtAsk { display: flex; gap: 6px; padding: 6px 10px 8px; border-top: 1px solid var(--line); }
+#vtAsk input { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 3px; padding: 3px 8px; }
+#vtAsk button { padding: 2px 8px; font-size: 12px; border-color: var(--line); }
+#vtVol { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink2); }
+#vtVol input { width: 70px; height: 14px; margin: 0; accent-color: var(--ink); }
+#vtVolN { min-width: 1.6em; text-align: right; color: var(--ink); }
+#vtMic[aria-pressed="false"] { background: #fde8e8; border-color: #c0392b; color: #c0392b; }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 </style>
@@ -165,13 +175,23 @@ dd { margin: 0; }
 </div>
 
 <div id="vt" hidden aria-label="Voice transcript">
+  <div id="vtGrip" title="Drag to resize (double-click: back to the normal size)" aria-hidden="true"></div>
   <div id="vtHead">
     <b>Voice</b><span id="vtState" class="muted"></span><span class="sp"></span>
+    <span id="vtVol" hidden title="Reachy's speaker volume"><label for="vtVolR" aria-label="Volume">Vol</label><input id="vtVolR" type="range" min="0" max="100" step="5"><span id="vtVolN"></span></span>
+    <button type="button" id="vtMic" aria-pressed="true" title="Turn Reachy's microphones off or on">Mic on</button>
     <button type="button" id="vtMore" title="Show the whole transcript">More</button>
     <button type="button" id="vtFresh" title="Clear the transcript and start fresh">Start fresh</button>
   </div>
   <div id="vtStart" role="status" hidden></div>
   <ul id="vtLines" aria-live="polite"></ul>
+  <form id="vtAsk" autocomplete="off">
+    <label class="sr" for="vtText">Type a command to Reachy</label>
+    <input id="vtText" maxlength="200" placeholder="Type to Reachy… e.g. list all">
+    <button type="submit">Send</button>
+    <button type="button" data-say="what do you see" title="Reachy, what do you see?">See?</button>
+    <button type="button" data-say="list all" title="Reachy, list all">List all</button>
+  </form>
 </div>
 <script>
 'use strict';
@@ -615,7 +635,10 @@ every(200, async () => {
   const box = document.getElementById('vt'), list = document.getElementById('vtLines');
   const toggle = document.getElementById('vtToggle'), more = document.getElementById('vtMore');
   const start = document.getElementById('vtStart'), state = document.getElementById('vtState');
-  let shown = localStorage.getItem('vtShown') !== 'no', last = 0, lastLineAt = 0, up = false;
+  const mic = document.getElementById('vtMic'), ask = document.getElementById('vtAsk'), askText = document.getElementById('vtText');
+  const volRow = document.getElementById('vtVol'), volR = document.getElementById('vtVolR'), volN = document.getElementById('vtVolN');
+  let volBusy = false, volTimer = null;
+  let shown = localStorage.getItem('vtShown') !== 'no', last = 0, lastLineAt = 0, up = false, typed = new Set();
 
   function paint() {
     toggle.hidden = !up;
@@ -623,21 +646,27 @@ every(200, async () => {
     toggle.textContent = 'Transcript: ' + (shown ? 'on' : 'off');
     box.hidden = !(up && shown);
     box.classList.toggle('quiet', Date.now() - lastLineAt > 10000);
-    const items = list.children, open = box.classList.contains('open');
-    for (let i = 0; i < items.length; i++) items[i].classList.toggle('old', !open && i < items.length - 1);
-    if (!open) list.scrollTop = list.scrollHeight;
   }
   function addLine(line) {
     const li = document.createElement('li');
-    li.className = line.who;
+    li.className = line.who + (line.who === 'you' && typed.has(line.text) ? ' typed' : '');
     const who = document.createElement('span'), txt = document.createElement('span');
     who.className = 'who'; txt.className = 'txt';
     who.textContent = line.who === 'you' ? 'You' : 'Reachy';
+    const when = document.createElement('span'), sep = document.createElement('span');
+    when.className = 'when';
+    when.textContent = new Date(line.t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) +
+      (li.classList.contains('typed') ? ' · typed' : '');
+    sep.className = 'sr'; sep.textContent = ': ';        // so a copied line reads "Reachy: 10:31 Sorry…"
+    const gap = document.createElement('span');
+    gap.className = 'sr'; gap.textContent = ' ';
+    who.append(sep, when, gap);
     txt.textContent = line.text;
-    li.title = new Date(line.t * 1000).toLocaleTimeString();
     li.append(who, txt);
+    const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 30;
     list.append(li);
-    if (!box.classList.contains('open')) while (list.children.length > 3) list.firstChild.remove();
+    while (list.children.length > 200) list.firstChild.remove();
+    if (atBottom) list.scrollTop = list.scrollHeight;   // follow new lines unless you scrolled up
   }
   async function fetchAll(since) {
     const r = await fetch(`${base}/transcript.json?since=${since}`, {cache: 'no-store'});
@@ -653,27 +682,78 @@ every(200, async () => {
         start.textContent = `Reachy starts talking in ${Math.ceil(d.starts_in)} s — start your recording now.`;
         lastLineAt = Date.now();
       }
-      state.textContent = d.status === 'listening' ? '· listening' : d.status === 'starting' ? '· starting' : '';
+      state.textContent = d.status === 'starting' ? '· starting' : d.mic === false ? '· mic off' : d.status === 'listening' ? '· listening' : '';
+      volRow.hidden = d.volume == null;
+      if (d.volume != null && !volBusy) { volR.value = d.volume; volN.textContent = d.volume; }
+      mic.setAttribute('aria-pressed', String(d.mic !== false));
+      mic.textContent = d.mic === false ? 'Mic off' : 'Mic on';
     } catch (e) {
       up = false;
     }
     paint();
     setTimeout(poll, up ? 1000 : 3000);
   }
-  async function reload() {             // the whole history (More) or the last three
-    try {
-      const d = await fetchAll(0);
-      list.replaceChildren();
-      for (const line of d.lines) addLine(line);
-      last = d.lines.length ? d.lines[d.lines.length - 1].id : last;
-    } catch (e) { /* the poll will notice */ }
-    paint();
+
+  function post(path, body) {
+    return fetch(`${base}${path}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   }
+  async function send(text) {
+    text = text.trim();
+    if (!text) return;
+    typed.add(text);
+    askText.value = '';
+    try { await post('/command', {text}); } catch (e) { /* the poll will notice */ }
+  }
+  // Volume: the number follows the slider at once; Reachy is told when you let go.
+  volR.addEventListener('input', () => { volBusy = true; volN.textContent = volR.value; });
+  volR.addEventListener('change', async () => {
+    try {
+      const r = await post('/volume', {volume: Number(volR.value)});
+      const d = await r.json();
+      if (d.volume != null) { volR.value = d.volume; volN.textContent = d.volume; }
+    } catch (e) { /* the poll will put it back */ }
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => { volBusy = false; }, 1500);
+  });
+  ask.addEventListener('submit', (e) => { e.preventDefault(); send(askText.value); });
+  ask.querySelectorAll('[data-say]').forEach((b) => b.addEventListener('click', () => send(b.dataset.say)));
+  mic.addEventListener('click', async () => {
+    const on = mic.getAttribute('aria-pressed') !== 'true';
+    try { await post('/mic', {on}); } catch (e) { /* not running */ }
+    mic.setAttribute('aria-pressed', String(on));
+    mic.textContent = on ? 'Mic on' : 'Mic off';
+  });
   toggle.addEventListener('click', () => { shown = !shown; localStorage.setItem('vtShown', shown ? 'yes' : 'no'); paint(); });
   more.addEventListener('click', () => {
     const open = box.classList.toggle('open');
     more.textContent = open ? 'Less' : 'More';
-    reload();
+    list.scrollTop = list.scrollHeight;
+  });
+  // Resize from the top-right corner (the strip sits in the bottom-left). Remembered.
+  const grip = document.getElementById('vtGrip');
+  try {
+    const size = JSON.parse(localStorage.getItem('vtSize') || 'null');
+    if (size) { box.style.width = size.w + 'px'; box.style.height = size.h + 'px'; }
+  } catch (e) { /* no saved size */ }
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    box.classList.remove('open'); more.textContent = 'More';
+    const x0 = e.clientX, y0 = e.clientY, w0 = box.offsetWidth, h0 = box.offsetHeight;
+    const moveTo = (ev) => {
+      box.style.width = (w0 + ev.clientX - x0) + 'px';
+      box.style.height = (h0 - (ev.clientY - y0)) + 'px';
+    };
+    const done = () => {
+      grip.removeEventListener('pointermove', moveTo);
+      localStorage.setItem('vtSize', JSON.stringify({w: box.offsetWidth, h: box.offsetHeight}));
+    };
+    grip.addEventListener('pointermove', moveTo);
+    grip.addEventListener('pointerup', done, {once: true});
+  });
+  grip.addEventListener('dblclick', () => {
+    box.style.width = ''; box.style.height = '';
+    localStorage.removeItem('vtSize');
   });
   document.getElementById('vtFresh').addEventListener('click', async () => {
     try { await fetch(`${base}/clear`, {method: 'POST'}); } catch (e) { /* not running */ }

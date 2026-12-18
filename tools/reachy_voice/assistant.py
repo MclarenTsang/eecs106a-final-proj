@@ -17,6 +17,7 @@ import time
 
 from reachy_voice import commands
 from reachy_voice.dashboard import DashboardError
+from reachy_voice.volume import STEP, VolumeError
 
 NOT_SEEN_AFTER = 20.0    # s searching before saying it still can't see the object
 WAKE_WINDOW = 6.0        # s after a lone wake word that the next sentence needs none
@@ -35,8 +36,11 @@ def spoken_error(err):
 
 class Assistant:
 
-    def __init__(self, page, require_wake=True, clock=time.monotonic, log=print):
+    def __init__(self, page, require_wake=True, clock=time.monotonic, log=print, volume=None,
+                 on_volume=None):
         self.page = page
+        self.volume = volume            # ReachyVolume, or None when Reachy's daemon isn't reachable
+        self.on_volume = on_volume      # told the new level, e.g. so the page's slider follows
         self.log = log
         self.woken_until = None
         self.offered_until = None       # when the yes/no to the help offer stops counting
@@ -126,6 +130,8 @@ class Assistant:
                 return commands.list_reply(self._labels({'objects': self.recent_objects()}))
             if cmd.kind == 'list_all':
                 return commands.list_all_reply(self.recent_objects())
+            if cmd.kind == 'volume':
+                return self.set_volume(cmd.target)
             if cmd.kind == 'status':
                 return self.status()
             if cmd.kind == 'where':
@@ -138,6 +144,24 @@ class Assistant:
         # Misheard or not a command: offer the list, don't read it out every time.
         self.offered_until = now + OFFER_WINDOW
         return commands.OFFER_HELP
+
+    def set_volume(self, how):
+        if self.volume is None:
+            return "I can't change my volume from here."
+        try:
+            now = self.volume.get()
+            if how == 'ask':
+                return f'My volume is {now}.'
+            level = {'up': now + STEP, 'down': now - STEP}.get(how)
+            level = self.volume.set(int(how) if level is None else level)
+        except VolumeError as err:
+            self.log(f'volume: {err}')
+            return "I can't change my volume right now."
+        if self.on_volume is not None:
+            self.on_volume(level)
+        if level == now:
+            return f"My volume is already {'at the top' if level == 100 else 'at the bottom' if level == 0 else level}."
+        return f'Volume {level}.'
 
     def go(self, spoken):
         state = self._state()

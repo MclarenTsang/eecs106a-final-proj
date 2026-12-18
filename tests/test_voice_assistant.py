@@ -218,3 +218,28 @@ def test_lists_use_the_last_few_seconds_not_one_run():
         bot.tick()
     assert bot.handle('Reachy, list all') == 'Most sure first: a bottle, 80 percent; a laptop, 60 percent.'
     assert bot.handle('Reachy, what do you see?') == 'I see a bottle and a laptop.'
+
+
+class Volume:
+    def __init__(self, level=60):
+        self.level = level
+
+    def get(self):
+        return self.level
+
+    def set(self, level):
+        self.level = max(0, min(100, int(level)))
+        return self.level
+
+
+def test_louder_quieter_and_a_level():
+    vol, told = Volume(60), []
+    bot = Assistant(Page(OBJECTS), volume=vol, on_volume=told.append)
+    assert bot.handle('Reachy, louder') == 'Volume 75.'
+    assert bot.handle('Reachy, quieter') == 'Volume 60.'
+    assert bot.handle('Reachy, volume 95') == 'Volume 95.'
+    assert bot.handle('Reachy, louder') == 'Volume 100.'
+    assert bot.handle('Reachy, louder') == 'My volume is already at the top.'
+    assert bot.handle("Reachy, what's your volume") == 'My volume is 100.'
+    assert told == [75, 60, 95, 100, 100]
+    assert Assistant(Page()).handle('Reachy, louder') == "I can't change my volume from here."

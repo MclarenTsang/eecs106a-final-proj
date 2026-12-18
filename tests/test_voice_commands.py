@@ -96,3 +96,14 @@ def test_list_all_reply_goes_from_most_to_least_sure():
     assert commands.list_all_reply([]) == "I don't see any objects right now."
     many = [{'label': 'cup', 'confidence': 0.9 - i / 100} for i in range(10)]
     assert commands.list_all_reply(many).endswith('And 2 more.')
+
+
+@pytest.mark.parametrize('said, how', [
+    ('Reachy, louder', 'up'), ('Reachy, speak up', 'up'), ('Reachy, turn it up', 'up'),
+    ('Reachy, quieter', 'down'), ("Reachy, you're too loud", 'down'), ('Reachy, volume down', 'down'),
+    ('Reachy, volume 50', '50'), ('Reachy, set the volume to 30', '30'), ('Reachy, full volume', '100'),
+    ("Reachy, what's your volume?", 'ask'),
+])
+def test_volume_commands(said, how):
+    cmd = commands.parse(said)
+    assert (cmd.kind, cmd.target) == ('volume', how)
