@@ -1,0 +1,622 @@
+{"frames": {
+  "run1_t0001.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 117, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 387, 189], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [313, 179, 440, 366], "hard": false}
+  ]},
+  "run1_t0004.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [147, 119, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 387, 189], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [313, 179, 440, 366], "hard": false}
+  ]},
+  "run1_t0011.6.png": {"size": [752, 423], "objects": [
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 382], "hard": false},
+   {"label": "laptop", "box": [484, 64, 606, 154], "hard": false},
+   {"label": "robot", "box": [373, 188, 531, 399], "hard": false}
+  ]},
+  "run1_t0018.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 195, 205], "hard": false},
+   {"label": "orange", "box": [361, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 606, 154], "hard": false},
+   {"label": "robot", "box": [373, 189, 531, 399], "hard": false}
+  ]},
+  "run1_t0032.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 118, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [340, 189, 508, 375], "hard": false}
+  ]},
+  "run1_t0036.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 117, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [383, 151, 508, 292], "hard": false}
+  ]},
+  "run1_t0039.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 117, 196, 205], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 606, 154], "hard": false},
+   {"label": "robot", "box": [290, 139, 405, 252], "hard": false}
+  ]},
+  "run1_t0043.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 117, 195, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 606, 153], "hard": false},
+   {"label": "robot", "box": [199, 141, 301, 233], "hard": false}
+  ]},
+  "run1_t0046.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 184, 162], "hard": true},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [139, 152, 233, 240], "hard": false}
+  ]},
+  "run1_t0060.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 184, 162], "hard": true},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [138, 152, 233, 239], "hard": false}
+  ]},
+  "run1_t0064.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 120, 184, 161], "hard": true},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 217, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 605, 154], "hard": false},
+   {"label": "robot", "box": [139, 152, 233, 239], "hard": false}
+  ]},
+  "run1_t0071.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 196, 205], "hard": false},
+   {"label": "orange", "box": [361, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 217, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 606, 153], "hard": false},
+   {"label": "robot", "box": [235, 133, 322, 216], "hard": false},
+   {"label": "bottle", "box": [380, 138, 441, 258], "hard": false}
+  ]},
+  "run1_t0074.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 276, 304, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [275, 110, 346, 186], "hard": false},
+   {"label": "bottle", "box": [379, 138, 441, 258], "hard": false}
+  ]},
+  "run1_t0081.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 276, 304, 380], "hard": false},
+   {"label": "laptop", "box": [484, 63, 607, 153], "hard": false},
+   {"label": "robot", "box": [382, 64, 445, 125], "hard": false}
+  ]},
+  "run1_t0088.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 276, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 65, 607, 153], "hard": false},
+   {"label": "robot", "box": [545, 37, 602, 92], "hard": true},
+   {"label": "bottle", "box": [650, 25, 693, 106], "hard": false}
+  ]},
+  "run1_t0095.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 276, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [689, 13, 752, 74], "hard": true},
+   {"label": "bottle", "box": [641, 25, 692, 105], "hard": false}
+  ]},
+  "run1_t0102.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 196, 206], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 276, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 63, 606, 154], "hard": false},
+   {"label": "robot", "box": [720, 40, 752, 130], "hard": true}
+  ]},
+  "run1_t0106.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 119, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 276, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 587, 152], "hard": false},
+   {"label": "robot", "box": [666, 66, 752, 165], "hard": false},
+   {"label": "bottle", "box": [589, 83, 646, 192], "hard": false}
+  ]},
+  "run1_t0109.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 276, 304, 379], "hard": false},
+   {"label": "laptop", "box": [485, 64, 586, 153], "hard": false},
+   {"label": "robot", "box": [652, 54, 752, 166], "hard": false},
+   {"label": "bottle", "box": [576, 84, 632, 194], "hard": false}
+  ]},
+  "run1_t0123.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 381], "hard": false},
+   {"label": "laptop", "box": [485, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [362, 187, 528, 372], "hard": false}
+  ]},
+  "run1_t0127.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 116, 196, 202], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 381], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [362, 188, 528, 369], "hard": false},
+   {"label": "bottle", "box": [620, 33, 661, 113], "hard": false}
+  ]},
+  "run1_t0130.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 118, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 381], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [361, 187, 528, 369], "hard": false},
+   {"label": "bottle", "box": [620, 33, 661, 113], "hard": false}
+  ]},
+  "run1_t0134.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 118, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 217, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [485, 65, 607, 154], "hard": false},
+   {"label": "robot", "box": [361, 191, 528, 370], "hard": false},
+   {"label": "bottle", "box": [620, 33, 660, 113], "hard": false}
+  ]},
+  "run1_t0137.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 119, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 217, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 597, 153], "hard": false},
+   {"label": "robot", "box": [361, 189, 528, 372], "hard": false},
+   {"label": "bottle", "box": [600, 73, 656, 178], "hard": false}
+  ]},
+  "run1_t0141.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 115, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 304, 380], "hard": false},
+   {"label": "laptop", "box": [486, 64, 597, 153], "hard": false},
+   {"label": "robot", "box": [361, 186, 526, 372], "hard": false},
+   {"label": "bottle", "box": [601, 72, 655, 177], "hard": false}
+  ]},
+  "run1_t0144.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 117, 197, 207], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 217, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 302, 382], "hard": false},
+   {"label": "laptop", "box": [483, 64, 598, 152], "hard": false},
+   {"label": "robot", "box": [362, 189, 528, 373], "hard": false},
+   {"label": "bottle", "box": [601, 72, 655, 177], "hard": false}
+  ]},
+  "run1_t0148.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 119, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 608, 154], "hard": false},
+   {"label": "robot", "box": [362, 190, 528, 370], "hard": false},
+   {"label": "bottle", "box": [611, 58, 671, 134], "hard": false}
+  ]},
+  "run1_t0151.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 119, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 304, 381], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [362, 190, 528, 371], "hard": false}
+  ]},
+  "run1_t0155.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 119, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 606, 154], "hard": false},
+   {"label": "robot", "box": [362, 186, 528, 371], "hard": false}
+  ]},
+  "run1_t0172.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 114, 197, 205], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 606, 153], "hard": false},
+   {"label": "robot", "box": [306, 155, 436, 291], "hard": false}
+  ]},
+  "run1_t0176.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 114, 196, 204], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 304, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [239, 145, 351, 255], "hard": false}
+  ]},
+  "run1_t0183.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 114, 186, 162], "hard": true},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 379], "hard": false},
+   {"label": "laptop", "box": [484, 64, 606, 153], "hard": false},
+   {"label": "robot", "box": [128, 153, 228, 232], "hard": false}
+  ]},
+  "run1_t0193.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 113, 187, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 379], "hard": false},
+   {"label": "laptop", "box": [492, 65, 607, 155], "hard": false},
+   {"label": "robot", "box": [178, 148, 269, 248], "hard": false},
+   {"label": "bottle", "box": [451, 26, 519, 136], "hard": false}
+  ]},
+  "run1_t0197.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 114, 196, 204], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 155], "hard": false},
+   {"label": "robot", "box": [207, 143, 291, 237], "hard": false},
+   {"label": "bottle", "box": [383, 143, 446, 266], "hard": false}
+  ]},
+  "run1_t0207.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 114, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 217, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 304, 381], "hard": false},
+   {"label": "laptop", "box": [486, 64, 604, 153], "hard": false},
+   {"label": "robot", "box": [365, 66, 428, 131], "hard": false},
+   {"label": "bottle", "box": [478, 41, 505, 108], "hard": false}
+  ]},
+  "run1_t0211.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 114, 196, 204], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 217, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [485, 64, 584, 153], "hard": false},
+   {"label": "robot", "box": [444, 56, 500, 110], "hard": false},
+   {"label": "bottle", "box": [580, 60, 637, 171], "hard": false}
+  ]},
+  "run1_t0218.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 113, 196, 204], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 621, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [486, 64, 586, 153], "hard": false},
+   {"label": "robot", "box": [429, 54, 488, 112], "hard": false},
+   {"label": "bottle", "box": [584, 77, 638, 183], "hard": false}
+  ]},
+  "run1_t0235.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [148, 114, 196, 204], "hard": false},
+   {"label": "orange", "box": [361, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 276, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 587, 153], "hard": false},
+   {"label": "robot", "box": [263, 153, 377, 283], "hard": false},
+   {"label": "bottle", "box": [583, 77, 639, 183], "hard": false}
+  ]},
+  "run1_t0239.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 114, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 387, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 586, 154], "hard": false},
+   {"label": "robot", "box": [389, 150, 530, 288], "hard": false},
+   {"label": "bottle", "box": [583, 77, 638, 183], "hard": false}
+  ]},
+  "run1_t0242.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [149, 114, 197, 204], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 64, 605, 149], "hard": false},
+   {"label": "robot", "box": [413, 136, 531, 257], "hard": false}
+  ]},
+  "run1_t0246.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [151, 126, 194, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [485, 67, 606, 149], "hard": false},
+   {"label": "robot", "box": [413, 134, 530, 260], "hard": false}
+  ]},
+  "run1_t0260.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [151, 124, 197, 205], "hard": false},
+   {"label": "orange", "box": [361, 162, 390, 181], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 302, 381], "hard": false},
+   {"label": "laptop", "box": [483, 66, 607, 153], "hard": false},
+   {"label": "robot", "box": [299, 171, 435, 308], "hard": false}
+  ]},
+  "run1_t0263.5.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [152, 123, 196, 205], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 66, 607, 153], "hard": false},
+   {"label": "robot", "box": [317, 156, 444, 292], "hard": false}
+  ]},
+  "run1_t0274.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [151, 123, 197, 205], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 379], "hard": false},
+   {"label": "laptop", "box": [483, 65, 606, 154], "hard": false},
+   {"label": "robot", "box": [335, 148, 461, 272], "hard": false}
+  ]},
+  "run1_t0277.6.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [151, 123, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [483, 65, 607, 150], "hard": false},
+   {"label": "robot", "box": [421, 102, 518, 204], "hard": false}
+  ]},
+  "run1_t0281.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [150, 123, 197, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 303, 380], "hard": false},
+   {"label": "laptop", "box": [484, 65, 608, 152], "hard": false},
+   {"label": "robot", "box": [459, 106, 529, 188], "hard": false}
+  ]},
+  "run1_t0295.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [151, 124, 197, 205], "hard": false},
+   {"label": "orange", "box": [361, 164, 385, 190], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [218, 277, 304, 380], "hard": false},
+   {"label": "laptop", "box": [484, 66, 606, 154], "hard": false},
+   {"label": "robot", "box": [361, 121, 479, 227], "hard": false}
+  ]},
+  "run1_t0302.0.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [151, 121, 196, 205], "hard": false},
+   {"label": "orange", "box": [360, 163, 386, 190], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [218, 277, 304, 381], "hard": false},
+   {"label": "laptop", "box": [484, 66, 607, 153], "hard": false},
+   {"label": "robot", "box": [227, 122, 309, 207], "hard": false}
+  ]},
+  "run2_t0001.0.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 287, 197], "hard": false},
+   {"label": "orange", "box": [367, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [167, 307, 283, 423], "hard": false},
+   {"label": "laptop", "box": [485, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [354, 176, 498, 336], "hard": false}
+  ]},
+  "run2_t0004.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 284, 188], "hard": false},
+   {"label": "orange", "box": [367, 159, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [486, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [354, 176, 495, 337], "hard": false}
+  ]},
+  "run2_t0008.0.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 286, 188], "hard": false},
+   {"label": "orange", "box": [367, 157, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [484, 65, 607, 154], "hard": false},
+   {"label": "robot", "box": [354, 176, 498, 337], "hard": false}
+  ]},
+  "run2_t0011.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 283, 187], "hard": false},
+   {"label": "orange", "box": [367, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [167, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [483, 65, 607, 154], "hard": false},
+   {"label": "robot", "box": [354, 176, 499, 336], "hard": false}
+  ]},
+  "run2_t0022.0.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 286, 187], "hard": false},
+   {"label": "orange", "box": [366, 159, 396, 184], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [167, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [483, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [283, 160, 434, 314], "hard": false}
+  ]},
+  "run2_t0025.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 287, 187], "hard": false},
+   {"label": "orange", "box": [368, 158, 394, 188], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [167, 307, 283, 423], "hard": false},
+   {"label": "laptop", "box": [484, 65, 607, 154], "hard": false},
+   {"label": "robot", "box": [252, 143, 363, 255], "hard": false}
+  ]},
+  "run2_t0029.0.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 286, 188], "hard": false},
+   {"label": "orange", "box": [368, 159, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 273], "hard": false},
+   {"label": "cup", "box": [167, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [485, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [199, 140, 303, 239], "hard": false}
+  ]},
+  "run2_t0032.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 287, 186], "hard": false},
+   {"label": "orange", "box": [368, 158, 393, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [485, 65, 607, 154], "hard": false},
+   {"label": "robot", "box": [162, 135, 249, 220], "hard": false}
+  ]},
+  "run2_t0036.0.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 286, 185], "hard": false},
+   {"label": "orange", "box": [368, 158, 394, 188], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [167, 308, 284, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [161, 134, 249, 220], "hard": false}
+  ]},
+  "run2_t0046.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 287, 186], "hard": false},
+   {"label": "orange", "box": [367, 159, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [174, 133, 249, 215], "hard": false}
+  ]},
+  "run2_t0050.0.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 286, 187], "hard": false},
+   {"label": "orange", "box": [368, 158, 393, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 273], "hard": false},
+   {"label": "cup", "box": [167, 307, 282, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [201, 131, 285, 221], "hard": false},
+   {"label": "book", "box": [364, 202, 490, 270], "hard": false}
+  ]},
+  "run2_t0053.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 287, 187], "hard": false},
+   {"label": "orange", "box": [367, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [254, 117, 329, 198], "hard": false},
+   {"label": "book", "box": [364, 202, 490, 270], "hard": false}
+  ]},
+  "run2_t0057.0.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 286, 187], "hard": false},
+   {"label": "orange", "box": [368, 158, 393, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 308, 282, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [293, 98, 361, 168], "hard": false},
+   {"label": "book", "box": [364, 202, 490, 269], "hard": false}
+  ]},
+  "run2_t0067.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 286, 187], "hard": false},
+   {"label": "orange", "box": [367, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [167, 308, 282, 423], "hard": false},
+   {"label": "laptop", "box": [505, 66, 608, 154], "hard": true},
+   {"label": "robot", "box": [478, 49, 506, 99], "hard": true},
+   {"label": "book", "box": [364, 207, 490, 269], "hard": false}
+  ]},
+  "run2_t0071.0.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 286, 187], "hard": false},
+   {"label": "orange", "box": [368, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 275], "hard": false},
+   {"label": "cup", "box": [167, 307, 282, 423], "hard": false},
+   {"label": "laptop", "box": [484, 65, 606, 153], "hard": false},
+   {"label": "robot", "box": [548, 36, 601, 80], "hard": true},
+   {"label": "book", "box": [587, 142, 722, 188], "hard": false}
+  ]},
+  "run2_t0088.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 290, 177], "hard": false},
+   {"label": "orange", "box": [367, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [561, 218, 622, 274], "hard": false},
+   {"label": "cup", "box": [167, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [486, 64, 585, 152], "hard": false},
+   {"label": "robot", "box": [568, 94, 695, 205], "hard": false},
+   {"label": "book", "box": [489, 175, 608, 244], "hard": false}
+  ]},
+  "run2_t0092.1.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 291, 175], "hard": true},
+   {"label": "orange", "box": [367, 159, 395, 189], "hard": false},
+   {"label": "apple", "box": [564, 216, 622, 273], "hard": false},
+   {"label": "cup", "box": [166, 307, 283, 423], "hard": false},
+   {"label": "laptop", "box": [483, 64, 608, 138], "hard": false},
+   {"label": "robot", "box": [483, 106, 606, 220], "hard": false},
+   {"label": "book", "box": [297, 0, 425, 67], "hard": true}
+  ]},
+  "run2_t0095.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 284, 176], "hard": true},
+   {"label": "orange", "box": [367, 159, 395, 189], "hard": false},
+   {"label": "apple", "box": [564, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [166, 307, 283, 423], "hard": false},
+   {"label": "laptop", "box": [513, 64, 597, 145], "hard": false},
+   {"label": "robot", "box": [487, 107, 605, 221], "hard": false},
+   {"label": "book", "box": [604, 161, 746, 211], "hard": false}
+  ]},
+  "run2_t0099.1.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 288, 174], "hard": true},
+   {"label": "orange", "box": [367, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [563, 216, 623, 274], "hard": false},
+   {"label": "cup", "box": [166, 307, 283, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [369, 216, 545, 423], "hard": false},
+   {"label": "book", "box": [602, 161, 746, 211], "hard": false}
+  ]},
+  "run2_t0102.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 274, 177], "hard": false},
+   {"label": "orange", "box": [368, 160, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [368, 215, 545, 423], "hard": false},
+   {"label": "book", "box": [601, 161, 746, 210], "hard": false}
+  ]},
+  "run2_t0106.1.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 273, 177], "hard": false},
+   {"label": "orange", "box": [367, 159, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [167, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 152], "hard": false},
+   {"label": "robot", "box": [369, 216, 543, 423], "hard": false},
+   {"label": "book", "box": [601, 161, 746, 210], "hard": false}
+  ]},
+  "run2_t0109.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 282, 176], "hard": false},
+   {"label": "orange", "box": [368, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [167, 308, 282, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 153], "hard": false},
+   {"label": "robot", "box": [369, 215, 545, 423], "hard": false},
+   {"label": "book", "box": [602, 161, 746, 209], "hard": false}
+  ]},
+  "run2_t0113.1.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 289, 176], "hard": true},
+   {"label": "orange", "box": [368, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [563, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 308, 283, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [368, 215, 545, 423], "hard": false},
+   {"label": "book", "box": [601, 161, 746, 209], "hard": false}
+  ]},
+  "run2_t0116.5.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 292, 177], "hard": false},
+   {"label": "orange", "box": [368, 159, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 308, 282, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 608, 154], "hard": false},
+   {"label": "robot", "box": [368, 215, 545, 423], "hard": false}
+  ]},
+  "run2_t0120.0.png": {"size": [752, 423], "objects": [
+   {"label": "umbrella", "box": [0, 0, 291, 177], "hard": false},
+   {"label": "orange", "box": [368, 158, 394, 189], "hard": false},
+   {"label": "apple", "box": [562, 216, 622, 274], "hard": false},
+   {"label": "cup", "box": [168, 307, 282, 423], "hard": false},
+   {"label": "laptop", "box": [484, 64, 607, 154], "hard": false},
+   {"label": "robot", "box": [368, 215, 545, 423], "hard": false}
+  ]},
+  "ss1.png": {"size": [752, 423], "objects": [
+   {"label": "bottle", "box": [164, 113, 217, 216], "hard": false},
+   {"label": "orange", "box": [362, 164, 389, 194], "hard": false},
+   {"label": "laptop", "box": [487, 64, 610, 153], "hard": false},
+   {"label": "apple", "box": [564, 216, 625, 275], "hard": false},
+   {"label": "cup", "box": [156, 267, 254, 363], "hard": false},
+   {"label": "robot", "box": [288, 225, 455, 423], "hard": false}
+  ]}
+}}
