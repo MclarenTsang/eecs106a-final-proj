@@ -21,6 +21,7 @@ plans a path around the boxes and drives it.
 | [docs/simulator.md](docs/simulator.md) | How to use the simulator, and how to replay recorded data. |
 | [docs/control.md](docs/control.md) | The controllers, speed limits, getting unstuck, and which controller we use. |
 | [docs/turtlebot.md](docs/turtlebot.md) | What runs on the TurtleBot, and driving it with the keyboard. |
+| [docs/voice.md](docs/voice.md) | Voice commands through Reachy's microphones and speaker: "Reachy, go to the bottle". |
 | [AGENTS.md](AGENTS.md) | One page for coding agents: repo rules, the robots, how to log in and drive. |
 
 ## Try it in two minutes (no ROS needed)
