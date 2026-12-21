@@ -12,7 +12,9 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#links').classLi
 all('.choices button').forEach(btn=>btn.onclick=()=>{
  for(const other of all('.choices button')){
   other.setAttribute('aria-pressed',other===btn)
-  document.getElementById(other.getAttribute('aria-controls')).hidden=other!==btn
+  const panel=document.getElementById(other.getAttribute('aria-controls'))
+  if(other!==btn)all('video',panel).forEach(video=>video.pause())
+  panel.hidden=other!==btn
  }
 })
 for(const el of all('.math')){
@@ -21,6 +23,10 @@ for(const el of all('.math')){
 }
 function reveal(){
  const anchor=document.getElementById(location.hash.slice(1))
+ if(anchor?.id==='head-tracking'){
+  $('.choices button[aria-controls="panel1"]').click()
+  $('.choices').scrollIntoView({behavior:'instant'})
+ }
  if(anchor?.classList.contains('formula')){
   $('details',anchor).open=true
   anchor.scrollIntoView({behavior:'instant'})
@@ -57,45 +63,6 @@ experiment('sight',(el,angle,[swap,reset])=>{
  s+=line(24,245,114,245)+line(24,245,24,176)+label(139,251,'+X')+label(25,166,'+Y')+label(310,250,'World frame · top view')
  plot(el,s,Math.abs(angle)>37.5?'Pan '+angle+'° · Both centers lie outside the 75° view.':'Pan '+angle+'° · '+near+' blocks the center of the '+far+' sightline. Turning in place cannot see through it.')
 })
-experiment('height',(el,h)=>{
- const sigma=x=>100*3*(1+x*x)/(828*x)
- const X=i=>64+(i-10)*3.45,Y=i=>220-49*sigma(i/100)
- let s=''
- for(let k=0;k<=4;k++)s+=line(64,220-49*k,586,220-49*k)+label(43,226-49*k,k)
- for(let k of [10,40,80,120,160])s+=label(X(k),249,k)
- s+=label(74,16,'Range σ (cm)',blue,'start')+label(330,266,'Height (cm)')
- s+=curve(Array.from({length:151},(_,i)=>[X(i+10),Y(i+10)]),blue)+line(X(h),220,X(h),Y(h),gold,'3 4')+dot(X(h),Y(h),8,gold)
- plot(el,s,'Height '+h+' cm · Predicted range σ '+sigma(h/100).toFixed(2)+' cm. The minimum for this target is at 100 cm.')
-})
-// Straight-line EKF example. State order is x, y, heading. Only y and heading couple.
-if($('#cov')){
- const el=$('#cov'),[move,toggle,reset]=all('button',el)
- const matrix=document.createElement('div')
- matrix.className='live-matrix'
- el.append(matrix)
- let x,y,a,b,steps,vision
- function init(){x=y=.04**2;a=(6*Math.PI/180)**2;b=steps=0;vision=false;render()}
- function correct(){
-  // Independent direct observations, applied sequentially.
-  const r=.02**2,u=(4*Math.PI/180)**2
-  x=x*r/(x+r)
-  a-=b*b/(y+r);b*=r/(y+r);y*=r/(y+r)
-  y-=b*b/(a+u);b*=u/(a+u);a*=u/(a+u)
- }
- function render(){
-  const rx=100*Math.sqrt(5.991*x),ry=100*Math.sqrt(5.991*y)
-  const scale=105/Math.max(14,Math.ceil(ry/5)*5)
-  let s=line(20,135,600,135)+line(310,14,310,256)
-  s+='<ellipse cx="310" cy="135" rx="'+rx*scale+'" ry="'+ry*scale+'" stroke="'+blue+'" fill="#77c6ff33" stroke-width="3"/>'
-  s+=dot(310,135,6,gold)+label(24,32,'95% ellipse',blue,'start')+label(580,124,'x →')+label(333,21,'y')+line(30,226,30+10*scale,226,gold)+label(30,253,'10 cm',gold,'start')
-  plot(el,s,(vision?'Vision on':'Vision hidden')+' · '+(.2*steps).toFixed(1)+' m traveled · 95% semiaxes '+rx.toFixed(1)+' × '+ry.toFixed(1)+' cm · automatic scale')
-  matrix.innerHTML='<span>P · cm, cm, rad</span><div>'+[x*10000,0,0,0,y*10000,b*100,0,b*100,a].map(v=>'<span>'+v.toFixed(4)+'</span>').join('')+'</div>'
-  toggle.textContent=vision?'Hide vision':'Restore vision'
- }
- move.onclick=()=>{steps++;x+=.03**2*.2;y+=.4*b+.04*a+.03**2*.2;b+=.2*a;a+=.05**2*.2;if(vision)correct();render()}
- toggle.onclick=()=>{vision=!vision;if(vision)correct();render()}
- reset.onclick=init;init()
-}
 if($('#grid')){
  const el=$('#grid'),board=$('.view',el),[add,block,reset]=all('.actions button',el)
  const W=15,N=135,start=61,end=73,wall=new Set(),cells=[]
@@ -139,10 +106,3 @@ if($('#grid')){
  reset.onclick=()=>{wall.clear();paint()}
  wall.add(67);paint()
 }
-experiment('pursuit',(el,cm)=>{
- const y=cm/100,k=2*y/(.04+y*y),angle=2*Math.atan2(y,.2)
- const coords=Array.from({length:61},(_,i)=>k?[170+460*Math.sin(angle*i/60)/k,135-460*(1-Math.cos(angle*i/60))/k]:[170+92*i/60,135])
- let s=line(170,135,520,135,dim,'6 5')+line(262,135,262,135-460*y,gold,'4 4')
- s+=dot(170,135,22,'#456487')+curve(coords,blue)+dot(262,135-460*y,8,gold)+label(110,140,'Axle')+label(282,141-460*y,'Target',gold,'start')+label(485,120,'Forward →')
- plot(el,s,'Left offset '+cm+' cm · κ '+k.toFixed(2)+' m⁻¹ · ω '+(.08*k).toFixed(3)+' rad/s')
-})
