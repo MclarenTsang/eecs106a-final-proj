@@ -43,9 +43,9 @@ body{color:#fff8ef;font-size:17px;line-height:1.6}button{line-height:1.25}p{line
 #applications .goals{margin-bottom:0}
 
 iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:18px}
-.video{margin:28px 0}.video~p{margin-left:auto;margin-right:auto}
+.era{font-size:clamp(26px,2.6vw,40px);margin-top:64px;padding-top:26px;border-top:1px solid var(--line)}.video{margin:28px 0}.video~p{margin-left:auto;margin-right:auto}
 .steps{max-width:71ch;padding-left:1.4em}.steps li{margin:0 0 .7em;line-height:1.65}
-.video video{display:block;width:auto;height:auto;max-width:100%;max-height:86vh;aspect-ratio:271/300;margin:0 auto;background:#000}
+.video video{display:block;width:auto;height:auto;max-width:100%;max-height:86vh;aspect-ratio:1/1;margin:0 auto;background:#000}
 
 .tracking-demo{margin:0 auto;width:min(100%,340px,40vh)}
 .tracking-demo video{display:block;aspect-ratio:9/16;height:auto;margin:0}
